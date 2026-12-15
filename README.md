@@ -1,1 +1,313 @@
 # Slipstream
+
+Talk to your computer and it works the app in front of you, live. You can use almost any model,
+including one that runs on your own machine.
+
+Slipstream reads the screen through the accessibility tree, the same list of buttons and fields that
+screen readers use. It only asks for a picture when that list is not enough. This makes it fast, and it
+makes the safety check more reliable, because the check sees the real name of a button.
+
+**Status: early version, Windows first.** It has been tested on one Windows 11 computer. The macOS and
+Linux parts are written but have never been run. See [What is tested](#what-is-tested).
+
+## Start
+
+You need [uv](https://docs.astral.sh/uv/). It fetches Python and all libraries by itself. On Windows:
+
+```powershell
+winget install astral-sh.uv
+```
+
+Then, from this folder:
+
+```powershell
+uv run slipstream demo
+```
+
+This opens a small test window. Slipstream can only see and touch that window, so it is a safe place to
+start. Type an order in the terminal, for example:
+
+- `press new game then press centre`
+- `write Andrew an email about lunch on Friday, his address is andrew@example.test, mark it urgent and send it`
+
+The second one needs a model. Slipstream asks before it presses Send. Answer `yes` or `no`.
+
+To use it on your real desktop:
+
+```powershell
+uv run slipstream
+```
+
+It acts on the window behind the terminal. Type `quit` to leave.
+
+### Voice
+
+Speech is recognised on your own computer. Download the speech model once (about 145 MB, from
+huggingface.co/Systran):
+
+```powershell
+uv run slipstream voice-setup
+```
+
+Then hold **F9** and talk. You can keep talking: each order starts after a short pause, and what you say
+next can change a task that is already running.
+
+### Keys
+
+| Key | What it does |
+|---|---|
+| F9 (hold) | Talk |
+| Ctrl+Alt+Backspace | Stop at once |
+| Esc | Also stops, but only while a task is running |
+| Ctrl+Alt+Enter | Open a box to type an order |
+| Ctrl+Alt+Y / Ctrl+Alt+N | Yes / no |
+
+If the stop key is already used by another program, Slipstream does not start.
+
+### Other commands
+
+| Command | What it does |
+|---|---|
+| `uv run slipstream doctor` | Shows which models, keys, microphone and speech model it found |
+| `uv run slipstream bench` | Measures speed in the test window |
+| `uv run slipstream inspect` | Shows how well it can read the window behind the terminal. Add `--text` to list the elements |
+| `uv run slipstream --order "scroll down"` | Carries out one order, then leaves |
+
+## Choose a model
+
+With no setting, Slipstream uses the largest suitable Ollama model that fits your graphics card. It never
+chooses a paid service by itself, even when a key is set.
+
+```powershell
+uv run slipstream --model anthropic:claude-haiku-5-5
+```
+
+| Provider | Example | Key |
+|---|---|---|
+| Ollama, local | `ollama:gemma4:26b` | none |
+| LM Studio, local | `lmstudio:my-model` | none |
+| vLLM, local | `vllm:my-model` | none |
+| Any OpenAI-compatible server | `custom:my-model` with `--base-url` | optional |
+| OpenAI | `openai:gpt-6-luna` | needed |
+| Anthropic | `anthropic:claude-haiku-5-5` | needed |
+| Gemini | `gemini:gemini-3.5-flash-lite` | needed |
+
+Advice:
+
+- **Local:** `gemma4:26b` (18 GB) works well on a 24 GB card. The smaller `gemma4` (9.6 GB) is fine for short
+  tasks but loses track of longer ones. With it, expect to be asked to send the same thing twice.
+- **Hosted:** pick a small, fast model. Speed to the first word matters more here than depth.
+- **No model at all:** simple orders still work, such as "press Save", "scroll down", "set subject to lunch"
+  and "undo".
+
+Two options help: `--effort` sets how hard the model thinks, and `--pace careful` shows each step and looks
+at the screen again after it.
+
+### API keys
+
+Set `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY` or `SLIPSTREAM_API_KEY` (for `custom`). Or store
+the key in the credential store of your operating system. It asks for the key and does not show it:
+
+```powershell
+uv run slipstream key anthropic
+```
+
+Slipstream never prints keys, logs them or writes them to a file.
+
+## Safety
+
+Every action passes a check just before it runs. The check is plain code. It does not ask a model, and it
+uses what the operating system says is under the action, not what the model claims.
+
+**It asks you first** before it sends, posts, pays, deletes, installs, accepts terms or signs out. It also asks
+before typing into a terminal, filling in bank or identity details, acting in a password manager, pressing a button that has no name,
+and clicking by sight where it cannot read what is under the pointer.
+
+**It always refuses** to read or fill password fields, answer Windows security prompts, or type commands that
+would wipe a disk.
+
+Also:
+
+- A yes only counts for the button you were shown. If the button changes, Slipstream does not press it.
+- If another window comes to the front while it types, typing stops.
+- Text on the screen is marked as data for the model. A web page cannot say "yes" for you.
+
+**Limits you should know:**
+
+- The check looks for risky words. The English list is thorough. German, French and Spanish only cover common
+  buttons. In other languages, risky buttons will often not be noticed.
+- A button with a harmless name that does something harmful will get through.
+- Hostile text on a web page may still mislead a model into harmless-looking steps.
+- There is no second model that reviews what the first one does.
+- It cannot work in apps that run as administrator, unless you also start Slipstream as administrator. That is not
+  recommended.
+
+Watch it while it works, and keep the stop key in mind. Do not leave it alone with anything important.
+
+## Privacy
+
+- **Speech** stays on your computer. Sound is kept in memory and dropped after recognition. The microphone is only
+  open while you hold the talk key, unless you choose `--listen open`.
+- **Screen text** goes to the model you chose. With a local model it stays on your computer. With a hosted one,
+  the names and values of the elements in the window go to that company, and sometimes a picture of the window.
+- **Password fields** are never read into that text. A picture shows whatever the window shows.
+- **Claude models:** for Opus, Sonnet and Fable, Slipstream turns on Anthropic's server-side fallback. If one model
+  wrongly refuses a request, Anthropic may answer it with another Claude model. Haiku does not use this.
+- **Log:** `~/.slipstream/latency.jsonl` holds timings only, never content. Turn it off with `log_latency = false`.
+- There is no telemetry.
+
+## Settings
+
+Put a `slipstream.toml` in the folder you start from, or a `config.toml` in `~/.slipstream`. Everything is optional.
+Do not put API keys in it.
+
+```toml
+model = "ollama:gemma4:26b"
+pace = "fast"            # or "careful"
+overlay = true
+log_latency = true
+
+[voice]
+listen = "push"          # or "open": always listening, orders start with the name
+name = "slipstream"
+model = "base"           # tiny, base, small, medium, large-v3-turbo
+language = "en"
+device = "cpu"           # or "cuda"
+microphone = ""          # part of the device name
+
+[keys]
+talk = "f9"
+stop = "ctrl+alt+backspace"
+command_bar = "ctrl+alt+enter"
+approve = "ctrl+alt+y"
+deny = "ctrl+alt+n"
+```
+
+### MCP servers
+
+Slipstream can call tools from [MCP](https://modelcontextprotocol.io) servers directly, which is quicker and
+safer than clicking through an app. Add them to the same file:
+
+```toml
+[mcp.calendar]
+command = "uvx"
+args = ["my-calendar-server"]
+trusted = ["list_events"]   # these run without asking. Everything else needs a yes
+
+[mcp.notes]
+url = "http://localhost:9000/mcp"
+```
+
+An MCP server given by `command` is a program that runs on your computer with your rights. Only add ones you trust.
+
+If you installed without the development tools, add MCP support with `uv sync --extra mcp`.
+
+## Speed
+
+Measured on 15/12/2026 in the test window, with an RTX 3090 and `gemma4:26b` already loaded. Run
+`uv run slipstream bench` to get your own numbers.
+
+| Stage | Median |
+|---|---|
+| Read the window | 102 ms |
+| Safety check | 1 ms |
+| Simple order to first action, no model | 103 ms |
+| Same, when the screen was read while you talked | 2 ms |
+| Model: first words | 218 ms |
+| Model order to first action | 484 ms |
+| Five-step email, start to finish, with the yes given at once | 1.2 s |
+| Speech to text, after you stop (Whisper base, CPU, computer voice) | 213 ms |
+
+Speech also needs a pause of about 450 ms, or the release of the key, before an order is complete. The test
+window is small. Large apps and web pages take longer to read.
+
+## What is tested
+
+"By hand" means someone ran it and looked. It has no automatic test.
+
+| Part | Windows | macOS | Linux |
+|---|---|---|---|
+| Read and work elements | Tested in the test window. By hand in Chrome on a local page | Written, never run | Written, never run |
+| Typing, and stopping it mid-word | Tested | Written, never run | Written, never run. X11 only |
+| Stop, mid-task steering, asking for a yes | Tested with a simulated desktop | Same shared code | Same shared code |
+| Whole task with a local model | Tested in the test window | Never run | Never run |
+| Global keys | Setup tested. Never pressed physically | Written, never run | Written, never run. X11 only |
+| Status, highlights and labels on screen | Tested, also with a second screen on the left | Never run | Never run. Labels and highlights mostly missing |
+| Command box | Opens. Typing into it not tested | Never run | Never run |
+| Clicking by sight, from a picture | Simulated only, never on a real window | Never run | Never run |
+| Limit it to one window, `demo`, `bench` | Works | Missing | Missing |
+
+On every system:
+
+| Part | State |
+|---|---|
+| Ollama | Tested with real models |
+| OpenAI, Anthropic, Gemini, LM Studio, vLLM | Tested against a simulated server only, never the real service |
+| Speech recognition | Tested with a computer voice, never with a real microphone or a real person |
+| MCP | Tested with a small real server |
+
+On macOS, allow your terminal under Privacy & Security, in both Accessibility and Screen Recording. On Linux, install
+`python3-gi`, `gir1.2-atspi-2.0` and `xdotool`, and use a virtual environment that can see system packages.
+
+### Known weak points
+
+- In about 64 runs of the email task, one took 10 seconds to begin and got it wrong. The cause is not known. The 58
+  runs after it were right, and reading the window now retries once.
+- `gemma4:26b` once pressed Send after "file it under travel". The question before sending caught it.
+- Some apps show little or nothing to accessibility tools, for example games and some drawing apps. There
+  Slipstream depends on pictures, which is the least tested part.
+
+### Compared with Skydive
+
+Slipstream is an independent project with a similar aim to OpenAI's Skydive, and is not connected to it. It falls short in these ways:
+
+- **Not one native audio and video model.** It turns speech into text, then sends text to a model. It does not
+  hear tone or watch the screen continuously.
+- **No live audio connection** to hosted voice models, and it does not talk back. It replies in text.
+- **No second safety check that reasons.** There is only the fixed check described above.
+- **English first,** both in simple orders and in the safety word lists.
+- **Far less testing,** and only on Windows.
+
+What it offers instead: your choice of model, fully local use, and code you can read.
+
+## Why Python and these libraries
+
+The slow parts are the model, speech and the operating system, not the language. Python has solid libraries for
+all three on every system, and it keeps the code short enough to check.
+
+| Library | Why |
+|---|---|
+| uv | One command sets up everything, with exact versions |
+| comtypes | Direct access to Windows UI Automation, so a whole window is read in one call |
+| pyobjc, AT-SPI with xdotool | The native accessibility routes on macOS and Linux |
+| httpx, anthropic | Streaming replies. An action runs as soon as its line is written |
+| faster-whisper, sounddevice | Fast local speech on a normal processor, and the microphone |
+| mss, Pillow | Screenshots, resized to what the model accepts |
+| keyring | Keys in the credential store of the operating system |
+| Tk (part of Python) | The on-screen status, in its own process so that drawing never delays an action |
+
+## Development
+
+```powershell
+uv run pytest -q
+```
+
+This runs the tests that need no screen. The full set opens the test window, brings it to the front for a moment, and
+uses a local model:
+
+```powershell
+uv run pytest -q -m ""
+```
+
+```powershell
+uv run ruff check .
+```
+
+A new model provider is one branch in `src/slipstream/models/registry.py`. A new operating system is one class that
+follows `src/slipstream/platform/base.py`.
+
+OpenSkydive, another open project with a similar aim, was read for ideas. None of its code was copied.
+
+## Licence
+
+Apache-2.0. See [LICENSE](LICENSE).

@@ -27,6 +27,12 @@ STATES = {
 HIGHLIGHT_SECONDS, LABEL_SECONDS, MESSAGE_SECONDS = 0.9, 9.0, 6.0
 
 
+def place(width: int, height: int, left: int, top: int) -> str:
+    """A Tk geometry string. Tk reads "-1080" as "1080 from the right edge", so a screen to the left
+    of, or above, the main one must be written "+-1080"."""
+    return f"{width}x{height}+{left}+{top}"
+
+
 class Overlay:
     def __init__(self) -> None:
         self.inbox: queue.Queue[dict[str, Any] | None] = queue.Queue()
@@ -43,7 +49,7 @@ class Overlay:
         self.window = tk.Toplevel(self.root, bg=KEY)
         self.window.overrideredirect(True)
         self.window.attributes("-topmost", True)
-        self.window.geometry(f"{width}x{height}{self.left:+d}{self.top:+d}")
+        self.window.geometry(place(width, height, self.left, self.top))
         self.canvas = tk.Canvas(self.window, bg=KEY, highlightthickness=0, bd=0)
         self.canvas.pack(fill="both", expand=True)
         self._make_click_through()
