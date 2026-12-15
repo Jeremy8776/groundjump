@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import asyncio
+
 from ..secrets import ENV_NAMES, get_key
 from .base import Model, ModelError
-from .openai_compat import PRESETS, OpenAICompatible, list_ollama
+from .ollama import Ollama, choose, gpu_bytes, list_models
+from .openai_compat import PRESETS, OpenAICompatible
 
-PROVIDERS = (*PRESETS, "anthropic", "gemini")
+PROVIDERS = ("ollama", *PRESETS, "anthropic", "gemini")
 
 
 def create_model(spec: str, *, base_url: str = "", vision: bool | None = None, effort: str = "") -> Model:
@@ -26,6 +29,11 @@ def create_model(spec: str, *, base_url: str = "", vision: bool | None = None, e
 
         return Gemini(model or DEFAULT_MODEL, key=_need_key("gemini"), base_url=base_url or BASE_URL, thinking=effort)
 
+    if provider == "ollama":
+        if not model:
+            raise ModelError("say which model, for example ollama:gemma4:26b")
+        return Ollama(model, base_url=base_url, vision=vision, effort=effort)
+
     preset = PRESETS[provider]
     if not (base_url or preset.base_url):
         raise ModelError('the "custom" provider needs --base-url')
@@ -38,16 +46,12 @@ def create_model(spec: str, *, base_url: str = "", vision: bool | None = None, e
 
 
 async def pick_local_model() -> str:
-    """The default when nothing is configured: a small local Ollama model, or "" if none fits.
+    """The default when nothing is configured: a local Ollama model, or "" if there is none.
 
     A paid provider is never chosen on its own, even when a key for it is set.
     """
-    usable = []
-    for entry in await list_ollama():
-        abilities = entry.get("capabilities") or []
-        if "completion" in abilities and "tools" in abilities and entry.get("size", 0) < 24e9:
-            usable.append(("vision" not in abilities, entry["size"], entry["name"]))
-    return f"ollama:{min(usable)[2]}" if usable else ""
+    name = choose(await list_models(), await asyncio.to_thread(gpu_bytes))
+    return f"ollama:{name}" if name else ""
 
 
 def _need_key(provider: str) -> str:

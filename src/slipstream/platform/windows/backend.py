@@ -184,6 +184,8 @@ class WindowsPlatform(Platform):
 
     def set_text(self, element: Element, text: str, cancel: CancelToken) -> None:
         cancel.check()
+        if element.role == "combobox" and self.uia.choose(element, text):
+            return
         self.uia.focus(element)
         if self.uia.set_value(element, text):
             return
@@ -199,12 +201,28 @@ class WindowsPlatform(Platform):
 
     def type_text(self, text: str, cancel: CancelToken) -> None:
         keyboard.type_text(text, cancel, self._guard(self._bring_to_front()))
+        self._wait_until_typed(text, cancel)
+
+    def _wait_until_typed(self, text: str, cancel: CancelToken) -> None:
+        """Keystrokes wait in a queue. Without this, a following "press Send" could overtake
+        them and send half a message."""
+        ending = "".join(text.split())[-12:]
+        deadline = time.monotonic() + 0.6
+        while time.monotonic() < deadline:
+            cancel.sleep(0.02)
+            found = self.uia.focused()
+            if not found or "set" not in found[0].actions:
+                cancel.sleep(0.05)
+                return
+            if ending in "".join(self.uia.text(found[0]).split()):
+                return
 
     def press(self, keys: str, times: int, cancel: CancelToken) -> None:
         guard = self._guard(self._bring_to_front())
         if keys.casefold() in {"esc", "escape"}:
             self._esc_until = time.monotonic() + 0.2
         keyboard.press(keys, times, cancel, guard)
+        cancel.sleep(0.03)  # let the app take the key before anything else happens
 
     def scroll(self, direction: str, amount: int, element: Element | None, cancel: CancelToken) -> None:
         cancel.check()

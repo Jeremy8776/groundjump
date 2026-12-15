@@ -1,0 +1,116 @@
+"""The deterministic check. Every row here is a promise to the user."""
+
+import pytest
+
+from slipstream.core.actions import Action
+from slipstream.core.elements import Element, Snapshot, Window
+from slipstream.core.safety import ALLOW, BLOCK, CONFIRM, Context, check
+
+B = frozenset({"click"})
+CLICK = Action("click", id=1)
+
+
+def ctx(*, app="mail", title="Window", target=None, focused=None, screen=(), safe=False):
+    window = Window(1, title, app)
+    return Context(Snapshot(window, list(screen)), window, target, focused, safe)
+
+
+def press(name, role="button", **more):
+    return check(CLICK, ctx(target=Element(1, role, name, actions=B), **more)).level
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["Send", "Send now", "Reply all", "Publish", "Post", "Pay £20", "Buy now", "Place order", "Delete", "Move to Trash",
+     "Don't save", "Empty Recycle Bin", "Accept all", "Install", "Sign out", "Transfer", "Löschen", "Uninstall…"],
+)  # fmt: skip
+def test_risky_buttons_need_a_yes(name):
+    assert press(name) == CONFIRM
+
+
+@pytest.mark.parametrize(
+    "name", ["Bold", "New game", "7", "Sender", "Postpone", "Back", "Reset zoom", "Sort order", "Sign in", "Search"]
+)
+def test_ordinary_buttons_do_not(name):
+    assert press(name) == ALLOW
+
+
+def test_a_button_without_a_name_needs_a_yes():
+    assert press("") == CONFIRM
+
+
+def test_ok_takes_its_meaning_from_the_dialog():
+    text = Element(2, "text", "Permanently delete 4 files?")
+    assert press("OK", screen=[text]) == CONFIRM
+    assert press("OK", screen=[Element(2, "text", "Saved")]) == ALLOW
+
+
+def test_windows_security_prompts_are_never_answered():
+    assert press("Yes", app="consent") == BLOCK
+
+
+def test_guarded_apps_need_a_yes_for_anything():
+    assert press("Copy", app="bitwarden") == CONFIRM
+
+
+def test_passwords():
+    secret = Element(1, "edit", "x", password=True)
+    named = Element(1, "edit", "Master password")
+    assert check(Action("set", id=1, text="a"), ctx(target=secret)).level == BLOCK
+    assert check(Action("set", id=1, text="a"), ctx(target=named)).level == BLOCK
+    assert check(Action("type", text="a"), ctx(focused=secret)).level == BLOCK
+    assert check(Action("key", keys="a"), ctx(focused=secret)).level == BLOCK
+    assert check(Action("read", id=1), ctx(target=secret)).level == BLOCK
+
+
+def test_bank_details_need_a_yes():
+    card = Element(1, "edit", "Card number")
+    assert check(Action("set", id=1, text="1"), ctx(target=card)).level == CONFIRM
+
+
+@pytest.mark.parametrize(
+    ("command", "level"),
+    [
+        ("ls", CONFIRM), ("rm -rf /", BLOCK), ("rm -r -f ~", BLOCK), ("format C:", BLOCK), ("rd /s /q C:\\", BLOCK),
+        ("Remove-Item C:\\ -Recurse -Force", BLOCK), ("rm -rf ./build", CONFIRM), ("mkfs.ext4 /dev/sda", BLOCK),
+    ],
+)  # fmt: skip
+def test_terminals(command, level):
+    assert check(Action("type", text=command), ctx(app="windowsterminal")).level == level
+
+
+def test_enter():
+    box = Element(1, "edit", "Message")
+    send = Element(2, "button", "Send", actions=B)
+    enter = Action("key", keys="enter")
+    assert check(enter, ctx(focused=box)).level == ALLOW
+    assert check(enter, ctx(focused=box, screen=[send])).level == CONFIRM
+    assert check(enter, ctx(focused=box, app="slack")).level == CONFIRM
+    assert check(enter, ctx(focused=send)).level == CONFIRM
+    assert check(enter, ctx(focused=Element(1, "edit", "Search"), screen=[send])).level == ALLOW
+    assert check(Action("key", keys="ctrl+enter"), ctx(focused=box)).level == CONFIRM
+    assert check(Action("type", text="hi\n"), ctx(focused=box, screen=[send])).level == CONFIRM
+
+
+@pytest.mark.parametrize(
+    ("keys", "level"),
+    [("ctrl+c", ALLOW), ("alt+f4", CONFIRM), ("win+r", CONFIRM), ("ctrl+alt+y", BLOCK), ("delete", CONFIRM), ("down", ALLOW)],
+)
+def test_keys(keys, level):
+    assert check(Action("key", keys=keys), ctx()).level == level
+
+
+def test_the_model_label_can_only_add_caution():
+    send = Element(0, "button", "Send", actions=B)
+    plain = Element(0, "button", "Bold", actions=B)
+    at = {"x": 1, "y": 1}
+    assert check(Action("click_at", label="harmless icon", **at), ctx(target=send)).level == CONFIRM
+    assert check(Action("click_at", label="Send", **at), ctx(target=plain)).level == CONFIRM
+    assert check(Action("click_at", label="Bold", **at), ctx(target=plain)).level == ALLOW
+    assert check(Action("click_at", label="Bold", **at), ctx(target=None)).level == CONFIRM
+
+
+def test_commands_need_a_yes_unless_the_user_trusted_them():
+    call = Action("call", tool="mail.send")
+    assert check(call, ctx()).level == CONFIRM
+    assert check(call, ctx(safe=True)).level == ALLOW

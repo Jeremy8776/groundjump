@@ -38,13 +38,15 @@ build-backend = "hatchling.build"
 packages = ["src/slipstream"]
 
 [tool.pytest.ini_options]
+asyncio_default_fixture_loop_scope = "function"
 asyncio_mode = "auto"
 testpaths = ["tests"]
 markers = [
   "desktop: opens the Slipstream test window on the real Windows desktop",
   "localmodel: calls a model on this machine through Ollama",
 ]
-addopts = "-m 'not desktop and not localmodel'"
+# faulthandler prints COM errors that comtypes handles as if they were crashes
+addopts = "-p no:faulthandler -m 'not desktop and not localmodel'"
 
 [tool.ruff]
 line-length = 110
@@ -52,3 +54,5 @@ target-version = "py311"
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP", "ASYNC"]
 ignore = ["E501", "UP042", "B027", "ASYNC109"]
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["ASYNC110", "ASYNC251", "E402"]

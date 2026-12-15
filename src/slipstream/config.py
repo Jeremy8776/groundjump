@@ -37,7 +37,7 @@ class McpServer:
 
 @dataclass
 class Config:
-    model: str = ""  # "provider:model"; empty means a small local Ollama model, if there is one
+    model: str = ""  # "provider:model"; empty means a local Ollama model, if there is one
     base_url: str = ""
     effort: str = ""
     vision: bool | None = None

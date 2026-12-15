@@ -23,6 +23,8 @@ from .worker import Worker
 
 MAX_READ = 4000
 _KEYBOARD = frozenset({"type", "key"})
+# Doing one of these again on an unchanged screen is a model going round in circles.
+_REPEATABLE = frozenset({"click", "set", "type", "click_at", "scroll"})
 
 Ask = Callable[[str, str], Awaitable[str | bool | None]]
 
@@ -56,7 +58,9 @@ class Executor:
             return task.trouble(f"{action.short()} -> failed: {exc}")
         if outcome is Outcome.NEXT:
             task.troubles = 0
-            if self.careful and action.do != "read":
+            # After these the model has something new to read, and lines it has already
+            # written are guesses about it.
+            if self.careful or action.do in {"read", "scroll"}:
                 return Outcome.LOOK
         return outcome
 
@@ -110,6 +114,12 @@ class Executor:
         if isinstance(found, str):
             return task.trouble(f"{action.short()} -> not done: {found}")
         context = found
+        attempt = (_fingerprint(action, context.target), snap.signature())
+        if action.do in _REPEATABLE and attempt in task.tried:
+            return task.trouble(
+                f"{action.short()} -> not repeated: you already did exactly this on this screen. "
+                'Do the next step, or write {"do":"done"} if the task is complete'
+            )
         verdict = safety.check(action, context)
         if verdict.level == safety.BLOCK:
             self.events.emit("say", text=f"I did not do that: {verdict.reason}.")
@@ -139,7 +149,10 @@ class Executor:
         with task.trace.span("act"):
             result = await self.worker.run(self._act, task, action, context, timeout=120)
         task.trace.mark("first_action")
-        task.note(f"{action.short()} -> {result}")
+        task.tried.add(attempt)
+        # Ids change from screen to screen, so the history has to name what was acted on.
+        named = f" on {target.describe()}" if target and action.do != "type" else ""
+        task.note(f"{action.short()}{named} -> {result}")
         return Outcome.NEXT
 
     def _look_up(self, task: Task, action: Action, snap: Snapshot) -> safety.Context | str:
@@ -158,9 +171,9 @@ class Executor:
             if target is None or not target.same_target(known):
                 return "that element is gone or has changed"
             if action.do in {"click", "set"} and not target.enabled:
-                return "that element is disabled"
+                return f"element {action.id} is {target.describe()}, and it is disabled"
             if action.do == "set" and "set" not in target.actions:
-                return "that element is not a text field"
+                return f"element {action.id} is {target.describe()}, not a text field. Check the id"
         elif action.do in {"click_at", "drag"}:
             point = self._to_screen(task, action.x, action.y)
             if point is None:
@@ -243,8 +256,12 @@ class Executor:
 
     async def _confirm(self, task: Task, verdict: safety.Verdict, window: Window | None) -> bool | None:
         where = f' (in "{window.title}")' if window and window.title not in verdict.reason else ""
+        # A model that lost its place may ask to send twice. Say so, so the user can tell.
+        again = "You already said yes to this once. Do it again: " if verdict.reason in task.approved else "OK to "
         with task.trace.span("waiting_for_user"):
-            answer = await self.ask("confirm", f"OK to {verdict.reason}{where}?")
+            answer = await self.ask("confirm", f"{again}{verdict.reason}{where}?")
+        if answer is True:
+            task.approved.add(verdict.reason)
         return answer if isinstance(answer, bool) else None
 
     def _to_screen(self, task: Task, x: float | None, y: float | None) -> tuple[int, int] | None:
@@ -255,6 +272,11 @@ class Executor:
         px = rect.x + round(min(max(x / across, 0), 1) * (rect.w - 1))
         py = rect.y + round(min(max(y / down, 0), 1) * (rect.h - 1))
         return px, py
+
+
+def _fingerprint(action: Action, target: Element | None) -> str:
+    """The action with the element's identity in place of its number, which can change."""
+    return f"{replace(action, id=None)}|{target.describe() if target else ''}"
 
 
 def _caption(action: Action, target: Element | None) -> str:

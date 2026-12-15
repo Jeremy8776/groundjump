@@ -10,6 +10,7 @@ surface as None or PlatformError, never as a crash.
 from __future__ import annotations
 
 import threading
+import time
 from collections.abc import Callable
 from ctypes.wintypes import POINT
 from typing import Any
@@ -18,6 +19,7 @@ import comtypes
 import comtypes.client
 
 from ...core.elements import Element, Rect
+from ...core.matching import ACCEPT, normalise, score
 from ..base import PlatformError
 from . import classic
 
@@ -33,12 +35,17 @@ ROLES = {
     50035: "headeritem", 50036: "table",
 }  # fmt: skip
 _BY_NAME = {name: number for number, name in ROLES.items()}
+_SCROLLBAR_PARTS = {
+    "UpButton", "DownButton", "UpPageButton", "DownPageButton", "Line up", "Line down", "Page up", "Page down",
+    "SmallDecrement", "SmallIncrement", "LargeDecrement", "LargeIncrement",
+}  # fmt: skip
 _STRUCTURE = {"pane", "group", "custom", "list", "menu", "menubar", "tablist", "tree", "grid", "table", "window", "image"}
 _PRESSABLE = {"button", "link", "menuitem", "splitbutton", "tab", "listitem", "treeitem", "checkbox", "radiobutton"}
 _TYPEABLE = {"edit", "document", "combobox", "spinner"}
 
 _TIMEOUT_MS = 2000
 _PRESS_WAIT = 0.25  # seconds; a press that opens a dialog may not return until it is closed
+_LIST_WAIT = 0.6  # seconds; browsers fill a drop-down list a moment after it opens
 _COM_ERRORS = (comtypes.COMError, OSError, ValueError)  # ValueError: a NULL pointer from comtypes
 
 _PROPERTIES = (
@@ -249,6 +256,44 @@ class Uia:
         except _COM_ERRORS:
             return False
 
+    def choose(self, element: Element, text: str) -> bool:
+        """Pick an option in a drop-down list by name. False means it also takes free text and
+        has no such option. A wrong name in a fixed list reports the real options."""
+        raw = element.handle
+        if classic.is_list_only(raw.CachedClassName, raw.CachedNativeWindowHandle):
+            names = classic.options(raw.CachedNativeWindowHandle)
+            if not classic.select(raw.CachedNativeWindowHandle, names.index(_best_option(text, names))):
+                raise PlatformError("the app refused that choice")
+            return True
+        box = self._pattern(raw, U.UIA_ExpandCollapsePatternId, U.IUIAutomationExpandCollapsePattern)
+        items = self._is(U.UIA_ControlTypePropertyId, _BY_NAME["listitem"])
+        try:
+            if box:
+                box.Expand()
+            deadline = time.monotonic() + _LIST_WAIT
+            while True:
+                found = raw.FindAllBuildCache(U.TreeScope_Descendants, items, self.cache)
+                options = {(o := found.GetElement(i)).CachedName or "": o for i in range(found.Length)}
+                if options or not box or time.monotonic() > deadline:
+                    break
+                time.sleep(0.03)
+            if "set" in element.actions and not options:
+                return False
+            chosen = options[_best_option(text, list(options))]
+            pattern = self._pattern(chosen, U.UIA_SelectionItemPatternId, U.IUIAutomationSelectionItemPattern)
+            if pattern is None:
+                raise PlatformError("that list does not let me choose an option")
+            pattern.Select()
+            return True
+        except _COM_ERRORS as exc:
+            raise PlatformError("the app refused that choice") from exc
+        finally:
+            if box:
+                try:
+                    box.Collapse()
+                except _COM_ERRORS:
+                    pass
+
     def scroll(self, hwnd: int, element: Element | None, direction: str, amount: int) -> bool:
         pattern = self._pattern(element.handle, U.UIA_ScrollPatternId, U.IUIAutomationScrollPattern) if element else None
         if pattern is None:
@@ -330,11 +375,21 @@ def _readable(automation_id: str) -> str:
     return automation_id if 3 <= len(automation_id) <= 40 and letters * 2 > len(automation_id) else ""
 
 
+def _best_option(text: str, names: list[str]) -> str:
+    best = max(names, key=lambda name: score(normalise(text), normalise(name)), default="")
+    if score(normalise(text), normalise(best)) < ACCEPT:
+        listed = ", ".join(names[:20]) or "none that I can read"
+        raise PlatformError(f"there is no option {text!r}. The options are: {listed}")
+    return best
+
+
 def _same_text(left: str, right: str) -> bool:
     return left.replace("\r\n", "\n").replace("\r", "\n").rstrip() == right.replace("\r\n", "\n").rstrip()
 
 
 def _is_noise(element: Element, last_name: str) -> bool:
+    if element.hint in _SCROLLBAR_PARTS and element.role == "button":
+        return True
     if element.role in _STRUCTURE and not (element.name and element.actions):
         return True
     if element.role == "text" and (not element.name or element.name == last_name):

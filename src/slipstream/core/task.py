@@ -28,6 +28,7 @@ class Task:
     history: list[str] = field(default_factory=list)
     inbox: deque[str] = field(default_factory=deque)  # new orders not looked at yet
     grants: set[str] = field(default_factory=set)
+    approved: set[str] = field(default_factory=set)  # what the user has said yes to
     marker: str = field(default_factory=lambda: secrets.token_hex(4))
     stop_token: CancelToken = field(default_factory=CancelToken)
     redirected: asyncio.Event = field(default_factory=asyncio.Event)
@@ -37,6 +38,7 @@ class Task:
     turns: int = 0
     troubles: int = 0  # consecutive failures, blocked actions or empty replies
     closing: str = ""
+    tried: set[tuple[str, int]] = field(default_factory=set)  # (what was done, screen it was done on)
 
     def __post_init__(self) -> None:
         self.action_token = CancelToken(self.stop_token)

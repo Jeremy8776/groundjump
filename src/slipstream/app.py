@@ -111,7 +111,7 @@ class App:
         voice = self._make_voice() if config.voice.enabled else None
         self._start_keys(voice)
         if model:
-            self._job(self._prepare_model(model))
+            self._preparing = self._job(self._prepare_model(model))
         if voice:
             self._job(self._prepare_voice(voice))
         self.events.status("idle")
@@ -139,8 +139,9 @@ class App:
         return model
 
     async def _prepare_model(self, model: Model) -> None:
+        assert self.engine
         try:
-            await model.prepare()
+            await self.engine.warm_up()
             print(f"  {model.name} is ready")
         except ModelError as exc:
             print(f"  note: {exc}")
@@ -241,10 +242,11 @@ class App:
 
         threading.Thread(target=read, name="terminal", daemon=True).start()
 
-    def _job(self, work: Any) -> None:
+    def _job(self, work: Any) -> asyncio.Task[None]:
         job = asyncio.ensure_future(work)
         self._jobs.add(job)
         job.add_done_callback(self._jobs.discard)
+        return job
 
     async def _close(self) -> None:
         for job in list(self._jobs):

@@ -38,7 +38,7 @@ class EngineConfig:
     careful: bool = False  # show each step and look again after it
     max_turns: int = 30
     max_troubles: int = 4
-    settle_change_ms: int = 350  # how long to wait for a first sign of change
+    settle_change_ms: int = 250  # how long to wait for a first sign of change
     settle_limit_ms: int = 1500  # how long to wait for the screen to stop changing
     settle_step_ms: int = 40
 
@@ -85,6 +85,21 @@ class Engine:
         self._loop = asyncio.get_running_loop()
         await self.worker.start()
         return await self.commands.start()
+
+    async def warm_up(self) -> None:
+        """Load the model, learn what it can do, and have it read the fixed instructions once.
+        Local servers keep that in their prompt cache, so the first real order starts fast.
+        A paid model is only asked for what it can do, never for an answer."""
+        if self.model is None:
+            return
+        await self.model.prepare()
+        self.executor.coordinates = self.model.caps.coordinates
+        if self.model.caps.paid:
+            return
+        system = system_prompt(self.model.caps, self.commands.specs(), self.platform.caps.name)
+        async with contextlib.aclosing(self.model.stream(Request(system, "The user said: wait", max_tokens=1))) as out:
+            async for _ in out:
+                pass
 
     async def close(self) -> None:
         self.stop()
@@ -171,7 +186,7 @@ class Engine:
     # ----------------------------------------------------------------- task
 
     async def _run(self, task: Task) -> None:
-        state, text = "idle", ""
+        state, text = "done", ""
         try:
             text = await self._work(task)
         except asyncio.CancelledError:
@@ -185,11 +200,12 @@ class Engine:
             task.trace.mark("finished")
             self.last_trace = task.trace
             self.trace_log.write(task.trace)
-            self._earlier.extend(task.goals[-1:])
+            if task.goals:
+                self._earlier.append(f"{task.goals[-1]!r} ({state}: {text})")
             self.task = None
             self.events.emit("clear")
-            self.events.emit("finished", ok=state == "idle", state=state, text=text, timing=task.trace.line())
-            self.events.status(state, text)
+            self.events.emit("finished", ok=state == "done", state=state, text=text, timing=task.trace.line())
+            self.events.status("idle" if state == "done" else state, text)
 
     async def _work(self, task: Task) -> str:
         snap, early = await self._first_look(task)
@@ -214,12 +230,16 @@ class Engine:
             if task.troubles >= self.config.max_troubles:
                 raise ModelError("I got stuck, so I stopped. Last step: " + task.history[-1].lstrip("- "))
             task.turns += 1
+            tried = len(task.tried)
             outcome = await self._turn(task, snap)
             if outcome is Outcome.DENIED and not task.inbox:
                 return "OK, I left it."
             if outcome is Outcome.DONE and not task.inbox:
                 return task.closing or "Done."
+            steps, old = len(task.tried), snap.signature()
             snap = await self._settle(task, snap)
+            if steps > tried and snap.signature() == old:
+                task.note("after that, nothing in the list of elements changed")
 
     async def _order(self, task: Task, text: str, snap: Snapshot) -> tuple[Outcome, Snapshot]:
         """Try the fast path, step by step. Whatever it cannot do becomes a goal for the model."""

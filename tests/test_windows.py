@@ -1,0 +1,173 @@
+"""Windows parts. The tests marked `desktop` open the Slipstream test window, read and press
+only that, and check what really happened in the window's own state file."""
+
+import asyncio
+import sys
+import threading
+import time
+
+import pytest
+
+if sys.platform != "win32":
+    pytest.skip("Windows only", allow_module_level=True)
+
+from slipstream.core.cancel import Cancelled, CancelToken
+from slipstream.core.engine import Engine
+from slipstream.core.events import Events
+from slipstream.demo.window import DemoWindow
+from slipstream.models.registry import create_model, pick_local_model
+from slipstream.platform.base import KeyBindings, KeyHandlers, PlatformError
+from slipstream.platform.windows.backend import WindowsPlatform
+from slipstream.platform.windows.hotkeys import WindowsHotkeys
+from slipstream.platform.windows.keyboard import VK, parse_chord
+
+
+def test_chords():
+    assert parse_chord("Ctrl + Shift + S") == ([VK["ctrl"], VK["shift"]], ord("S"))
+    assert parse_chord("f9") == ([], 0x78) and parse_chord("pagedown")[1] == VK["pagedown"]
+    assert parse_chord("ctrl++")[0][0] == VK["ctrl"]
+    for bad in ("hyper+a", "ctrl+banana"):
+        with pytest.raises(PlatformError):
+            parse_chord(bad)
+
+
+def test_a_taken_stop_key_prevents_starting():
+    keys = KeyBindings(talk="", stop="ctrl+alt+shift+f11", command_bar="", approve="", deny="")
+    handlers = KeyHandlers(stop=lambda: None)
+    first, second = WindowsHotkeys(), WindowsHotkeys()
+    assert first.start(keys, handlers) == []
+    try:
+        with pytest.raises(PlatformError, match="taken"):
+            second.start(keys, handlers)
+    finally:
+        first.close()
+    third = WindowsHotkeys()  # closing gives the key back
+    assert third.start(keys, handlers) == []
+    third.close()
+
+
+# ------------------------------------------------------------------ desktop
+
+GO = CancelToken()
+
+
+@pytest.fixture(scope="module")
+def demo():
+    with DemoWindow(background=True) as window:
+        yield window
+
+
+@pytest.fixture
+def platform(demo):
+    made = WindowsPlatform(pin=demo.hwnd)
+    made.start()
+    yield made
+    made.close()
+
+
+def named(platform, name, role=""):
+    return next(e for e in platform.snapshot().elements if e.name == name and role in ("", e.role))
+
+
+@pytest.mark.desktop
+def test_reading_the_window(platform):
+    snap = platform.snapshot()
+    names = [e.name for e in snap.elements]
+    assert {"To", "Subject", "Message body", "Urgent", "Send", "Centre", "Password"} <= set(names)
+    assert "Line up" not in names and not snap.truncated
+    assert named(platform, "Password").password and "password-field" in snap.render()
+
+
+@pytest.mark.desktop
+def test_acting_without_the_keyboard_or_focus(platform, demo):
+    platform.set_text(named(platform, "To", "edit"), "andrew@example.test", GO)
+    platform.set_text(named(platform, "Message body"), "One\nTwo £ é 😀", GO)
+    platform.click(named(platform, "Urgent"), "left", GO)
+    platform.set_text(named(platform, "Folder", "combobox"), "travel", GO)
+    platform.click(named(platform, "Centre"), "left", GO)
+    state = demo.wait_for(lambda s: s["moves"] and s["folder"])
+    assert (state["to"], state["urgent"], state["folder"]) == ("andrew@example.test", True, "Travel")
+    assert state["body"].replace("\r\n", "\n") == "One\nTwo £ é 😀"
+    assert platform.read_text(named(platform, "Message body")).replace("\r", "\n").count("Two") == 1
+
+
+@pytest.mark.desktop
+def test_an_option_that_does_not_exist_is_an_error(platform):
+    with pytest.raises(PlatformError, match="Work, Home, Travel"):
+        platform.set_text(named(platform, "Folder", "combobox"), "Moon", GO)
+
+
+@pytest.mark.desktop
+def test_a_button_that_opens_a_dialog_does_not_hang(platform):
+    started = time.perf_counter()
+    platform.click(named(platform, "Show dialog"), "left", GO)
+    assert time.perf_counter() - started < 0.5
+    time.sleep(0.3)
+    snap = platform.snapshot()
+    assert snap.window.title == "Test dialog"
+    platform.click(next(e for e in snap.elements if e.name in {"Cancel", "OK"}), "left", GO)
+    time.sleep(0.2)
+    assert platform.snapshot().window.title == "Slipstream Test Window"
+
+
+@pytest.mark.desktop
+def test_real_keystrokes_and_stopping_them(platform, demo):
+    """Brings the test window to the front for about two seconds."""
+    subject = named(platform, "Subject", "edit")
+    platform.set_text(subject, "", GO)
+    platform.click(subject, "left", GO)
+    platform.type_text("Héllo 😀", GO)
+    demo.wait_for(lambda s: s["subject"] == "Héllo 😀")
+    token = CancelToken()
+    threading.Timer(0.1, token.cancel).start()
+    with pytest.raises(Cancelled):
+        platform.type_text("x" * 5000, token)
+    time.sleep(0.3)
+    assert demo.wait_for(lambda s: 0 < s["subject"].count("x") < 2000)
+
+
+def test_typing_never_spills_into_another_window(monkeypatch):
+    """If something else comes to the front, typing stops instead of going there."""
+    from slipstream.platform.windows import keyboard
+
+    sent = []
+    monkeypatch.setattr(keyboard, "_send", sent.append)
+
+    def lost():
+        raise PlatformError("another window is in front")
+
+    with pytest.raises(PlatformError):
+        keyboard.type_text("secret", GO, lost)
+    assert sent == []
+
+
+@pytest.mark.desktop
+@pytest.mark.localmodel
+async def test_a_typed_instruction_completes_a_task_with_a_local_model():
+    with DemoWindow(background=True) as demo:
+        await _email_task(demo)
+
+
+async def _email_task(demo):
+    spec = await pick_local_model()
+    if not spec:
+        pytest.skip("no local model")
+    asked = []
+
+    def sink(event):
+        if event["type"] == "confirm":
+            asked.append(event["text"])
+            engine.decide(True)
+
+    loop = asyncio.get_running_loop()
+    engine = Engine(
+        WindowsPlatform(pin=demo.hwnd), create_model(spec), Events(lambda e: loop.call_soon(sink, e))
+    )
+    await engine.start()
+    await engine.warm_up()
+    engine.submit("email andrew@example.test about lunch on Friday, mark it urgent and send it")
+    await engine.wait()
+    await engine.close()
+    sent = demo.wait_for(lambda s: s["sent"])["sent"]
+    assert len(sent) == 1 and len(asked) == 1
+    assert sent[0]["to"] == "andrew@example.test" and "lunch" in sent[0]["body"].casefold()

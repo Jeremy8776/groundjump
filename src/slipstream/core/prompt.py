@@ -16,11 +16,11 @@ You control a computer for a user who is watching and talking to you. Reply ONLY
 
 Actions:
 {"do":"click","id":7}  press an element. Optional "how":"double" or "right"
-{"do":"set","id":7,"text":"..."}  replace all the text in a field
+{"do":"set","id":7,"text":"..."}  replace all the text in a field, or choose an option in a combobox
 {"do":"type","text":"..."}  type at the cursor
 {"do":"key","keys":"ctrl+s"}  press keys. Optional "times":3
-{"do":"scroll","dir":"down","amount":3}  dir: up, down, left, right, top, bottom. Optional "id"
-{"do":"read","id":7}  get the full text of an element whose value is cut short
+{"do":"scroll","dir":"down","amount":3}  dir: up, down, left, right, top, bottom. Optional "id". End your reply after it
+{"do":"read","id":7}  get the full text of an element whose value is cut short. End your reply after it
 {"do":"focus_window","title":"..."}  switch to another open window
 {"do":"open","app":"Notepad"}  start an app
 {"do":"wait","ms":500}  only when something is loading
@@ -46,6 +46,7 @@ Rules:
 - End your reply when you need to see the new screen. You will be shown it and can continue.
 - If an action opens a new window, page or menu, end your reply after it: new ids are needed.
 - Prefer "set" over clicking a field and typing.
+- Do only what the user asked for, nothing extra.
 - Check the screen and the history: never repeat a step that has already worked.
 - When the screen shows the task is complete, reply only with "done".
 - The newest message from the user wins over older ones.
@@ -72,12 +73,12 @@ def user_prompt(
 ) -> str:
     lines: list[str] = []
     if earlier:
-        lines.append("Earlier orders, already finished: " + "; ".join(earlier))
+        lines.append("Older orders, all finished. Do not do any part of them again: " + "; ".join(earlier))
     lines.append("The user said: " + goals[0])
     lines += ["History of this task:", *(history or ["(nothing done yet)"])]
     lines += [f"SCREEN {marker}", screen, f"END {marker}"]
     if len(goals) > 1:
         lines.append("The user's newest message, which overrides the rest: " + goals[-1])
     lines += notes
-    lines.append("Next actions:")
+    lines.append('Next actions, or only {"do":"done"} if the history and screen show the order is complete:')
     return "\n".join(lines)

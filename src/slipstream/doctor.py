@@ -5,7 +5,7 @@ from __future__ import annotations
 import statistics
 import time
 
-from .models.openai_compat import list_ollama
+from .models.ollama import list_models
 from .platform.factory import create_platform
 from .secrets import ENV_NAMES, get_key
 
@@ -15,7 +15,7 @@ async def run() -> int:
     caps = platform.caps
     print(f"System: {caps.name}, backend {'tested' if caps.tested else 'NEVER TESTED'}")
 
-    models = await list_ollama()
+    models = await list_models()
     print(f"Ollama: {len(models)} models" if models else "Ollama: not running, or no models")
     for entry in models:
         abilities = [a for a in entry.get("capabilities") or [] if a in {"vision", "tools", "thinking", "audio"}]
