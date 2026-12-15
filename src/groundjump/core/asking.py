@@ -8,9 +8,12 @@ from __future__ import annotations
 import asyncio
 
 from ..models.base import ModelCaps, Request
+from ..platform.base import Platform
 from . import fastpath
 from .drawing import PAPER, height
 from .elements import Snapshot
+from .eyes import HINT
+from .looking import after_click
 from .picture import encode
 from .prompt import SURFACE_HINTS, user_prompt
 from .screens import spoken_names
@@ -19,17 +22,31 @@ from .task import Task
 from .worker import Worker
 
 
+def wants_picture(task: Task, snap: Snapshot, caps: ModelCaps, platform: Platform) -> bool:
+    return bool((task.want_picture or snap.sparse) and caps.vision and platform.caps.capture and snap.window)
+
+
 async def build(
     task: Task, snap: Snapshot, caps: ModelCaps, system: str, worker: Worker, shown: Shown, earlier: list[str]
 ) -> Request:
     platform, notes = worker.platform, []
-    task.picture = task.picture_rect = None
-    if (task.want_picture or snap.sparse) and caps.vision and platform.caps.capture and snap.window:
+    task.picture = task.picture_rect = task.shot = None
+    if wants_picture(task, snap, caps, platform):
         with task.trace.span("picture"):
-            shot = await worker.run(platform.capture)
+            clicked, task.clicked, changed = task.clicked, None, True
+            if clicked:
+                shot, changed = await after_click(task, worker, *clicked)
+            else:
+                shot = await worker.run(platform.capture)
             task.picture = await asyncio.to_thread(encode, shot.image, caps)
-        task.picture_rect = shot.rect
+        task.picture_rect, task.shot, task.painted_seen = shot.rect, shot, task.painted
         notes.append("A picture of the window is attached.")
+        if not changed:
+            notes.append("Nothing in the window looks different since your last click_at. Do not simply do it again.")
+        if caps.points is False:
+            notes.append("You can read the picture, but you cannot click in it. If the list has nothing to go on with, say so.")
+        elif not any(e.clickable or "set" in e.actions for e in snap.elements):
+            notes.append(HINT)  # without it, models make up ids
     elif snap.sparse and not caps.vision:
         notes.append("This window shows few elements, and you cannot see pictures. If you cannot go on, say so.")
     task.want_picture = False

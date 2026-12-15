@@ -60,6 +60,8 @@ _MARK_SEEN = """\
 """
 _VISION = """\
 {"do":"look"}  get a picture of the window. Slow: use it only when the list does not show what you need. After click_at, drag and paint the next picture comes by itself
+"""
+_POINTING = """\
 {"do":"click_at","x":10,"y":20,"label":"what is there"}  click a place in the picture, only for things that are not in the list
 {"do":"drag","x":10,"y":20,"to_x":30,"to_y":40,"label":"what is moved"}
 """
@@ -98,7 +100,9 @@ def system_prompt(
     if drawing and painting:
         parts.append(_TWO_WAYS)
     if caps.vision:
-        parts += [_VISION, _MARK_SEEN if drawing else "", _PAINT_SEEN if painting else "", _COORDS[caps.coordinates]]
+        parts.append(_VISION)
+    if caps.vision and caps.points is not False:
+        parts += [_POINTING, _MARK_SEEN if drawing else "", _PAINT_SEEN if painting else "", _COORDS[caps.coordinates]]
     if commands:
         parts.append('{"do":"call","tool":"name","args":{}}  run a direct command. Prefer it when one fits:\n')
         parts += [f"  {c.name}: {c.summary} args: {c.args}\n" for c in commands]

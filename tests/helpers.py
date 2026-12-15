@@ -9,6 +9,7 @@ from typing import Any
 from groundjump.core.elements import Element
 from groundjump.core.engine import Engine, EngineConfig
 from groundjump.core.events import Events
+from groundjump.core.eyes import Eyes
 from groundjump.models.base import ModelCaps
 from groundjump.models.mock import ScriptedModel
 from groundjump.platform.mock import MockPlatform, button, field
@@ -30,13 +31,14 @@ def mail() -> MockPlatform:
 
 
 class Rig:
-    def __init__(self, replies=(), *, platform=None, caps=None, delay=0.0, chunk=7, commands=None, **config) -> None:
+    def __init__(self, replies=(), *, platform=None, caps=None, delay=0.0, chunk=7, commands=None, eyes=None, **config) -> None:
         self.platform = platform or mail()
         self.model = ScriptedModel(list(replies), caps=caps or ModelCaps(), delay=delay, chunk=chunk)
         self.events: list[dict[str, Any]] = []
         self.engine = Engine(
             self.platform, self.model, Events(self.events.append),
             commands=commands, config=EngineConfig(**{**QUICK, **config}),
+            eyes=eyes or Eyes(learn=False, closer=False),  # each asks the model on its own, see test_eyes.py
         )  # fmt: skip
 
     async def __aenter__(self) -> Rig:

@@ -13,6 +13,7 @@ from ..platform.base import Platform, PlatformError
 from . import aim, space
 from .actions import Action
 from .elements import Rect, Snapshot, quote
+from .pointing import Convention
 from .screens import Screen, find_screen, for_model, screen_at, title
 from .shown import Shown
 from .surface import APP, EITHER, SCREEN, answered, wish
@@ -29,13 +30,13 @@ class OnScreen:
     shown: Shown
     ask: Ask
     surface: str
-    coordinates: str
+    convention: Convention | None
 
     def _label(self, task: Task, action: Action, snap: Snapshot) -> None:
         element = snap.by_id(action.id)
         if element and element.rect:
             self.shown.note(element.rect, action.text)
-        elif (point := aim.to_screen(task, action.x, action.y, self.coordinates)) is not None:
+        elif (point := aim.to_screen(task, action.x, action.y, self.convention)) is not None:
             self.shown.note(Rect(point[0] - 12, point[1] - 12, 24, 24), action.text)
         else:
             task.note(f"{action.short()} -> nothing to attach the label to")
@@ -65,7 +66,7 @@ class OnScreen:
         else:
             if task.surface == APP and not await self._right_surface(task, action, SCREEN, snap):
                 return Outcome.LOOK
-            rect = aim.marked(task, action, snap, window, self.coordinates)
+            rect = aim.marked(task, action, snap, window, self.convention)
             if rect is None or rect.area == 0:
                 return task.trouble(f"{action.short()} -> nothing there to mark")
             self.shown.mark(rect, action.shape)

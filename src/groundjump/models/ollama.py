@@ -43,7 +43,12 @@ class Ollama(Model):
         self.caps = ModelCaps(vision=bool(vision), tools=True)
         self._vision = vision
         self._can_think = False
+        self._version = ""
         self._client = client or new_client()
+
+    @property
+    def identity(self) -> str:
+        return f"{self.base} {self.model} {self._version}"
 
     def _body(self, request: Request) -> dict[str, Any]:
         message: dict[str, Any] = {"role": "user", "content": request.user}
@@ -83,7 +88,9 @@ class Ollama(Model):
             if shown.status_code == 404:
                 raise ModelError(f"Ollama does not have {self.model}. See: ollama list")
             shown.raise_for_status()
-            abilities = shown.json().get("capabilities") or []
+            about = shown.json()
+            abilities = about.get("capabilities") or []
+            self._version = str(about.get("modified_at") or "")  # a newer download may point differently
         except httpx.ConnectError as exc:
             raise ModelError("Ollama is not running. Start it, or choose another model.") from exc
         except (httpx.HTTPError, ValueError) as exc:

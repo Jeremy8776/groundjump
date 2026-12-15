@@ -53,7 +53,7 @@ class ClaudeCode(Model):
     def __init__(self, model: str = DEFAULT_MODEL, *, effort: str = "low", program: list[str] | None = None) -> None:
         self.model, self.effort = model, effort
         self.name = f"Claude {model} (your subscription)"
-        self.caps = ModelCaps(vision=True, tools=True, paid=True, coordinates="pixels", max_image_edge=1568)
+        self.caps = ModelCaps(vision=True, tools=True, paid=True, coordinates="pixels", points=True, max_image_edge=1568, max_image_tokens=1568)
         self._program = program
         self._environment = clean_environment(dict(os.environ))
         self._signed_in = False

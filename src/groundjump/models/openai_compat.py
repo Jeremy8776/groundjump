@@ -14,7 +14,7 @@ from typing import Any
 
 import httpx
 
-from .base import Model, ModelCaps, ModelError, ReplyCut, Request
+from .base import LARGE, Model, ModelCaps, ModelError, ReplyCut, Request
 from .http import BadRequest, new_client, post_stream, read_sse
 
 _OPTIONAL = ("reasoning_effort", "stream_options", "temperature")
@@ -61,8 +61,9 @@ class OpenAICompatible(Model):
         self.base = (base_url or preset.base_url).rstrip("/")
         self.effort = effort or preset.effort
         self.caps = ModelCaps(
-            vision=preset.vision if vision is None else vision, tools=True, paid=preset.paid, coordinates="norm1000"
-        )
+            vision=preset.vision if vision is None else vision, tools=True, paid=preset.paid, coordinates="norm1000",
+            **({"points": True, **LARGE} if preset.paid else {}),
+        )  # fmt: skip
         self._key = key
         self._client = client or new_client()
         self._refused: set[str] = set()

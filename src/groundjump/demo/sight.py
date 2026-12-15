@@ -38,6 +38,7 @@ from PIL import Image
 from ..core import pointing
 from ..core.calibrate import ask_point, calibrate
 from ..core.elements import Element, Rect
+from ..core.eyes import CLOSER, HINT, crop_side
 from ..core.picture import encode, zoom
 from ..core.prompt import system_prompt
 from ..models.base import ModelCaps
@@ -46,11 +47,6 @@ from .sight_scenes import Scene, scenes
 
 AT = (100, 60)  # where the window sits on the pretend desktop, so offsets are tested too
 OS_NAME = "Windows 11"
-HINT = "Nothing in this window is in the list, so point at things in the picture with click_at."
-SECOND_NOTE = (
-    "This picture is only a small part of the window, enlarged, around the place you chose. "
-    "Click the same thing again, in this picture."
-)
 
 
 def window_rect(scene: Scene) -> Rect:
@@ -59,11 +55,6 @@ def window_rect(scene: Scene) -> Rect:
 
 def shifted(rect: Rect) -> Rect:
     return Rect(rect.x + AT[0], rect.y + AT[1], rect.w, rect.h)
-
-
-def crop_side(window: Rect) -> int:
-    """A fifth of the window's long side, at least 256 desktop pixels."""
-    return max(256, max(window.w, window.h) // 5)
 
 
 def enlarged(scene: Scene, crop: Rect, caps: ModelCaps) -> Image.Image:
@@ -99,7 +90,7 @@ async def run(args: argparse.Namespace) -> dict[str, Any]:
                 first = pointing.to_desktop(*seen, (pic.width, pic.height), window, convention)
                 crop = pointing.crop_around(first, window, crop_side(window))
                 zoom = encode(enlarged(scene, crop, caps), caps, quality=args.quality)
-                again, secs2, reply2 = await ask_point(model, system, item.order, zoom, [*hint, SECOND_NOTE])
+                again, secs2, reply2 = await ask_point(model, system, item.order, zoom, [*hint, CLOSER])
                 record["second"] = {
                     "crop": _box(crop), "pic": [zoom.width, zoom.height], "secs": round(secs2, 3),
                     "raw": [again.x, again.y] if again else (loose_point(reply2) if record["raw"] is None else None),

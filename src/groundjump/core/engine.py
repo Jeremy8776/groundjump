@@ -20,10 +20,11 @@ from ..models.base import Model, ModelError, ReplyCut, Request
 from ..platform.base import Platform, PlatformError
 from . import fastpath
 from .actions import PASSIVE, Action, ActionError
-from .asking import build
+from .asking import build, wants_picture
 from .elements import Snapshot, clip
 from .events import Events
 from .executor import Executor
+from .eyes import Eyes
 from .latency import Trace, TraceLog, whereabouts
 from .prompt import system_prompt
 from .reply import END, Cut, Reply
@@ -69,6 +70,7 @@ class Engine:
         commands: CommandRegistry | None = None,
         config: EngineConfig | None = None,
         trace_log: TraceLog | None = None,
+        eyes: Eyes | None = None,
     ) -> None:
         self.config = config or EngineConfig()
         self.model = model
@@ -80,11 +82,13 @@ class Engine:
         self.settler = Settler(self.worker, platform, cfg.settle_change_ms, cfg.settle_limit_ms, cfg.settle_step_ms)
         self.trace_log = trace_log or TraceLog(None)
         self.shown = Shown(events, drawing=platform.caps.drawing)
+        self.eyes = eyes or Eyes()
         self.executor = Executor(
-            self.worker, events, self.commands, self._ask_user, self.shown, careful=self.config.careful
+            self.worker, events, self.commands, self._ask_user, self.shown, careful=self.config.careful, eyes=self.eyes
         )
+        self.executor.closer = self._look_closer
         if model:
-            self.executor.coordinates = model.caps.coordinates
+            self.eyes.meet(model)
         self.called = ""  # what the user calls it
         self.aside: Callable[[str], bool] = lambda text: False  # takes orders about the app itself, such as its name
         self.task: Task | None = None
@@ -111,7 +115,7 @@ class Engine:
         if self.model is None:
             return
         await self.model.prepare()
-        self.executor.coordinates = self.model.caps.coordinates
+        self.eyes.meet(self.model)
         system = self._system(self.model)
         await self.model.expect(system)
         if self.model.caps.paid:
@@ -329,8 +333,15 @@ class Engine:
     async def _think(self, task: Task, look: Look) -> tuple[Outcome, Snapshot]:
         """A turn, on a look at the screen that may not have held still yet. If it did not, the turn starts
         again on the newer screen, and nothing from the old reply is done."""
+        assert self.model
         picture = task.want_picture  # making a request uses it up, and the next one needs it as much
         while True:
+            if self.eyes.unsure(self.model.caps) and wants_picture(task, look.snap, self.model.caps, self.platform):
+                self.events.status("thinking", f"Learning how {self.model.name} points at pictures. Only this once")
+                with task.trace.span("learn_pointing"):
+                    if not await self.eyes.learn(self.model, self.platform.caps.name, task.redirected):
+                        return Outcome.LOOK, look.snap
+                look = Look(await self._snapshot(task))  # that took seconds
             try:
                 return await self._turn(task, look), look.snap
             except Stale as stale:
@@ -384,6 +395,9 @@ class Engine:
         if not acted:
             return task.trouble('your reply had no action in it. Reply only with action lines, or {"do":"done"}')
         return Outcome.LOOK
+
+    async def _look_closer(self, task: Task, action: Action) -> Action:
+        return await self.eyes.look_closer(self.model, self._system(self.model), task, action) if self.model else action
 
     async def _next(self, reply: Reply, task: Task) -> object | None:
         """Next item from the model, or None as soon as the user says something new."""

@@ -15,6 +15,7 @@ from .commands.mcp import McpProvider
 from .config import HOME, Config, ConfigError
 from .core.engine import Engine, EngineConfig
 from .core.events import Events
+from .core.eyes import Eyes
 from .core.latency import TraceLog
 from .core.takeover import MouseWatch
 from .models.base import Model, ModelError
@@ -137,6 +138,7 @@ class App:
             commands=commands,
             config=EngineConfig(careful=config.pace == "careful"),
             trace_log=TraceLog(HOME / "latency.jsonl" if config.log_latency else None),
+            eyes=Eyes(HOME / "pointing.json"),
         )
         self.engine.shown.visible = overlay
         if (size := textsize.remembered()) is not None:

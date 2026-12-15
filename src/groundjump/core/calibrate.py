@@ -17,7 +17,7 @@ from dataclasses import dataclass, field, replace
 
 from PIL import Image, ImageDraw
 
-from ..models.base import Model, Picture, Request
+from ..models.base import Model, Picture, ReplyCut, Request
 from . import pointing
 from .actions import Action, ActionStream
 from .picture import encode
@@ -71,6 +71,8 @@ async def ask_point(model: Model, system: str, order: str, pic: Picture, notes: 
             for item in parser.feed(chunk):
                 if isinstance(item, Action) and item.do == "click_at":
                     return item, time.perf_counter() - start, "".join(text)
+    except ReplyCut:
+        pass  # it went on without pointing, which is an answer too
     finally:
         await stream.aclose()  # type: ignore[attr-defined]
     return None, time.perf_counter() - start, "".join(text)

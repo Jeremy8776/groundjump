@@ -74,6 +74,14 @@ def to_desktop(x: float, y: float, size: tuple[int, int], rect: Rect, convention
     return rect.x + round(fx * (rect.w - 1)), rect.y + round(fy * (rect.h - 1))
 
 
+def from_desktop(point: tuple[int, int], size: tuple[int, int], rect: Rect, convention: Convention) -> tuple[float, float]:
+    """The inverse of `to_desktop`: what the model would have written for this desktop point."""
+    across, down = size if convention.unit == "pixels" else (1.0, 1.0) if convention.unit == "norm1" else (1000.0, 1000.0)
+    x = (point[0] - rect.x) / max(rect.w - 1, 1) * across
+    y = (point[1] - rect.y) / max(rect.h - 1, 1) * down
+    return (y, x) if convention.swapped else (x, y)
+
+
 def error(samples: Sequence[Sample], convention: Convention) -> float:
     """Median distance from the truth, as a fraction of the picture's diagonal."""
     if not samples:

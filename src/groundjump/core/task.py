@@ -7,11 +7,15 @@ import secrets
 from collections import deque
 from dataclasses import dataclass, field
 from enum import Enum, auto
+from typing import TYPE_CHECKING
 
 from ..models.base import Picture
 from .cancel import CancelToken
 from .elements import Rect
 from .latency import Trace
+
+if TYPE_CHECKING:
+    from ..platform.base import Shot
 
 
 class Outcome(Enum):
@@ -36,6 +40,8 @@ class Task:
     moved: bool = False  # this reply already switched to another window, so its ids are old
     picture: Picture | None = None  # what the model is looking at in this turn
     picture_rect: Rect | None = None
+    shot: Shot | None = None  # the same picture, full size and as it was taken
+    clicked: tuple[Shot, tuple[int, int]] | None = None  # the last click by sight: how it looked just before, and where
     turns: int = 0
     troubles: int = 0  # consecutive failures, blocked actions or empty replies
     idle: int = 0  # consecutive turns in which nothing was done and nothing changed
@@ -44,6 +50,7 @@ class Task:
     surface: str = ""  # where a drawing has to go, see surface.py. "" when that does not matter
     by_sight: bool = False  # this turn worked on what only a picture shows
     painted: int = 0  # lines drawn inside an app
+    painted_seen: int = 0  # how many of them are in the picture
     tried: set[tuple[str, int]] = field(default_factory=set)  # (what was done, screen it was done on)
 
     def __post_init__(self) -> None:

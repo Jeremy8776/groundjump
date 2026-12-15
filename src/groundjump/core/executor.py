@@ -12,14 +12,17 @@ from contextlib import suppress
 from dataclasses import replace
 
 from ..commands.base import CommandError, CommandRegistry
-from ..platform.base import Platform, PlatformError
+from ..platform.base import Platform, PlatformError, Shot
 from . import aim, reflex, safety
 from .actions import PASSIVE, Action
 from .cancel import Cancelled
 from .drawing import within
 from .elements import Element, Rect, Snapshot, Window, anchors, quote, twins
 from .events import Events
+from .eyes import Eyes
+from .looking import moved_on
 from .onscreen import OnScreen
+from .pointing import Convention
 from .shown import Shown
 from .surface import APP
 from .switch import MAX_READ, Switching
@@ -32,16 +35,15 @@ _KEYBOARD = frozenset({"type", "key"})
 _REPEATABLE = frozenset({"click", "set", "type", "click_at", "scroll", "paint"})
 
 Ask = Callable[[str, str], Awaitable[str | bool | None]]
+Closer = Callable[[Task, Action], Awaitable[Action]]
 
 
 class Executor(OnScreen, Switching):
     """`ask(kind, text)` waits for the user: True/False for "confirm", text for "question",
     and None when the user said something else instead."""
 
-    coordinates = aim.NORM  # how the current model points at pictures
-
     def __init__(
-        self, worker: Worker, events: Events, commands: CommandRegistry, ask: Ask, shown: Shown, *, careful: bool = False
+        self, worker: Worker, events: Events, commands: CommandRegistry, ask: Ask, shown: Shown, *, careful: bool = False, eyes: Eyes | None = None
     ) -> None:
         self.worker = worker
         self.platform: Platform = worker.platform
@@ -50,8 +52,16 @@ class Executor(OnScreen, Switching):
         self.ask = ask
         self.shown = shown
         self.careful = careful
+        self.eyes = eyes or Eyes(learn=False, closer=False)
+        self.closer: Closer = _as_it_is  # a second look before a click by sight
         self.pause = 0.7
+        self._before: Shot | None = None  # the window just before a click by sight
         self.surface = ""  # what the user chose the last time that it was not clear, see surface.py
+
+    @property
+    def convention(self) -> Convention | None:
+        """How the current model points at pictures. None: it cannot."""
+        return self.eyes.convention
 
     async def perform(self, task: Task, action: Action, snap: Snapshot) -> Outcome:
         before = task.troubles
@@ -127,19 +137,25 @@ class Executor(OnScreen, Switching):
         if action.do == "paint" and not await self._right_surface(task, action, APP, snap):
             return Outcome.LOOK
 
+        asked = action  # what the model wrote, which is what the history and the check for going in circles use
+        if action.x is not None:
+            if self.convention is None:
+                return task.trouble(f"{action.short()} -> not done: you cannot point at pictures. Use ids from the list, or say that you cannot go on")
+            if action.do == "click_at" and task.painted == task.painted_seen:
+                action = await self.closer(task, action)
         with task.trace.span("check"):
             found = await self.worker.run(self._look_up, task, action, snap)
         by_sight = action.do == "paint" or action.x is not None
         if by_sight:  # the list does not show what comes of it, so the next turn gets a picture without asking
             task.want_picture = task.by_sight = True
         if isinstance(found, str):
-            return task.trouble(f"{action.short()} -> not done: {found}")
+            return task.trouble(f"{asked.short()} -> not done: {found}")
         context = found
         # changing back to a colour used before is not going in circles
-        attempt = (f"{_fingerprint(action, context.target)}|{task.painted}", snap.signature())
+        attempt = (f"{_fingerprint(asked, context.target)}|{task.painted}", snap.signature())
         if action.do in _REPEATABLE and attempt in task.tried:
             return task.trouble(
-                f"{action.short()} -> not repeated: you already did exactly this on this screen. "
+                f"{asked.short()} -> not repeated: you already did exactly this on this screen. "
                 'Do the next step, or write {"do":"done"} if the task is complete'
             )
         verdict = safety.check(action, context)
@@ -151,7 +167,7 @@ class Executor(OnScreen, Switching):
         caption = _caption(action, target)
         if target and target.rect:
             self.events.highlight(target.rect, caption)
-        spot = aim.spot(task, action, target, context.window, self.coordinates)
+        spot = aim.spot(task, action, target, context.window, self.convention)
         self.events.pointer(spot)
         if verdict.level == safety.CONFIRM and verdict.grant not in task.grants:
             answer = await self._confirm(task, verdict, context.window)
@@ -175,14 +191,16 @@ class Executor(OnScreen, Switching):
         task.trace.mark("first_action")
         task.tried.add(attempt)
         task.painted += action.do == "paint"
+        if action.do == "click_at" and self._before and spot:
+            task.clicked = self._before, spot
         if action.do in {"click", "click_at"}:  # shown once it has really happened
             self.events.pointer(spot, action.how)
         elif action.do == "drag":
             self.events.pointer(spot, "left")
-            self.events.pointer(aim.to_screen(task, action.to_x, action.to_y, self.coordinates), "left")
+            self.events.pointer(aim.to_screen(task, action.to_x, action.to_y, self.convention), "left")
         # Ids change from screen to screen, so the history has to name what was acted on.
         named = f" on {target.describe()}" if target and action.do != "type" else ""
-        task.note(f"{action.short()}{named} -> {result}")
+        task.note(f"{asked.short()}{named} -> {result}")
         return Outcome.NEXT
 
     def _look_up(self, task: Task, action: Action, snap: Snapshot) -> safety.Context | str:
@@ -207,13 +225,17 @@ class Executor(OnScreen, Switching):
             if action.do == "set" and "set" not in target.actions:
                 return f"element {action.id} is {target.describe()}, not a text field. Check the id"
         elif action.do in {"click_at", "drag", "paint"}:
-            point = aim.to_screen(task, action.x, action.y, self.coordinates)
-            if action.do == "paint" and (canvas := aim.marked(task, action, snap, window.rect, self.coordinates)):
+            point = aim.to_screen(task, action.x, action.y, self.convention)
+            if action.do == "paint" and (canvas := aim.marked(task, action, snap, window.rect, self.convention)):
                 point = canvas.center
             if point is None:
                 return "you had no picture to point at, or it was an old one"
             if window.rect != task.picture_rect:
                 return "the window moved since the picture was taken"
+            if action.do != "paint" and task.shot and task.painted == task.painted_seen:
+                self._before = self.platform.capture()
+                if moved_on(task.shot, self._before, point):
+                    return "that place looks different now from your picture"
             target = self.platform.element_at(*point)
         if action.do == "paint" and (button := self._button_in_the_way(task, action, snap, target, window)):
             return f"a line would start on {button.describe()}, which is not part of the canvas"
@@ -234,7 +256,7 @@ class Executor(OnScreen, Switching):
         return True
 
     def _canvas(self, task: Task, action: Action, snap: Snapshot, target: Element | None, window: Window | None) -> Rect | None:
-        canvas = target.rect if target and action.id is not None else aim.marked(task, action, snap, None, self.coordinates)
+        canvas = target.rect if target and action.id is not None else aim.marked(task, action, snap, None, self.convention)
         return canvas.shared(window.rect) if canvas and window and window.rect else None
 
     def _button_in_the_way(
@@ -268,10 +290,10 @@ class Executor(OnScreen, Switching):
         elif action.do == "read":
             return "data from the screen: " + quote(platform.read_text(target), MAX_READ)
         elif action.do == "click_at":
-            platform.click_at(*aim.to_screen(task, action.x, action.y, self.coordinates), action.how, token)
+            platform.click_at(*aim.to_screen(task, action.x, action.y, self.convention), action.how, token)
         elif action.do == "drag":
-            start = aim.to_screen(task, action.x, action.y, self.coordinates)
-            end = aim.to_screen(task, action.to_x, action.to_y, self.coordinates)
+            start = aim.to_screen(task, action.x, action.y, self.convention)
+            end = aim.to_screen(task, action.to_x, action.to_y, self.convention)
             platform.drag(*start, *end, token)
         elif action.do == "paint":
             canvas = self._canvas(task, action, context.snapshot, target, context.window)
@@ -294,6 +316,10 @@ class Executor(OnScreen, Switching):
             task.approved.add(verdict.reason)
         return answer if isinstance(answer, bool) else None
 
+
+
+async def _as_it_is(task: Task, action: Action) -> Action:
+    return action
 
 
 def _fingerprint(action: Action, target: Element | None) -> str:

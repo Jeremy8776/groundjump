@@ -13,7 +13,7 @@ from typing import Any
 
 import httpx
 
-from .base import Model, ModelCaps, ModelError, ReplyCut, Request
+from .base import LARGE, Model, ModelCaps, ModelError, ReplyCut, Request
 from .http import BadRequest, new_client, post_stream, read_sse
 
 BASE_URL = "https://generativelanguage.googleapis.com/v1beta"
@@ -32,7 +32,7 @@ class Gemini(Model):
     ) -> None:
         self.model = model
         self.name = f"Gemini {model}"
-        self.caps = ModelCaps(vision=True, tools=True, paid=True, coordinates="norm1000")
+        self.caps = ModelCaps(vision=True, tools=True, paid=True, coordinates="norm1000", points=True, **LARGE)
         self.base = base_url.rstrip("/")
         self._key = key
         self._client = client or new_client()

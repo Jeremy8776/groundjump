@@ -3,7 +3,8 @@
 The wire format is one JSON object per line. Plain text output is the only thing every
 model and every server supports, and a line is complete (so it can run) long before the
 reply is. Invariants: text inside <think> blocks is never parsed as an action, and a
-malformed object becomes an `ActionError`, never a guess.
+malformed object becomes an `ActionError`, never a guess. Two other spellings with one clear meaning are
+taken: `{"click_at":{...}}`, and a "click" with x and y instead of an id.
 
 `{"do":"click","ids":[3,4,5]}` is short for three click lines, and becomes three single clicks, so
 safety, history and stop stay per click. When the object starts with exactly `"do":"click","ids":[`,
@@ -121,6 +122,7 @@ def parse_action(raw: Any) -> Action:
     """Validate one decoded object. Unknown fields are ignored, missing ones are errors."""
     if not isinstance(raw, dict):
         raise ActionError("an action must be a JSON object")
+    raw = _plain(raw)
     do = raw.get("do")
     if not isinstance(do, str) or do not in SPECS:
         raise ActionError(f"unknown action {do!r}")
@@ -185,6 +187,20 @@ def parse_actions(raw: Any) -> list[Action]:
     rest = {name: value for name, value in raw.items() if name != "ids"}
     first = [rest.pop("id")] if rest.get("id") is not None else []
     return [parse_action({**rest, "id": element}) for element in [*first, *ids]]
+
+
+def _plain(raw: dict[str, Any]) -> dict[str, Any]:
+    """The spelling of the prompt for two others that local models often use. A missing label stays an error,
+    because the safety check needs to know what the model thinks it is clicking."""
+    if "do" not in raw and len(raw) == 1:
+        ((verb, body),) = raw.items()
+        if verb in SPECS and isinstance(body, dict):
+            raw = {**body, "do": verb}
+    if raw.get("do") == "click" and raw.get("id") is None and None not in (raw.get("x"), raw.get("y")):
+        raw = {**raw, "do": "click_at"}
+        if raw.get("label") is None and raw.get("name") is not None:
+            raw["label"] = raw["name"]
+    return raw
 
 
 def _place(words: str) -> str:

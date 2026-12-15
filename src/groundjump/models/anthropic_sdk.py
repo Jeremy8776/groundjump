@@ -27,7 +27,7 @@ class Claude(Model):
     def __init__(self, model: str, *, key: str = "", base_url: str = "", effort: str = "low") -> None:
         self.model = model
         self.name = f"Claude {model}"
-        self.caps = ModelCaps(vision=True, tools=True, paid=True, coordinates="pixels", max_image_edge=1568)
+        self.caps = ModelCaps(vision=True, tools=True, paid=True, coordinates="pixels", points=True, max_image_edge=1568, max_image_tokens=1568)
         self.effort = effort
         options: dict[str, Any] = {"max_retries": 1}
         if key:

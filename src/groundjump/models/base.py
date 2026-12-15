@@ -31,8 +31,13 @@ class ModelCaps:
     live_audio: bool = False
     paid: bool = False
     coordinates: str = "norm1000"  # how this model points at pictures: "norm1000" or "pixels"
-    max_image_edge: int = 1280
-    max_image_tokens: int = 1568  # visual token limit, for models that resize on their side
+    points: bool | None = None  # can it point at pictures? None: not known, so core/eyes.py finds out
+    # As good as or better than 1280 and 1568 for the local models measured with demo/sight.py, and faster
+    max_image_edge: int = 960
+    max_image_tokens: int = 900  # visual token limit, for models that resize on their side
+
+
+LARGE = {"max_image_edge": 1280, "max_image_tokens": 1568}  # for hosted models, which were not measured
 
 
 @dataclass(frozen=True)
@@ -54,6 +59,11 @@ class Request:
 class Model(ABC):
     name: str
     caps: ModelCaps
+
+    @property
+    def identity(self) -> str:
+        """Changes when the model behind the name does, if the provider says so. For what is remembered about it."""
+        return self.name
 
     @abstractmethod
     def stream(self, request: Request) -> AsyncIterator[str]:
