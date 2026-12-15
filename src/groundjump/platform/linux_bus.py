@@ -35,6 +35,17 @@ ACTIVE, CHECKED, DEFUNCT, EDITABLE_STATE, EXPANDABLE, EXPANDED = 1, 4, 6, 7, 9, 
 FOCUSED, ICONIFIED, SELECTED, SENSITIVE, SHOWING, CHECKABLE = 12, 15, 23, 24, 25, 41
 
 
+# D-Bus answers that mean the app never took the call. Anything else, such as no answer in time, is unclear.
+_REFUSALS = frozenset({"UnknownMethod", "UnknownObject", "UnknownInterface", "NotSupported", "InvalidArgs",
+                       "AccessDenied", "ServiceUnknown", "NameHasNoOwner"})  # fmt: skip
+_ERROR = "GDBus.Error:org.freedesktop.DBus.Error."
+
+
+def refused(message: str) -> bool:
+    """True only when the text of a GLib.Error says that the app clearly did not do what it was asked."""
+    return message.startswith(_ERROR) and message.removeprefix(_ERROR).split(":")[0] in _REFUSALS
+
+
 class Ref(NamedTuple):
     bus: str
     path: str

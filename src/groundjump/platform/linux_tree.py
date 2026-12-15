@@ -37,10 +37,12 @@ from .linux_bus import (
     Bus,
     Ref,
     has,
+    refused,
 )
 
 MAX_ELEMENTS = 250
 MAX_VALUE = 500
+PRESS_MS = 500  # a press that opens a dialog may not answer until the dialog is closed
 WANTED = sorted(set(ROLES) - {49})  # scroll panes are read, but only kept when they have a name
 TEXT_ROLES = frozenset({"edit", "document", "combobox", "spinner"})
 
@@ -210,13 +212,16 @@ class Tree:
     # --------------------------------------------------------------- acting
 
     def press(self, element: Element) -> bool:
-        """Its first action, as a screen reader would do it. False when it has none."""
+        """Its first action, as a screen reader would do it. False when it has none or the app refused.
+
+        False leads to a click with the mouse. So a press without a clear answer counts as delivered: it may
+        have landed, and a second one could do the thing twice."""
         if "click" not in element.actions:
             return False
         try:
-            return bool(self.bus.call(element.handle, ACTION, "DoAction", self.bus.variant("(i)", (0,)))[0])
-        except self.bus.GLib.Error:
-            return False
+            return bool(self.bus.call(element.handle, ACTION, "DoAction", self.bus.variant("(i)", (0,)), PRESS_MS)[0])
+        except self.bus.GLib.Error as exc:
+            return not refused(exc.message)
 
     def focus(self, element: Element) -> bool:
         try:
