@@ -23,6 +23,9 @@ from ..models.registry import create_model, pick_local_model
 from ..platform.base import PlatformError
 from ..platform.windows.backend import WindowsPlatform
 from ..voice.base import VoiceError
+from .clicks import rounds_for
+from .clicks import run as run_clicks
+from .clicks_sim import TARGET_COUNT
 from .window import DemoWindow
 
 EMAIL = "write Andrew an email about lunch on Friday, his address is andrew@example.test, mark it urgent and send it"
@@ -33,7 +36,8 @@ async def run(spec: str, runs: int) -> int:
     spec = spec or await pick_local_model()
     model = create_model(spec) if spec else None
     if model and model.caps.paid:
-        print(f"{model.name} is a paid service. This makes about {_rounds(runs) + 1} requests to it.")
+        requests = _rounds(runs) + 1 + rounds_for(runs) * (TARGET_COUNT + 1)  # the click parts make the most
+        print(f"{model.name} is a paid service. This makes about {requests} requests to it.")
         if (await asyncio.to_thread(input, "Go on? (yes/no) ")).strip().casefold() != "yes":
             return 1
     with DemoWindow(background=True) as window:
@@ -43,6 +47,7 @@ async def run(spec: str, runs: int) -> int:
         else:
             print("No model: skipped the model part.")
     await _speech()
+    await run_clicks(create_model(spec) if spec else None, runs)  # a model is closed after use, so make a new one
     return 0
 
 
