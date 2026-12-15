@@ -1,7 +1,8 @@
-"""From the talk key (or an open microphone) to orders.
+"""From the microphone to orders.
 
-The microphone is only opened while the talk key is held, or all the time in open mode, which
-the user has to choose. Audio stays in memory and is dropped after recognition.
+In open mode the microphone stays open until it is muted, and `accept` decides what was meant
+for us. In push mode it is only open while the talk key is held. Audio stays in memory and is
+dropped after recognition.
 """
 
 from __future__ import annotations
@@ -16,23 +17,11 @@ from typing import Any
 
 import numpy as np
 
-from ..core.fastpath import is_stop
 from .base import SAMPLE_RATE, Transcriber, VoiceError
 from .segmenter import Segmenter
 
 log = logging.getLogger("slipstream")
-_FLUSH = "flush"
-
-
-def addressed(text: str, name: str) -> str | None:
-    """Open microphone only: the order without the name, or None when it was not for us.
-
-    A plain "stop" always counts, because stopping by mistake is cheap."""
-    if is_stop(text):
-        return text
-    spelled = r"\s*".join(re.escape(part) for part in re.findall(r"slip|stream|\w+", name.casefold()))
-    match = re.match(rf"^\W*(?:(?:hey|ok|okay)\W+)?{spelled}\b\W*(?P<order>.*)$", text, re.I | re.S)
-    return match["order"].strip() or None if match else None
+_FLUSH, _DROP = "flush", "drop"
 
 
 class Listener:
@@ -45,29 +34,45 @@ class Listener:
         on_state: Callable[[bool], None],
         *,
         hints: Callable[[], list[str]] = list,
-        open_mic_name: str = "",
-        device: int | str | None = None,
+        accept: Callable[[str], str | None] = lambda text: text,
+        on_speech: Callable[[], None] = lambda: None,
+        device: int | None = None,
     ) -> None:
         self.transcriber = transcriber
         self._on_order, self._on_state, self._hints = on_order, on_state, hints
-        self._name = open_mic_name
+        self._accept, self._on_speech = accept, on_speech
         self._device = device
         self._stream: Any = None
+        self.receiving = False  # has any sound arrived since the microphone was opened?
         self._sound: queue.Queue[np.ndarray | str | None] = queue.Queue()
         self._segmenter = Segmenter()
         self._thread = threading.Thread(target=self._run, name="voice", daemon=True)
 
     def start(self) -> None:
+        """Load the speech model. The microphone stays closed until `listen` or `talk`."""
         self.transcriber.prepare()
         self._thread.start()
-        if self._name:
+
+    def listen(self, on: bool) -> None:
+        """Open mode: start listening, or mute."""
+        if on:
             self._open()
-            self._on_state(True)
+        else:
+            self._shut()
+            self._sound.put(_DROP)
+
+    def use(self, device: Callable[[], int | None]) -> None:
+        """Change microphone. `device` runs while nothing is open, so it may look for new ones."""
+        was_open = self._stream is not None
+        self._shut()
+        try:
+            self._device = device()
+        finally:
+            if was_open:
+                self._open()
 
     def talk(self, down: bool) -> None:
         """The talk key went down or up."""
-        if self._name:
-            return
         try:
             if down:
                 self._open()
@@ -87,12 +92,15 @@ class Listener:
 
     def feed(self, audio: np.ndarray) -> None:
         """Sound in, from the microphone callback or from a test."""
+        self.receiving = True
         self._sound.put(audio)
 
     def _open(self) -> None:
         if self._stream:
             return
         import sounddevice as sd
+
+        self.receiving = False
 
         try:
             self._stream = sd.InputStream(
@@ -114,7 +122,7 @@ class Listener:
         while (item := self._sound.get()) is not None:
             if isinstance(item, str):
                 tail = self._segmenter.flush()
-                pieces = [] if tail is None else [tail]
+                pieces = [] if tail is None or item == _DROP else [tail]
             else:
                 pieces = self._segmenter.feed(item)
             for piece in pieces:
@@ -124,9 +132,10 @@ class Listener:
                     log.exception("speech recognition failed")
 
     def _recognise(self, piece: np.ndarray) -> None:
+        self._on_speech()
         started = time.perf_counter()
         text = self.transcriber.transcribe(piece, self._hints())
         took = (time.perf_counter() - started) * 1000
-        order = addressed(text, self._name) if self._name else text
+        order = self._accept(text) if re.search(r"\w", text) else None
         if order and re.search(r"\w", order):
             self._on_order(order, took)

@@ -38,6 +38,7 @@ class Overlay:
         self.inbox: queue.Queue[dict[str, Any] | None] = queue.Queue()
         self.keys: dict[str, str] = {}
         self.state, self.text = "idle", ""
+        self.listening, self.name = "", ""  # "open", "muted", or "" without an open microphone
         self.message, self.message_until = "", 0.0
         self.highlight: tuple[list[int], str, float] | None = None
         self.labels: list[tuple[list[int], str, float]] = []
@@ -141,6 +142,8 @@ class Overlay:
             self.highlight = None
         elif kind == "keys":
             self.keys = event["keys"]
+        elif kind == "voice":
+            self.listening, self.name = event["mode"], event["name"]
         elif kind == "command_bar":
             self.bar.toggle()
 
@@ -173,7 +176,14 @@ class Overlay:
         detail = self.message or self.text
         if self.state == "confirm":
             title = self.text
-            detail = f"Say yes, or {self.keys.get('approve', '')}.  No: {self.keys.get('deny', '')}"
+            spoken = f'"{self.name}, yes"' if self.listening == "open" else "yes"
+            detail = f"Say {spoken}, or {self.keys.get('approve', '')}.  No: {self.keys.get('deny', '')}"
+        elif self.state == "idle" and self.listening:
+            on, key = self.listening == "open", self.keys.get("talk", "").upper()
+            colour, title = STATES["listening"] if on else (STATES["idle"][0], "Microphone off")
+            hints = [f'Say "{self.name}" and then your order'] if on else []
+            hints += [f"{key}: microphone {'off' if on else 'on'}"] if key else []
+            detail = detail or "   ".join(hints)
         elif self.state == "idle" and not detail:
             detail = f"hold {self.keys['talk'].upper()} to talk" if self.keys.get("talk") else ""
         s = self.scale

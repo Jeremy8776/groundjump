@@ -6,6 +6,8 @@ as it is followed by a pause, without waiting for the talk key to be released.
 
 from __future__ import annotations
 
+from collections import deque
+
 import numpy as np
 
 from .base import SAMPLE_RATE
@@ -19,7 +21,9 @@ class Segmenter:
         self._min_speech = min_speech_ms // 30
         self._lead = lead_ms // 30
         self._max = int(max_s * 1000) // 30
-        self._noise = 0.004  # running estimate of the room
+        # The quietest moment of the last 3 seconds is the room itself. Even fast speech has gaps, but
+        # a fan does not, so a noisy room stops counting as speech.
+        self._levels = deque([0.004] * 100, maxlen=100)
         self._rest = np.zeros(0, np.float32)
         self._reset()
 
@@ -49,9 +53,8 @@ class Segmenter:
 
     def _frame(self, frame: np.ndarray) -> np.ndarray | None:
         level = float(np.sqrt(np.mean(frame * frame)))
-        loud = level > max(self._noise * 3, 0.006)
-        if not loud:
-            self._noise = 0.95 * self._noise + 0.05 * level
+        loud = level > max(min(self._levels) * 3, 0.006)
+        self._levels.append(level)
         self._frames.append(frame)
         if loud:
             self._voiced += 1

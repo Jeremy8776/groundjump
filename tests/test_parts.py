@@ -13,7 +13,7 @@ from slipstream.config import ConfigError, load, parse
 from slipstream.core.latency import Trace, TraceLog
 from slipstream.core.picture import fit
 from slipstream.voice.base import SAMPLE_RATE, Transcriber
-from slipstream.voice.listener import Listener, addressed
+from slipstream.voice.listener import Listener
 from slipstream.voice.segmenter import Segmenter
 
 # -------------------------------------------------------------------- voice
@@ -40,17 +40,6 @@ def test_orders_are_cut_at_pauses_while_still_talking():
 def test_silence_and_clicks_are_not_orders():
     cutter = Segmenter()
     assert cutter.feed(np.concatenate([quiet(1), tone(0.05), quiet(1)])) == [] and cutter.flush() is None
-
-
-@pytest.mark.parametrize(
-    ("heard", "order"),
-    [
-        ("Slipstream, press send.", "press send."), ("Hey slip stream open notepad", "open notepad"),
-        ("Stop!", "Stop!"), ("I told her to press send", None), ("Slipstreaming is fun", None), ("Slipstream.", None),
-    ],
-)  # fmt: skip
-def test_open_microphone_ignores_talk_for_others(heard, order):
-    assert addressed(heard, "slipstream") == order
 
 
 class Echo(Transcriber):

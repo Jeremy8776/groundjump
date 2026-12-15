@@ -1,4 +1,4 @@
-"""Command line: run, demo, bench, doctor, inspect, key and voice-setup."""
+"""Command line: run, demo, bench, doctor, inspect, key, mic and voice-setup."""
 
 from __future__ import annotations
 
@@ -13,6 +13,8 @@ from . import secrets
 from .config import Config, ConfigError, load
 from .models.base import ModelError
 from .platform.base import Platform, PlatformError
+from .voice.base import VoiceError
+from .voice.microphones import listing, microphones, pick, remember, remembered
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -23,7 +25,7 @@ def main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     try:
         return args.run(args)
-    except (ConfigError, ModelError, PlatformError) as exc:
+    except (ConfigError, ModelError, PlatformError, VoiceError) as exc:
         print(f"Slipstream cannot continue: {exc}", file=sys.stderr)
         return 1
     except KeyboardInterrupt:
@@ -36,7 +38,8 @@ def _parser() -> argparse.ArgumentParser:
     shared.add_argument("--base-url", help="address of an OpenAI-compatible server")
     shared.add_argument("--effort", help="how hard the model thinks, if it supports that")
     shared.add_argument("--pace", choices=["fast", "careful"], help="careful shows every step and pauses before it")
-    shared.add_argument("--listen", choices=["push", "open", "off"], help="push to talk, always listening, or no voice")
+    shared.add_argument("--listen", choices=["open", "push", "off"], help="always listening (the default), push to talk, or no voice")
+    shared.add_argument("--mic", help="microphone for this run: a number from 'slipstream mic', or part of its name")
     shared.add_argument("--no-overlay", action="store_true", help="show status only in the terminal")
     shared.add_argument("--config", type=Path, help="path to a settings file")
     shared.add_argument("--order", default="", help="carry out this one order, then leave")
@@ -59,6 +62,9 @@ def _parser() -> argparse.ArgumentParser:
     key.add_argument("provider", choices=sorted(secrets.ENV_NAMES))
     key.add_argument("--delete", action="store_true")
     key.set_defaults(run=_key)
+    mic = commands.add_parser("mic", help="choose the microphone")
+    mic.add_argument("choice", nargs="*", help="a number, part of the name, or 'default'")
+    mic.set_defaults(run=_mic)
     voice = commands.add_parser("voice-setup", help="download a speech model")
     voice.add_argument("--size", default="base", choices=["tiny", "base", "small", "medium", "large-v3-turbo"])
     voice.set_defaults(run=_voice_setup)
@@ -76,6 +82,8 @@ def _config(args: argparse.Namespace) -> Config:
         config.voice.enabled = False
     elif args.listen:
         config.voice.listen = args.listen
+    if config.voice.enabled:
+        config.voice.microphone = args.mic or remembered() or config.voice.microphone
     return config
 
 
@@ -138,6 +146,22 @@ def _key(args: argparse.Namespace) -> int:
         return 1
     secrets.store_key(args.provider, value)
     print(f"Stored the {args.provider} key in the OS credential store.")
+    return 0
+
+
+def _mic(args: argparse.Namespace) -> int:
+    found, choice = microphones(), " ".join(args.choice)
+    if not choice:
+        print(listing(found, remembered()))
+        try:
+            choice = input("Number, or Enter to keep it: ").strip()
+        except EOFError:  # not started from a terminal
+            print()
+        if not choice:
+            return 0
+    name = "" if choice.casefold() == "default" else pick(choice, found).name
+    remember(name)
+    print(f"Microphone: {name or 'the system default'}")
     return 0
 
 

@@ -20,12 +20,12 @@ class ConfigError(ValueError):
 @dataclass
 class VoiceConfig:
     enabled: bool = True
-    listen: str = "push"  # "push": while the talk key is held. "open": always, by name
+    listen: str = "open"  # "open": always, by name. "push": only while the talk key is held
     name: str = "slipstream"  # what to call it in open mode
     model: str = "base"
     language: str = "en"
     device: str = "cpu"  # or "cuda"
-    microphone: str = ""  # part of the device name; empty means the system default
+    microphone: str = ""  # part of the name, used until one is picked; empty means the system default
 
 
 @dataclass

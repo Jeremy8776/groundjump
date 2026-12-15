@@ -12,7 +12,7 @@ from collections.abc import Callable
 from typing import Any
 
 log = logging.getLogger("slipstream")
-_SHOWN = {"status", "highlight", "label", "say", "heard", "clear", "keys", "command_bar"}
+_SHOWN = {"status", "highlight", "label", "say", "heard", "clear", "keys", "voice", "command_bar"}
 
 
 class OverlayClient:

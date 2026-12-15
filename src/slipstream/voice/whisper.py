@@ -6,6 +6,8 @@ the user runs, so starting Slipstream never downloads anything.
 
 from __future__ import annotations
 
+import re
+
 import numpy as np
 
 from .base import SAMPLE_RATE, Transcriber, VoiceError
@@ -49,7 +51,14 @@ class WhisperTranscriber(Transcriber):
             hotwords=", ".join(hints[:40]) or None,
         )
         kept = [s.text for s in segments if not (s.no_speech_prob > 0.6 and s.avg_logprob < -0.7)]
-        return " ".join(" ".join(kept).split())
+        text = " ".join(" ".join(kept).split())
+        return "" if is_echo(text, hints) else text
+
+
+def is_echo(text: str, hints: list[str]) -> bool:
+    """Noise can make Whisper write out the hints instead of nothing. Nobody said that."""
+    said, given = (re.sub(r"\W+", " ", t).casefold().strip() for t in (text, " ".join(hints)))
+    return len(hints) > 1 and given.startswith(said) and len(said) > len(re.sub(r"\W+", " ", hints[0]).strip())
 
 
 def download(size: str) -> str:

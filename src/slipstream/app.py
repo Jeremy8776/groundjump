@@ -14,12 +14,13 @@ from .commands.mcp import McpProvider
 from .config import HOME, Config
 from .core.engine import Engine, EngineConfig
 from .core.events import Events
-from .core.latency import Trace, TraceLog
+from .core.latency import TraceLog
 from .models.base import Model, ModelError
 from .models.registry import create_model, pick_local_model
 from .overlay.client import OverlayClient
 from .platform.base import KeyHandlers, Platform
 from .voice.base import VoiceError
+from .voice.control import VoiceControl
 
 log = logging.getLogger("slipstream")
 
@@ -53,6 +54,7 @@ class App:
         self.terminal = Terminal(config)
         self.events = Events(self.terminal)
         self.engine: Engine | None = None
+        self.voice: VoiceControl | None = None
         self._loop: asyncio.AbstractEventLoop | None = None
         self._quit = asyncio.Event()
         self._closers: list[Callable[[], None]] = []
@@ -65,8 +67,15 @@ class App:
             self._loop.call_soon_threadsafe(call, *args)
 
     def _typed(self, text: str) -> None:
+        self._soon(self._order, text)
+
+    def _order(self, text: str) -> None:
         assert self.engine
-        self._soon(self.engine.submit, text)
+        if self.voice:
+            if self.voice.command(text):
+                return
+            self.voice.typed()
+        self.engine.submit(text)
 
     async def run(self, order: str = "", *, interactive: bool = True) -> bool:
         """Runs until the user quits, or through one order. Returns whether that order worked."""
@@ -108,7 +117,7 @@ class App:
         )
         for problem in await self.engine.start():
             print(f"  note: {problem}")
-        voice = self._make_voice() if config.voice.enabled else None
+        self.voice = voice = self._make_voice() if config.voice.enabled else None
         self._start_keys(voice)
         if model:
             self._preparing = self._job(self._prepare_model(model))
@@ -148,19 +157,19 @@ class App:
 
     # ----------------------------------------------------------------- keys
 
-    def _start_keys(self, voice: Any) -> None:
+    def _start_keys(self, voice: VoiceControl | None) -> None:
         engine, keys = self.engine, self.config.keys
         assert engine
         hotkeys = self.platform.hotkeys()
         if hotkeys is None:
             return
-        if voice is None or self.config.voice.listen == "open":
+        if voice is None:
             keys.talk = ""
         if not self.config.overlay:
             keys.command_bar = ""
         handlers = KeyHandlers(
             stop=engine.stop,  # straight to the engine, not through the event loop
-            talk=lambda down: self._soon(self._talk, voice, down),
+            talk=lambda down: self._soon(voice.key, down) if voice else None,
             command_bar=lambda: self._soon(self.events.emit, "command_bar"),
             approve=lambda: self._soon(engine.decide, True),
             deny=lambda: self._soon(engine.decide, False),
@@ -174,59 +183,20 @@ class App:
 
     # ---------------------------------------------------------------- voice
 
-    def _make_voice(self) -> Any:
-        from .voice.listener import Listener
+    def _make_voice(self) -> VoiceControl:
         from .voice.whisper import WhisperTranscriber
 
-        voice, engine = self.config.voice, self.engine
-        assert engine
-        return Listener(
-            WhisperTranscriber(voice.model, language=voice.language, device=voice.device),
-            on_order=lambda text, ms: self._soon(self._heard, text, ms),
-            on_state=lambda on: self._soon(self._listening, on),
-            hints=engine.screen_names,
-            open_mic_name=voice.name if voice.listen == "open" else "",
-            device=voice.microphone or None,
-        )
+        voice = self.config.voice
+        assert self.engine
+        whisper = WhisperTranscriber(voice.model, language=voice.language, device=voice.device)
+        return VoiceControl(self.config, self.engine, self.events, self._soon, whisper)
 
-    async def _prepare_voice(self, voice: Any) -> None:
+    async def _prepare_voice(self, voice: VoiceControl) -> None:
+        self._closers.append(voice.close)
         try:
-            await asyncio.to_thread(voice.start)
+            await voice.start()
         except VoiceError as exc:
             print(f"  note: no voice yet, {exc}")
-            return
-        self._closers.append(voice.close)
-        self._voice_ready = True
-        if self.config.voice.listen == "open":
-            print(f'  listening all the time. Start with "{self.config.voice.name}"')
-        else:
-            print(f"  voice is ready: hold {self.config.keys.talk} to talk")
-
-    _voice_ready = False
-
-    def _talk(self, voice: Any, down: bool) -> None:
-        if not self._voice_ready:
-            if down:
-                self.events.emit("say", text="The speech model is not ready yet.")
-            return
-        if down:
-            assert self.engine
-            self.engine.prewarm()
-        voice.talk(down)
-
-    def _listening(self, on: bool) -> None:
-        assert self.engine
-        if on:
-            self.events.status("listening")
-        elif not self.engine.busy:
-            self.events.status("idle")
-
-    def _heard(self, text: str, recognition_ms: float) -> None:
-        assert self.engine
-        self.events.emit("heard", text=text)
-        trace = Trace()
-        trace.add("speech_recognition", recognition_ms)
-        self.engine.submit(text, trace=trace)
 
     # ------------------------------------------------------------- terminal
 

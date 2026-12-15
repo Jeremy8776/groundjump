@@ -49,14 +49,29 @@ huggingface.co/Systran):
 uv run slipstream voice-setup
 ```
 
-Then hold **F9** and talk. You can keep talking: each order starts after a short pause, and what you say
-next can change a task that is already running.
+Slipstream then listens all the time. Start with its name: **"Slipstream, press New Game"**. For 10 seconds after
+each order, and after it asks you something or finishes a spoken task, you can leave the name out. What you say can
+also change a task that is already running. "Stop" always works, with or without the name.
+
+Press **F9** to turn the microphone off and on. The status on screen shows which it is.
+
+**Choose a microphone:**
+
+```powershell
+uv run slipstream mic
+```
+
+This lists your microphones and remembers the one you pick. You can also change it while Slipstream runs: type `mic`
+to see the list, then for example `mic 2`, or `mic default` to follow the system. `--mic` sets one for a single run.
+
+**Push to talk** is off unless you ask for it. Start with `--listen push`, or set `listen = "push"` in the
+settings, then hold F9 while you talk. `--listen off` turns voice off.
 
 ### Keys
 
 | Key | What it does |
 |---|---|
-| F9 (hold) | Talk |
+| F9 | Microphone off or on. With push to talk: hold to talk |
 | Ctrl+Alt+Backspace | Stop at once |
 | Esc | Also stops, but only while a task is running |
 | Ctrl+Alt+Enter | Open a box to type an order |
@@ -138,6 +153,8 @@ Also:
   buttons. In other languages, risky buttons will often not be noticed.
 - A button with a harmless name that does something harmful will get through.
 - Hostile text on a web page may still mislead a model into harmless-looking steps.
+- With the open microphone, anyone near it can give orders by saying the name, and a "yes" from somebody else in the 10 seconds
+  after a question counts as yours. Use push to talk when that matters.
 - There is no second model that reviews what the first one does.
 - It cannot work in apps that run as administrator, unless you also start Slipstream as administrator. That is not
   recommended.
@@ -146,8 +163,12 @@ Watch it while it works, and keep the stop key in mind. Do not leave it alone wi
 
 ## Privacy
 
-- **Speech** stays on your computer. Sound is kept in memory and dropped after recognition. The microphone is only
-  open while you hold the talk key, unless you choose `--listen open`.
+- **Speech** stays on your computer. Sound is kept in memory and dropped after recognition. The microphone
+  is open all the time while Slipstream runs, unless you turn it off with F9. Everything said near it is turned into
+  text on your computer, and text that does not begin with the name (or follow within 10 seconds) is dropped. With push to talk,
+  the microphone is only open while you hold the key.
+- **Screen reading:** when the open microphone hears speech, Slipstream reads the window in front straight away to save
+  time. If the speech was not for Slipstream, that reading is dropped.
 - **Screen text** goes to the model you chose. With a local model it stays on your computer. With a hosted one,
   the names and values of the elements in the window go to that company, and sometimes a picture of the window.
 - **Password fields** are never read into that text. A picture shows whatever the window shows.
@@ -168,12 +189,12 @@ overlay = true
 log_latency = true
 
 [voice]
-listen = "push"          # or "open": always listening, orders start with the name
+listen = "open"          # always listening, orders start with the name. Or "push": hold F9 to talk
 name = "slipstream"
 model = "base"           # tiny, base, small, medium, large-v3-turbo
 language = "en"
 device = "cpu"           # or "cuda"
-microphone = ""          # part of the device name
+microphone = ""          # part of the name. One picked with "slipstream mic" wins
 
 [keys]
 talk = "f9"
@@ -218,7 +239,7 @@ Measured on 15/12/2026 in the test window, with an RTX 3090 and `gemma4:26b` alr
 | Five-step email, start to finish, with the yes given at once | 1.2 s |
 | Speech to text, after you stop (Whisper base, CPU, computer voice) | 213 ms |
 
-Speech also needs a pause of about 450 ms, or the release of the key, before an order is complete. The test
+Speech also needs a pause of about 450 ms before an order is complete. The test
 window is small. Large apps and web pages take longer to read.
 
 ## What is tested
@@ -243,7 +264,8 @@ On every system:
 |---|---|
 | Ollama | Tested with real models |
 | OpenAI, Anthropic, Gemini, LM Studio, vLLM | Tested against a simulated server only, never the real service |
-| Speech recognition | Tested with a computer voice, never with a real microphone or a real person |
+| Speech recognition and the name | Tested with a computer voice, never with a real person |
+| Choosing and opening a microphone | By hand on Windows with three real microphones. Two gave sound, one opened but stayed silent, and Slipstream warns about that |
 | MCP | Tested with a small real server |
 
 On macOS, allow your terminal under Privacy & Security, in both Accessibility and Screen Recording. On Linux, install
@@ -254,6 +276,7 @@ On macOS, allow your terminal under Privacy & Security, in both Accessibility an
 - In about 64 runs of the email task, one took 10 seconds to begin and got it wrong. The cause is not known. The 58
   runs after it were right, and reading the window now retries once.
 - `gemma4:26b` once pressed Send after "file it under travel". The question before sending caught it.
+- Loud background speech, such as a television, keeps the speech model busy and can delay your orders.
 - Some apps show little or nothing to accessibility tools, for example games and some drawing apps. There
   Slipstream depends on pictures, which is the least tested part.
 

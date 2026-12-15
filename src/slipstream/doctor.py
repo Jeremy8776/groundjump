@@ -27,14 +27,14 @@ async def run() -> int:
         print(f"  {provider:<10} {'found in ' + source if key else 'none'}")
 
     print("Speech:")
-    try:
-        import sounddevice as sd
-
-        print(f"  microphone: {sd.query_devices(kind='input')['name']}")
-    except Exception as exc:  # noqa: BLE001
-        print(f"  microphone: none found ({type(exc).__name__})")
     from .voice.base import VoiceError
+    from .voice.microphones import listing, microphones, remembered
     from .voice.whisper import WhisperTranscriber
+
+    try:
+        print(listing(microphones(), remembered()))
+    except VoiceError as exc:
+        print(f"  {exc}")
 
     try:
         WhisperTranscriber().prepare()
