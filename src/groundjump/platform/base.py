@@ -136,6 +136,17 @@ class Platform(ABC):
         """None when this backend cannot look, or may not look at that screen."""
         return None
 
+    # -- waiting for the screen. Only a way to look sooner: the caller always looks for itself afterwards,
+    # because many apps change without telling anyone.
+    def watch(self) -> None:
+        """Called right before an action: forget earlier changes, and notice new ones from here on. Must be
+        cheap and must not raise."""
+
+    def changed(self, seconds: float, cancel: CancelToken) -> bool | None:
+        """Wait for a sign of change in the target window since `watch()`. True as soon as there is one, False
+        when `seconds` went by without, and None at once when this backend cannot tell."""
+        return None
+
     # -- acting
     @abstractmethod
     def click(self, element: Element, how: str, cancel: CancelToken) -> None: ...

@@ -461,3 +461,13 @@ async def test_warm_up_sends_one_short_request_and_never_to_a_paid_model():
     async with Rig(caps=ModelCaps(paid=True)) as rig:
         await rig.engine.warm_up()
         assert rig.model.requests == []
+
+
+async def test_warm_up_survives_the_cut_that_its_own_limit_causes():
+    async def one_token(request):
+        yield "{"
+        raise ReplyCut
+
+    async with Rig() as rig:
+        rig.model.stream = one_token
+        await rig.engine.warm_up()

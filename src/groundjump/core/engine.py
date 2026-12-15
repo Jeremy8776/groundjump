@@ -16,7 +16,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from ..commands.base import CommandRegistry
-from ..models.base import Model, ModelError, Request
+from ..models.base import Model, ModelError, ReplyCut, Request
 from ..platform.base import Platform, PlatformError
 from . import fastpath
 from .actions import Action, ActionError
@@ -116,8 +116,9 @@ class Engine:
         if self.model.caps.paid:
             return
         async with contextlib.aclosing(self.model.stream(Request(system, "The user said: wait", max_tokens=1))) as out:
-            async for _ in out:
-                pass
+            with contextlib.suppress(ReplyCut):  # one token is all that was asked for, so it is always cut
+                async for _ in out:
+                    pass
 
     async def close(self) -> None:
         self.stop()
