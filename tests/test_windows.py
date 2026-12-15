@@ -2,9 +2,11 @@
 only that, and check what really happened in the window's own state file."""
 
 import asyncio
+import ctypes
 import sys
 import threading
 import time
+from ctypes import wintypes as w
 from dataclasses import replace
 
 import pytest
@@ -225,14 +227,25 @@ def test_the_window_goes_to_every_screen_by_number_and_back(platform, demo):
 
 @pytest.mark.desktop
 def test_a_drawing_finds_the_blank_part_of_a_window(platform):
-    """The window of the test only: with `pin`, no other window is looked at."""
+    """The picture is of the screen, so the test window has to be in front, as a user's window is."""
+    platform._bring_to_front()
+    time.sleep(0.3)
     snap = platform.snapshot()
     sight = platform.sight(snap.screen)
     assert sight.rect == snap.window.rect and sight.image.size == (sight.rect.w, sight.rect.h)
     place = free_place(sight, sight.rect.center, 400)
-    assert place is None or not any(
-        e.rect and e.rect.shared(place) for e in snap.elements if e.role in {"button", "edit", "text", "checkbox"}
-    )
+    at = ctypes.WinDLL("user32").WindowFromPoint  # a copy of its own, so the types stay in this test
+    at.argtypes, at.restype = [w.POINT], w.HWND
+    area = sight.rect
+    points = [(area.x + area.w * i // 6, area.y + area.h * j // 6) for i in range(1, 6) for j in range(1, 6)]
+    shown = sum(win32.root(at(w.POINT(*p)) or 0) == platform.pin for p in points)
+    assert shown == len(points), f"another window covers the test window: {shown} of {len(points)} points show it"
+    under = [
+        (e.role, e.name, e.rect)
+        for e in snap.elements
+        if place and e.rect and e.rect.shared(place) and e.role in {"button", "edit", "text", "checkbox"}
+    ]
+    assert not under, f"{place} covers {under}"
 
 
 @pytest.mark.desktop
@@ -255,8 +268,17 @@ def test_the_mouse_draws_in_an_app_and_stays_on_the_canvas():
         root.update()
         area = Rect(canvas.winfo_rootx() + 5, canvas.winfo_rooty() + 5, 390, 290)
         strokes = within("M100 100 L900 100 M100 300 L5000 300", area)
-        before, done = keyboard.pointer(), threading.Event()
-        thread = threading.Thread(target=lambda: (keyboard.paint(strokes, GO, lambda: None), done.set()))
+        ends, done = [], threading.Event()
+
+        def paint():  # the mouse is read right before and after, so that a nudge of the desk does not count
+            ends.append(keyboard.pointer()[:2])
+            try:
+                keyboard.paint(strokes, GO, lambda: None)
+                ends.append(keyboard.pointer()[:2])
+            finally:
+                done.set()
+
+        thread = threading.Thread(target=paint, daemon=True)
         thread.start()
         while not done.is_set():
             root.update()
@@ -265,7 +287,7 @@ def test_the_mouse_draws_in_an_app_and_stays_on_the_canvas():
         assert [kind for kind, *_ in seen if kind != "move"] == ["down", "up"] * 2
         assert sum(kind == "move" for kind, *_ in seen) > 20
         assert all(area.contains(Rect(x, y, 1, 1)) for _, x, y in seen)
-        assert keyboard.pointer()[:2] == before[:2]
+        assert len(ends) == 2 and ends[0] == ends[1]
     finally:
         root.destroy()
 
