@@ -21,6 +21,8 @@ class Trace:
         self.marks: dict[str, float] = {}
         self.steps: list[str] = []  # such as "turn+picture", "click", "paint!" for one that did not work
         self.end = self.error = ""
+        self._seen: float | None = None  # when a change on screen was noticed, not yet answered by an action
+        self._acted: float | None = None  # when the last action was done, not yet followed by a model request
 
     def now_ms(self) -> float:
         return (time.perf_counter() - self.started) * 1000
@@ -39,6 +41,25 @@ class Trace:
     def mark(self, name: str) -> None:
         """Record the first time something happened, measured from the instruction."""
         self.marks.setdefault(name, self.now_ms())
+
+    def seen(self, at: float | None = None) -> None:
+        """A change on screen was noticed, at `at` or now. Unless one is already waiting for an action."""
+        if self._seen is None:
+            self._seen = self.now_ms() if at is None else at
+
+    def acted(self) -> None:
+        """An action that touches the computer is done. "seen_to_action" is the time per click that a rate of
+        clicks per minute is worked out from."""
+        now = self.now_ms()
+        if self._seen is not None:
+            self.add("seen_to_action", now - self._seen)
+        self._seen, self._acted = None, now
+
+    def requested(self) -> None:
+        """A model request is going out. "action_to_request" is the time from the last action to it."""
+        if self._acted is not None:
+            self.add("action_to_request", self.now_ms() - self._acted)
+            self._acted = None
 
     def step(self, name: str) -> None:
         self.steps.append(name)
