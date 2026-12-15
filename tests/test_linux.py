@@ -197,6 +197,24 @@ def test_clicks_by_position_and_the_mouse_goes_back(platform, app):
     assert after[:2] == before[:2] and after[2] != before[2]
 
 
+def test_the_mouse_never_presses_a_window_that_lies_over_the_one_in_front(platform, app, tmp_path):
+    x, y = named(platform, "Click area").rect.center
+    before = len(app.state()["clicks"])
+    cover = GtkWindow(tmp_path, "--cover")
+    try:
+        assert platform.current_window().title == "Groundjump Linux Test Window"  # it still has the focus
+        for act in (lambda: platform.click_at(x, y, "left", GO), lambda: platform.drag(x, y, x + 20, y, GO)):
+            with pytest.raises(PlatformError, match="lies over that place"):
+                act()
+        time.sleep(0.2)
+        assert cover.state()["clicks"] == 0 and len(app.state()["clicks"]) == before
+    finally:
+        cover.close()
+    time.sleep(0.2)
+    platform.click_at(x, y, "left", GO)
+    app.wait_for(lambda s: len(s["clicks"]) == before + 1)
+
+
 def test_noticing_a_change_and_stopping_the_wait(platform, app):
     platform.snapshot()
     platform.watch()

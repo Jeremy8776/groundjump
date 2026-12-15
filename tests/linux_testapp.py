@@ -1,9 +1,10 @@
 """The Groundjump test window for Linux: a pretend mail app and a target game, in GTK 3. It sends nothing anywhere.
 
-Run with the system Python, which has PyGObject: `python3 tests/linux_testapp.py STATE_FILE [--intruder]`.
+Run with the system Python, which has PyGObject: `python3 tests/linux_testapp.py STATE_FILE [--intruder | --cover]`.
 Every change is written to the state file at once, so tests check what really happened in the app, not what
 the accessibility tree says. With `--intruder` it is a small other window that takes the focus after half a
-second and records any keys it gets, for the test that typing never spills into another window.
+second and records any keys it gets, for the test that typing never spills into another window. With `--cover` it stays
+on top without ever taking the focus, and counts clicks, for the test that the mouse never presses it.
 """
 
 from __future__ import annotations
@@ -157,9 +158,22 @@ def intruder_window(record: Recorder) -> Gtk.Window:
     return window
 
 
+def cover_window(record: Recorder) -> Gtk.Window:
+    window = Gtk.Window(title="Groundjump Cover", accept_focus=False, focus_on_map=False)
+    window.set_default_size(900, 700)
+    window.move(40, 40)
+    window.set_keep_above(True)
+    window.add_events(Gdk.EventMask.BUTTON_PRESS_MASK)
+    window.connect("button-press-event", lambda *_: record.set(clicks=record.state["clicks"] + 1))
+    return window
+
+
 def main() -> None:
     path, intruder = sys.argv[1], "--intruder" in sys.argv
-    if intruder:
+    if "--cover" in sys.argv:
+        record = Recorder(path, clicks=0)
+        window = cover_window(record)
+    elif intruder:
         record = Recorder(path, typed="", front=False)
         window = intruder_window(record)
     else:

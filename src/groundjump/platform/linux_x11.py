@@ -95,6 +95,24 @@ class X11:
                 return False
         return False
 
+    def reaches(self, x: int, y: int, wid: int) -> bool:
+        """Whether a click there would reach the app of window `wid`. The window manager wraps each app window in
+        a frame of its own, so this goes down from the desktop. Popup menus name no process, but every window that
+        one connection made has the same upper bits in its number."""
+        with self.lock:
+            own, pid = ~self.display.display.info.resource_id_mask, self.pid(wid)
+            try:
+                here: Any = self.root
+                for _ in range(8):
+                    here = here.translate_coords(self.root, x, y).child
+                    if not here or isinstance(here, int):
+                        return False
+                    if here.id & own == wid & own or (pid and self.pid(here.id) == pid):
+                        return True
+            except self.error.XError:
+                return False
+        return False
+
     def stacking(self) -> list[int]:
         """Client windows, the one in front first."""
         found = self.prop(self.root.id, "_NET_CLIENT_LIST_STACKING") or self.prop(self.root.id, "_NET_CLIENT_LIST") or []

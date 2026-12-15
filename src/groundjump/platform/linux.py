@@ -207,6 +207,18 @@ class LinuxPlatform(Platform):
 
         return check
 
+    def _aimed(self, x: int, y: int, window: Window | None = None):
+        """For the mouse. The keyboard says which window is in front, but one that stays on top may lie over it."""
+        window = window or self._bring_to_front()[0]
+        keyboard, screen = self._guard(window), self._need_x("click")
+
+        def check() -> None:
+            keyboard()
+            if not screen.reaches(x, y, window.id):
+                raise PlatformError("another window lies over that place, so I did not click")
+
+        return check
+
     def focus_window(self, window: Window) -> None:
         if not self._need_x("switch windows").activate(window.id):
             raise PlatformError("the desktop did not let me switch to that window")
@@ -275,11 +287,10 @@ class LinuxPlatform(Platform):
         if how == "left" and "set" not in element.actions and self.tree.press(element):
             return
         window, _ = self._bring_to_front()
-        guard = self._guard(window)
         fresh = self.tree.refresh(element)  # the window may have moved when it came forward
         if fresh is None or fresh.rect is None:
             raise PlatformError("that element is not visible")
-        self._need_x("click").click(*fresh.rect.center, how, cancel, guard)
+        self._need_x("click").click(*fresh.rect.center, how, cancel, self._aimed(*fresh.rect.center, window))
 
     def set_text(self, element: Element, text: str, cancel: CancelToken) -> None:
         cancel.check()
@@ -348,10 +359,10 @@ class LinuxPlatform(Platform):
         x.wheel(*rect.center, direction, amount, cancel, self._guard(window))
 
     def click_at(self, x: int, y: int, how: str, cancel: CancelToken) -> None:
-        self._need_x("click at a place").click(x, y, how, cancel, self._guard(self._bring_to_front()[0]))
+        self._need_x("click at a place").click(x, y, how, cancel, self._aimed(x, y))
 
     def drag(self, x: int, y: int, to_x: int, to_y: int, cancel: CancelToken) -> None:
-        self._need_x("drag").drag(x, y, to_x, to_y, cancel, self._guard(self._bring_to_front()[0]))
+        self._need_x("drag").drag(x, y, to_x, to_y, cancel, self._aimed(x, y))
 
     # ----------------------------------------------------------------- apps
 
