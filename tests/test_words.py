@@ -252,3 +252,45 @@ def test_bad_batches_are_errors_and_run_nothing():
         items = feed(text)
         assert len(items) == 1 and isinstance(items[0], ActionError), text
     assert len(feed('{"do":"click","ids":[' + ",".join(["1"] * 60) + "]}")) == 51  # 50 clicks, then the error
+
+
+# ------------------------------------------------------- several presses at once
+
+ROWS = Snapshot(
+    Window(1, "Shop", "shop"),
+    [Element(i, "button", name, actions=BUTTON, rect=Rect(0, 30 * i, 80, 20)) for i, name in enumerate(
+        ["Next", "Back", "Salt and pepper", "Salt", "Pepper", "Bread", "Tea, milk", "+", "Next page", "Rock and roll"], 1)],
+)  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("press next three times", [Action("repeat", name="Next", times=3)]),
+        ("click plus 5 times", [Action("repeat", name="+", times=5)]),
+        ("press next twice", [Action("repeat", name="Next", times=2)]),
+        ("keep pressing next until finish", [Action("repeat", name="Next", until="finish", times=0)]),
+        ("Keep clicking next until it says Finish.", [Action("repeat", name="Next", until="Finish", times=0)]),
+        ("press next until you see the install button", [Action("repeat", name="Next", until="install button", times=0)]),
+        ("press back, bread and next", [Action("click", id=2), Action("click", id=6), Action("click", id=1)]),
+        ("press bread and back", [Action("click", id=6), Action("click", id=2)]),
+        ("double click bread and back", [Action("click", id=6, how="double"), Action("click", id=2, how="double")]),
+        ("press tea, milk and bread", [Action("click", id=7), Action("click", id=6)]),  # a name with a comma in it
+        ("press salt and pepper", [Action("click", id=3)]),  # the whole is a name: never split
+        ("press rock and roll", [Action("click", id=10)]),
+    ],
+)
+def test_several_presses(text, expected):
+    assert plan(text, ROWS, {}) == expected
+
+
+@pytest.mark.parametrize("text", [
+    "press next and banana",  # one name is not on the screen
+    "press salt and pepper and bread",  # "salt and pepper", or "salt" and "pepper"?
+    "press nex and back",  # only a loose match
+    "press next three",  # no "times"
+    "keep pressing banana until finish",
+    "open next and back",
+])  # fmt: skip
+def test_several_presses_only_when_clear(text):
+    assert plan(text, ROWS, {}) is None

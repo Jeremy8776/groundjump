@@ -232,3 +232,11 @@ async def test_a_model_hands_over_a_reflex_and_reads_how_it_went():
         assert rig.done == ["click Next", "click Next", "click Finish"]
         assert '2 times, then stopped: "Finish" is showing' in rig.model.requests[1].user
         assert '"repeat"' in rig.model.requests[0].system and '"ids"' in rig.model.requests[0].system
+
+
+async def test_plain_orders_for_several_presses_need_no_model():
+    async with Rig(platform=wizard(pages=5)) as rig:
+        assert (await rig.order("press next twice"))["ok"]
+        assert (await rig.order("keep pressing next until it says finish"))["ok"]
+        assert (await rig.order("press back and cancel"))["ok"]
+        assert rig.done == ["click Next"] * 4 + ["click Back", "click Cancel"] and rig.model.requests == []

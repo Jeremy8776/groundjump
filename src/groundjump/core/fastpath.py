@@ -2,6 +2,10 @@
 
 `plan()` returns a list of actions, or None when the order is not clearly one of the simple
 shapes. None is always safe: the caller hands the order to the model instead.
+
+Several presses ("press A, B and C", "press next three times", "keep pressing next until finish")
+are only planned when every name is one exact match, and a name that itself has "and" or a comma
+in it is never split.
 """
 
 from __future__ import annotations
@@ -11,7 +15,7 @@ from collections.abc import Callable
 
 from .actions import Action
 from .arrange import find_window, spoken_place
-from .elements import Snapshot
+from .elements import Element, Snapshot
 from .matching import find
 from .screens import asks_about_screens, describe, find_screen
 from .web import named_site
@@ -39,6 +43,14 @@ _SCROLL = re.compile(
 _PRESS = re.compile(r"^(?P<v>press|click|tap|hit|push|select|choose|open|launch|start|run|play|check|tick|uncheck|untick|double click|right click)"
                     r"\s+(?:on\s+)?(?P<what>.+)$", re.I)  # fmt: skip
 _STARTS = {"open", "launch", "start", "run", "play"}
+_CLICKS = {"press", "click", "tap", "hit", "push", "double click", "right click"}
+EXACT = 0.97  # a name as it is written on screen, give or take spaces and capitals
+_TIMES = re.compile(r"^(?P<what>.+?)\s+(?:(?P<n>\d+|two|three|four|five|ten)\s+times|(?P<w>twice))$", re.I)
+_UNTIL = re.compile(
+    r"^(?:keep\s+)?(?:press|click|tap|hit|push)(?:ing)?\s+(?:on\s+)?(?P<what>.+?)\s+until\s+"
+    r"(?:it says|you see|you get to|you reach|i see|there is|it shows)?\s*(?:an?\s+|the\s+)?(?P<until>.+?)"
+    r"(?:\s+(?:appears|shows|shows up|comes up|is there))?$", re.I)  # fmt: skip
+_AND = re.compile(r"(\s*,\s*and\s+|\s*,\s*|\s+and\s+)", re.I)
 _TYPE = re.compile(r"^(?:type in|type|dictate)[:\s]+(?P<text>.+)$", re.I | re.S)
 # "type an email to Andrew" asks for one to be written, not for those words
 _COMPOSE = re.compile(
@@ -134,6 +146,8 @@ def plan(
         return _whole_or_chord(words, shortcuts)
     if match := _ARROW.match(words):
         return [Action("key", keys=match["d"], times=_count(match["n"]))]
+    if match := _UNTIL.match(order):
+        return _until(match["what"], match["until"], snapshot)
     if match := _PRESS.match(order):
         return _press(match["v"].casefold(), match["what"], snapshot, has_app)
     if match := _MARK.match(order):
@@ -155,6 +169,9 @@ def _whole_or_chord(words: str, shortcuts: dict[str, str]) -> list[Action] | Non
 
 def _press(verb: str, what: str, snapshot: Snapshot, has_app: Callable[[str], bool]) -> list[Action] | None:
     element, quality = find(what, snapshot.elements)
+    how = {"double click": "double", "right click": "right"}.get(verb, "left")
+    if verb in _CLICKS and quality < EXACT and (many := _counted(what, snapshot, how) or _listed(what, snapshot, how)):
+        return None if element else many  # a loose match of the whole is a second way to read it
     chord = None if verb in {*_STARTS, "select", "choose"} else _chord(what)
     # A key name wins over a loose element match, but never over an exact one.
     if chord and quality < 0.97:
@@ -171,8 +188,47 @@ def _press(verb: str, what: str, snapshot: Snapshot, has_app: Callable[[str], bo
     wanted = {"check": True, "tick": True, "uncheck": False, "untick": False}.get(verb)
     if wanted is not None and element.checked is wanted:
         return [Action("say", text=f"{element.name} is already {'on' if wanted else 'off'}.")]
-    how = {"double click": "double", "right click": "right"}.get(verb, "left")
     return [Action("click", id=element.id, how=how)]
+
+
+def _exact(name: str, snapshot: Snapshot) -> Element | None:
+    element, quality = find(name, snapshot.elements)
+    return element if quality >= EXACT else None
+
+
+def _counted(what: str, snapshot: Snapshot, how: str) -> list[Action] | None:
+    """"press next three times": a reflex that may press the same thing again, because the user counted."""
+    match = _TIMES.match(what)
+    element = _exact(match["what"], snapshot) if match else None
+    if not (match and element):
+        return None
+    times = 2 if match["w"] else _count(match["n"])
+    return [Action("repeat", name=element.name, times=times, how=how)]
+
+
+def _listed(what: str, snapshot: Snapshot, how: str) -> list[Action] | None:
+    """"press 1, 2 and 3": one click each. Pieces are joined again where the joined words are a name
+    themselves, and when that leaves two ways to read it, it is not clear."""
+    parts = _AND.split(what)  # name, separator, name, ...
+    names, joins = parts[::2], parts[1::2]
+    if len(names) < 2:
+        return None
+    found: list[Element] = []
+    start = 0
+    while start < len(names):
+        runs = (names[start] + "".join(joins[k] + names[k + 1] for k in range(start, end)) for end in range(start, len(names)))
+        fits = [(end, element) for end, run in enumerate(runs, start) if (element := _exact(run, snapshot))]
+        if len(fits) != 1:
+            return None
+        start, element = fits[0][0] + 1, fits[0][1]
+        found.append(element)
+    return [Action("click", id=element.id, how=how) for element in found] if len(found) > 1 else None
+
+
+def _until(what: str, until: str, snapshot: Snapshot) -> list[Action] | None:
+    """"keep pressing next until finish": a reflex, see reflex.py."""
+    element = _exact(what, snapshot)
+    return [Action("repeat", name=element.name, until=until, times=0)] if element else None
 
 
 def _focus(what: str, snapshot: Snapshot) -> list[Action] | None:
