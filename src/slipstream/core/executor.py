@@ -90,6 +90,8 @@ class Executor:
             return Outcome.LOOK
         elif action.do == "label":
             self._label(task, action, snap)
+        elif action.do in {"mark", "draw", "erase"}:
+            self._draw(task, action, snap)
         elif action.do == "ask":
             answer = await self.ask("question", action.text)
             if answer is None:
@@ -108,6 +110,34 @@ class Executor:
             task.note(f"{action.short()} -> nothing to attach the label to")
             return
         task.note(f"{action.short()} -> shown")
+
+    def _draw(self, task: Task, action: Action, snap: Snapshot) -> None:
+        window = snap.window.rect if snap.window else None
+        if not self.shown.can_draw:
+            task.trouble(f"{action.short()} -> not possible: you cannot draw on this screen")
+            return
+        if action.do == "erase":
+            self.shown.erase()
+        elif action.do == "draw":
+            self.shown.draw(action.path, action.colour, action.fill, action.width, window)
+        else:
+            rect = self._marked(task, action, snap, window)
+            if rect is None or rect.area == 0:
+                task.trouble(f"{action.short()} -> nothing there to mark")
+                return
+            self.shown.mark(rect, action.shape)
+        task.note(f"{action.short()} -> drawn on the user's screen")
+
+    def _marked(self, task: Task, action: Action, snap: Snapshot, window: Rect | None) -> Rect | None:
+        element = snap.by_id(action.id)
+        if element and element.rect:
+            return (element.rect.shared(window) if window else None) or element.rect
+        start = self._to_screen(task, action.x, action.y)
+        end = self._to_screen(task, action.to_x, action.to_y)
+        if start is None or end is None:
+            return None
+        left, top = min(start[0], end[0]), min(start[1], end[1])
+        return Rect(left, top, abs(end[0] - start[0]) + 1, abs(end[1] - start[1]) + 1)
 
     # --------------------------------------------------------------- active
 

@@ -19,6 +19,7 @@ from ..models.base import Model, ModelError, Request
 from ..platform.base import Platform, PlatformError
 from . import fastpath
 from .actions import Action, ActionError, ActionStream
+from .drawing import height
 from .elements import Snapshot
 from .events import Events
 from .executor import Executor
@@ -69,7 +70,7 @@ class Engine:
         self.worker = Worker(platform)
         self.platform = platform
         self.trace_log = trace_log or TraceLog(None)
-        self.shown = Shown(events)
+        self.shown = Shown(events, drawing=platform.caps.drawing)
         self.executor = Executor(
             self.worker, events, self.commands, self._ask_user, self.shown, careful=self.config.careful
         )
@@ -358,7 +359,8 @@ class Engine:
             queue.put_nowait(exc)
 
     def _system(self, model: Model) -> str:
-        return system_prompt(model.caps, self.commands.specs(), self.platform.caps.name, self.platform.caps.notes)
+        caps = self.platform.caps
+        return system_prompt(model.caps, self.commands.specs(), caps.name, caps.notes, drawing=self.shown.can_draw)
 
     async def _request(self, task: Task, snap: Snapshot) -> Request:
         assert self.model
@@ -373,6 +375,10 @@ class Engine:
         elif snap.sparse and not caps.vision:
             notes.append("This window shows few elements, and you cannot see pictures. If you cannot go on, say so.")
         task.want_picture = False
+        if self.shown.can_draw:
+            notes.append(f"The drawing area is 1000 wide and {height(snap.window.rect if snap.window else None)} high.")
+            if drawn := self.shown.drawn:
+                notes.append("Your drawing that is on the screen now: " + drawn)
         return Request(
             system=self._system(self.model),
             user=user_prompt(

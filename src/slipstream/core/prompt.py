@@ -32,6 +32,15 @@ Actions:
 {"do":"done","text":"..."}  the task is finished. Always the last line. If the user asked a question, "text" is the answer, also shown large
 """
 
+_DRAWING = """\
+{"do":"mark","id":7,"shape":"circle"}  draw around an element on the user's screen, to point it out. shape: circle, box, underline, cross. Marks fade, so do it again whenever the user asks
+{"do":"draw","path":"M400 450 L400 300 L600 300 L600 450 Z","colour":"saddlebrown","fill":"wheat","width":6}  draw on the user's screen with a pen, over the apps. "path" is an SVG path in the drawing area, whose size is given with the screen. y goes down. One line per part. This is the wall of a house, and its roof, which touches the wall, follows as "M380 300 L500 200 L620 300 Z" with its own colours
+  Plan a picture first: 3 to 8 closed, filled parts that touch or overlap, from back to front, curves (C, A) for living things, about half the area high, in the middle unless the user says where
+{"do":"erase"}  remove everything you drew
+"""
+_MARK_SEEN = """\
+{"do":"mark","x":10,"y":20,"to_x":30,"to_y":40,"shape":"circle"}  the same around a part of the picture, from its top left to its bottom right corner
+"""
 _VISION = """\
 {"do":"look"}  get a picture of the window. Slow: use it only when the list does not show what you need
 {"do":"click_at","x":10,"y":20,"label":"what is there"}  click a place in the picture, only for things that are not in the list
@@ -60,10 +69,14 @@ Rules:
 """
 
 
-def system_prompt(caps: ModelCaps, commands: list[CommandSpec], os_name: str, notes: str = "") -> str:
+def system_prompt(
+    caps: ModelCaps, commands: list[CommandSpec], os_name: str, notes: str = "", *, drawing: bool = False
+) -> str:
     parts = [_CORE]
+    if drawing:
+        parts.append(_DRAWING)
     if caps.vision:
-        parts += [_VISION, _COORDS[caps.coordinates]]
+        parts += [_VISION, _MARK_SEEN if drawing else "", _COORDS[caps.coordinates]]
     if commands:
         parts.append('{"do":"call","tool":"name","args":{}}  run a direct command. Prefer it when one fits:\n')
         parts += [f"  {c.name}: {c.summary} args: {c.args}\n" for c in commands]

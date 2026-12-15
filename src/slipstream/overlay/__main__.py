@@ -25,6 +25,7 @@ from .card import Card
 from .character import STATES, speech, words
 from .layout import Box, arrow, note_spot
 from .pointer import Pointer
+from .sheet import Sheet
 
 KEY = "#010203"  # this exact colour is transparent
 PILL, INK, DIM = "#16181d", "#f2f3f5", "#9aa0aa"
@@ -69,6 +70,7 @@ class Overlay:
         self.bubble = Bubble(self.root, self.scale) if companion else None
         self.card: Bubble | Card = self.bubble or Card(self.root, self.scale)
         self.pointer = Pointer(self.root, self.scale, self.bubble.middle) if self.bubble else None
+        self.sheet = Sheet(self.root, self.scale, self.bubble.lowest) if self.bubble else None
         self.draw()
         threading.Thread(target=self._read, daemon=True).start()
         self.root.after(15, self._tick)
@@ -150,6 +152,10 @@ class Overlay:
         self.bubble.avoid = [tuple(rect) for rect, _, _ in self.labels] + self.note_boxes
         if self.highlight:
             self.bubble.avoid.append(tuple(self.highlight[0]))
+        if self.sheet:
+            self.bubble.avoid += self.sheet.marked
+        if self.sheet and (pen := self.sheet.tick()):
+            self.pointer.carry(*pen)
         at_work = self.pointer.tick(self.bubble.middle)
         if self.was_at_work and not at_work:
             self.bubble.character.gulp()
@@ -190,6 +196,8 @@ class Overlay:
         elif kind == "pointer":
             if self.pointer:
                 self.pointer.go(*event["at"], event["act"])
+        elif kind in {"mark", "draw", "erase"}:
+            self._ink(event)
         elif kind == "say" and event["text"].strip() == self.card.text:
             pass
         elif kind in {"say", "heard"}:
@@ -207,6 +215,17 @@ class Overlay:
             self.listening, self.name, self.hint_until = event["mode"], event["name"], now + HINT_SECONDS
         elif kind == "command_bar":
             self.bar.toggle()
+
+    def _ink(self, event: dict[str, Any]) -> None:
+        if not self.sheet or not self.pointer or not self.bubble:
+            return
+        home = self.pointer.place or self.bubble.middle
+        if event["type"] == "erase":
+            self.sheet.erase()
+        elif event["type"] == "mark":
+            self.sheet.mark(tuple(event["rect"]), event["shape"], event["seconds"], home)
+        else:
+            self.sheet.draw(event, home)
 
     # -------------------------------------------------------------- drawing
 

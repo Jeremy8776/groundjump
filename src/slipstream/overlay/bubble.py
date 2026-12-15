@@ -44,6 +44,10 @@ class Bubble:
 
     # ------------------------------------------------------- the same as Card
 
+    @property
+    def lowest(self) -> Sprite:
+        return self._body
+
     def show(self, text: str, size: int, seconds: float, *_: object) -> None:
         self.text, self.size, self._until = text, size, time.perf_counter() + seconds
 

@@ -34,6 +34,15 @@ class Pointer:
     def go(self, x: int, y: int, act: str) -> None:
         self.glide.go(x, y, act, time.perf_counter())
 
+    def carry(self, x: float, y: float) -> None:
+        self.glide.carry(x, y, time.perf_counter())
+
+    @property
+    def place(self) -> tuple[float, float] | None:
+        """Where it is, while it is shown."""
+        frame = self.glide.at(time.perf_counter())
+        return (frame.x, frame.y) if frame else None
+
     def rest(self) -> None:
         self.glide.rest(time.perf_counter())
 

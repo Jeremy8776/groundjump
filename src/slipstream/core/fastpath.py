@@ -38,6 +38,10 @@ _STARTS = {"open", "launch", "start", "run", "play"}
 _TYPE = re.compile(r"^(?:type|type in|dictate)[:\s]+(?P<text>.+)$", re.I | re.S)
 _SET = re.compile(r"^(?:set|change)\s+(?P<field>.+?)\s+to\s+(?P<text>.+)$", re.I | re.S)
 _FOCUS = re.compile(r"^(?:focus|go to|switch to|jump to|bring up|show me|show)\s+(?P<what>.+)$", re.I)
+_MARK = re.compile(
+    r"^(?:(?P<v>circle|ring|underline|cross out)|(?:draw|put) (?:a |an )?(?P<n>circle|ring|box|line|cross)"
+    r" (?:around|round|under|through|over|on))\s+(?P<what>.+)$", re.I)  # fmt: skip
+_SHAPES = {"ring": "circle", "cross out": "cross", "line": "underline"}
 
 _KEYS = {
     "enter": "enter", "return": "enter", "escape": "esc", "esc": "esc", "tab": "tab", "space": "space",
@@ -110,6 +114,11 @@ def plan(
         return [Action("key", keys=match["d"], times=_count(match["n"]))]
     if match := _PRESS.match(order):
         return _press(match["v"].casefold(), match["what"], snapshot, has_app)
+    if match := _MARK.match(order):
+        element, quality = find(match["what"], snapshot.elements, need="see")
+        shape = (match["v"] or match["n"]).casefold()
+        # a loose match may be the caption of what the user means, so let the model look
+        return [Action("mark", id=element.id, shape=_SHAPES.get(shape, shape))] if element and quality >= 0.96 else None
     if match := _FOCUS.match(order):
         return _focus(match["what"], snapshot)
     if words in _KEYS:

@@ -139,7 +139,9 @@ class Sprite:
 
     The big overlay window cannot do this: there, one colour is transparent, so edges are jagged."""
 
-    def __init__(self, root: tk.Misc) -> None:
+    def __init__(self, root: tk.Misc, under: Sprite | None = None) -> None:
+        """`under`: the sprite it stays behind. Otherwise the newest one on show is in front."""
+        self._above = under.hwnd if under else ctypes.c_void_p(-1)
         self.window = tk.Toplevel(root)
         self.window.withdraw()
         self.window.overrideredirect(True)
@@ -172,6 +174,11 @@ class Sprite:
         self._fill(self._own[1], image)
         self.show((self._own[0], image.size), x, y, alpha)
 
+    def patch(self, image: Image, left: int, top: int) -> None:
+        """Change a part of the last drawn picture. Shows at the next `move`."""
+        if self._own:
+            self._fill(self._own[1], image, (left, top), self._own[2][0])
+
     def move(self, x: int, y: int, alpha: float = 1.0) -> None:
         """Show the last drawn picture somewhere else."""
         if self._own:
@@ -185,14 +192,20 @@ class Sprite:
             raise MemoryError("Windows gave no room for a picture")
         return ctypes.c_void_p(bitmap), bits
 
-    def _fill(self, bits: Any, image: Image) -> None:
+    def _fill(self, bits: Any, image: Image, at: tuple[int, int] = (0, 0), wide: int = 0) -> None:
+        """`at` and `wide`: where the image goes in a larger picture, and how wide that is."""
         from PIL import Image as Pictures
         from PIL import ImageChops
 
         red, green, blue, alpha = image.convert("RGBA").split()
         solid = [ImageChops.multiply(band, alpha) for band in (blue, green, red)]
         data = Pictures.merge("RGBA", (*solid, alpha)).tobytes()  # blue first, which is what Windows wants
-        ctypes.memmove(bits, data, len(data))
+        if not wide or wide == image.width:
+            ctypes.memmove(bits.value + at[1] * image.width * 4, data, len(data))
+            return
+        row = image.width * 4
+        for n in range(image.height):
+            ctypes.memmove(bits.value + ((at[1] + n) * wide + at[0]) * 4, data[n * row : (n + 1) * row], row)
 
     def show(self, picture: tuple[Any, tuple[int, int]], x: int, y: int, alpha: float = 1.0) -> None:
         bitmap, (wide, high) = picture
@@ -205,7 +218,7 @@ class Sprite:
         if not self._shown:
             self._shown = True
             # on top, without activating: keep the size and place that were just set
-            self._user32.SetWindowPos(self.hwnd, ctypes.c_void_p(-1), 0, 0, 0, 0, 0x1 | 0x2 | 0x10 | 0x40)
+            self._user32.SetWindowPos(self.hwnd, self._above, 0, 0, 0, 0, 0x1 | 0x2 | 0x10 | 0x40)
 
     def hide(self) -> None:
         if self._shown:

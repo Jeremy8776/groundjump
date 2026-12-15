@@ -60,6 +60,14 @@ class Glide:
             self._started = max(now, self._started)
         self._legs.append(_Leg(x, y, act, now))
 
+    def carry(self, x: float, y: float, now: float) -> None:
+        """Something else moves it: it is the pen of a drawing. It stays there afterwards, or goes home
+        from there when the task has ended meanwhile."""
+        self._shown, self._at, self._started = True, (x, y), now
+        self._legs.clear()
+        if self._idle_from is not None:
+            self._idle_from = now
+
     def rest(self, now: float) -> None:
         """The task has ended: finish the journey, then go home."""
         self._idle_from = now

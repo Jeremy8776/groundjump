@@ -68,7 +68,7 @@ def score(query: str, name: str) -> float:
 
 
 def find(query: str, elements: Iterable[Element], *, need: str = "click") -> tuple[Element | None, float]:
-    """Best unique match. `need` is "click" or "set". Score is 0.0 when nothing is clear."""
+    """Best unique match. `need` is "click", "set" or "see". Score is 0.0 when nothing is clear."""
     spoken = normalise(query)
     while (shorter := _LEADING.sub("", spoken)) != spoken:
         spoken = shorter
@@ -79,7 +79,7 @@ def find(query: str, elements: Iterable[Element], *, need: str = "click") -> tup
 
     scored: list[tuple[float, Element]] = []
     for element in elements:
-        if not element.enabled or not _usable(element, need):
+        if not _usable(element, need):
             continue
         name = normalise(element.name)
         best = max(
@@ -97,6 +97,10 @@ def find(query: str, elements: Iterable[Element], *, need: str = "click") -> tup
 
 
 def _usable(element: Element, need: str) -> bool:
+    if need == "see":
+        return element.rect is not None and element.rect.area > 0
+    if not element.enabled:
+        return False
     if need == "set":
         return "set" in element.actions
     return element.clickable or "set" in element.actions

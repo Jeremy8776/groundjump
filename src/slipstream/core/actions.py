@@ -9,11 +9,13 @@ malformed object becomes an `ActionError`, never a guess.
 from __future__ import annotations
 
 import json
+import math
 import re
 from dataclasses import dataclass, fields, replace
 from typing import Any
 
 from .arrange import PLACES
+from .drawing import SHAPES, DrawingError, strokes
 
 # do -> (required fields, optional fields)
 SPECS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
@@ -31,6 +33,9 @@ SPECS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
     "click_at": (("x", "y", "label"), ("how",)),
     "drag": (("x", "y", "to_x", "to_y", "label"), ()),
     "label": (("text",), ("id", "x", "y")),
+    "mark": ((), ("shape", "id", "x", "y", "to_x", "to_y")),
+    "draw": (("path",), ("colour", "fill", "width")),
+    "erase": ((), ()),
     "wait": ((), ("ms",)),
     "say": (("text",), ()),
     "ask": (("text",), ()),
@@ -39,7 +44,7 @@ SPECS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
 }
 
 # These never touch the computer, so they skip pacing and screen checks.
-PASSIVE = frozenset({"label", "wait", "say", "ask", "done", "look", "read"})
+PASSIVE = frozenset({"label", "mark", "draw", "erase", "wait", "say", "ask", "done", "look", "read"})
 HOWS = ("left", "double", "right")
 DIRS = ("up", "down", "left", "right", "top", "bottom")
 MAX_TEXT = 20_000
@@ -68,6 +73,11 @@ class Action:
     y: float | None = None
     to_x: float | None = None
     to_y: float | None = None
+    shape: str = "circle"
+    path: str = ""
+    colour: str = ""
+    fill: str = ""
+    width: float = 6
     ms: int = 300
     tool: str = ""
     args: dict[str, Any] | None = None
@@ -88,7 +98,7 @@ class Action:
 
 _DEFAULTS = {f.name: f.default for f in fields(Action)}
 _INTS = {"id", "times", "amount", "ms"}
-_FLOATS = {"x", "y", "to_x", "to_y"}
+_FLOATS = {"x", "y", "to_x", "to_y", "width"}
 _LIMITS = {"times": (1, 50), "amount": (1, 50), "ms": (0, 10_000)}
 
 
@@ -108,6 +118,8 @@ def parse_action(raw: Any) -> Action:
                 raise ActionError(f"{do} needs {name!r}")
             continue
         values[name] = _coerce(do, name, value)
+    if do == "draw" and "color" in raw and "colour" not in values:  # the spelling most models know best
+        values["colour"] = _coerce(do, "colour", raw["color"])
     action = Action(**values)
     if action.how not in HOWS:
         raise ActionError(f"how must be one of {HOWS}")
@@ -120,6 +132,16 @@ def parse_action(raw: Any) -> Action:
         return replace(action, to=place)
     if do == "label" and action.id is None and (action.x is None or action.y is None):
         raise ActionError("label needs an id, or x and y")
+    if do == "mark":
+        if action.shape not in SHAPES:
+            raise ActionError(f"shape must be one of {SHAPES}")
+        if action.id is None and None in (action.x, action.y, action.to_x, action.to_y):
+            raise ActionError("mark needs an id, or x, y, to_x and to_y")
+    if do == "draw":
+        try:
+            strokes(action.path)
+        except DrawingError as exc:
+            raise ActionError(f"draw.path: {exc}") from exc
     return action
 
 
@@ -130,7 +152,10 @@ def _coerce(do: str, name: str, value: Any) -> Any:
             low, high = _LIMITS.get(name, (0, 1_000_000))
             return min(max(number, low), high)
         if name in _FLOATS:
-            return float(value)
+            number = float(value)
+            if not math.isfinite(number):
+                raise ValueError(value)
+            return number
     except (TypeError, ValueError, OverflowError) as exc:
         raise ActionError(f"{do}.{name} must be a number") from exc
     if name == "args":

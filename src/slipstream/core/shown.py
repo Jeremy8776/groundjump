@@ -10,12 +10,14 @@ import re
 import time
 from collections.abc import Callable
 
+from . import drawing
 from .elements import Rect
 from .events import Events
 from .fastpath import clean, normalise_words
 
 SIZES, START_SIZE = 7, 2
-NOTE_SECONDS = 12.0
+NOTE_SECONDS, MARK_SECONDS, DRAWING_SECONDS = 12.0, 20.0, 120.0
+MAX_REMEMBERED = 2000  # characters of a drawing that the model is shown again
 GRACE_SECONDS = 4.0  # saying and hearing "bigger" takes time, and the card may just have gone
 
 _THING = r"(?:the |this |that )?(?:card|answer|text|message|popup)"
@@ -27,6 +29,10 @@ _NOTES = r"(?:the |this |that |these |those )?(?:notes?|labels?|arrows?)"
 _HIDE = re.compile(
     rf"(?:hide|dismiss|clear|remove) (?:{_IT}|{_NOTES})|close (?:{_THING}|{_NOTES})|take (?:that|it) away|(?:hide|dismiss)"
 )
+_ERASE = re.compile(
+    r"(?:hide|clear|remove|erase|wipe|rub out) (?:that|it|this|them|everything|"
+    r"(?:all )?(?:the |this |that |these |those |your )?(?:drawings?|sketch|circles?|marks?|lines?|screen))|erase|wipe"
+)
 
 
 def reading_seconds(text: str) -> float:
@@ -34,12 +40,17 @@ def reading_seconds(text: str) -> float:
 
 
 class Shown:
-    def __init__(self, events: Events, clock: Callable[[], float] = time.monotonic) -> None:
-        self.events, self._clock = events, clock
+    def __init__(self, events: Events, clock: Callable[[], float] = time.monotonic, drawing: bool = True) -> None:
+        self.events, self._clock, self._drawing = events, clock, drawing
         self.visible = True  # false when there is no overlay, so there is nothing to make bigger
         self.size = START_SIZE  # what the user chose stays for the next cards
         self._text, self._near = "", None
-        self._card_until = self._notes_until = 0.0
+        self._card_until = self._notes_until = self._ink_until = 0.0
+        self._paths: list[str] = []  # of the drawing on screen, as the model wrote them
+
+    @property
+    def can_draw(self) -> bool:
+        return self.visible and self._drawing
 
     def card(self, text: str, near: Rect | None) -> None:
         if text.strip():
@@ -49,6 +60,38 @@ class Shown:
     def note(self, rect: Rect, text: str) -> None:
         self._notes_until = self._clock() + NOTE_SECONDS
         self.events.emit("label", rect=_list(rect), text=text, seconds=NOTE_SECONDS)
+
+    def mark(self, rect: Rect, shape: str) -> None:
+        self._inked(MARK_SECONDS)
+        self.events.emit("mark", rect=_list(rect), shape=shape, seconds=MARK_SECONDS)
+
+    def draw(self, path: str, colour: str, fill: str, width: float, window: Rect | None) -> None:
+        """Raises DrawingError when the path cannot be read."""
+        strokes = drawing.strokes(path)
+        self._inked(DRAWING_SECONDS)
+        self._paths.append(f"{path} colour={colour or 'red'} fill={fill or 'none'}")
+        inside = drawing.colour(fill)
+        self.events.emit(
+            "draw", strokes=strokes, colour=drawing.colour(colour) or inside or drawing.INK, fill=inside,
+            width=min(max(width, 1), 60), area=_list(window) if window and window.area else None,
+            seconds=DRAWING_SECONDS,
+        )  # fmt: skip
+
+    def erase(self) -> None:
+        self._ink_until, self._paths = 0.0, []
+        self.events.emit("erase")
+
+    @property
+    def drawn(self) -> str:
+        """The drawing on screen, so that the model can add to it or change it."""
+        text = "; ".join(self._paths) if self._clock() < self._ink_until else ""
+        return text if len(text) <= MAX_REMEMBERED else text[:MAX_REMEMBERED] + "..."
+
+    def _inked(self, seconds: float) -> None:
+        now = self._clock()
+        if now >= self._ink_until:
+            self._paths = []
+        self._ink_until = max(self._ink_until, now + seconds)
 
     def order(self, text: str) -> bool:
         """True when this was about something on show, and has been done."""
@@ -62,6 +105,11 @@ class Shown:
         if (card or (self.visible and now < self._notes_until)) and _HIDE.fullmatch(words):
             self._text, self._card_until, self._notes_until = "", 0.0, 0.0
             self.events.emit("hide")
+            if now < self._ink_until:
+                self.erase()
+            return True
+        if self.visible and now < self._ink_until and _ERASE.fullmatch(words):
+            self.erase()
             return True
         return False
 

@@ -43,7 +43,7 @@ class Context:
 
 def check(action: Action, ctx: Context) -> Verdict:
     do = action.do
-    if do in {"say", "ask", "done", "wait", "look", "label"}:
+    if do in {"say", "ask", "done", "wait", "look", "label", "mark", "draw", "erase"}:
         return Verdict()
     if do == "call":
         if ctx.tool_is_safe:

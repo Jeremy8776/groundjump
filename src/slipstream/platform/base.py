@@ -35,6 +35,7 @@ class PlatformCaps:
     accessibility: bool = True
     capture: bool = True
     hotkeys: bool = True
+    drawing: bool = False  # the overlay can draw freely on this system
     notes: str = ""
 
 

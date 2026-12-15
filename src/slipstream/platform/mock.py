@@ -24,7 +24,7 @@ def field(name: str, **more: object) -> Element:
 
 class MockPlatform(Platform):
     def __init__(self, elements: list[Element], *, title: str = "Mail", app: str = "mail") -> None:
-        super().__init__(PlatformCaps("Mock", tested=True), {"copy": "ctrl+c", "undo": "ctrl+z"})
+        super().__init__(PlatformCaps("Mock", tested=True, drawing=True), {"copy": "ctrl+c", "undo": "ctrl+z"})
         self.window = Window(1, title, app, rect=Rect(0, 0, 1000, 800))
         self.others: list[Window] = []
         self.elements: list[Element] = []
