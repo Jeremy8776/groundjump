@@ -20,6 +20,7 @@ from ...core.screens import Screen
 from ..base import Hotkeys, Platform, PlatformCaps, PlatformError, Shot, Sight
 from . import aim, keyboard, layout, win32
 from .apps import StartMenu
+from .idle import Idle
 from .watch import ChangeWatch, Delivery
 
 if TYPE_CHECKING:
@@ -41,6 +42,7 @@ class WindowsPlatform(Platform):
         self.host = 0  # the terminal window Groundjump was started from
         self.menu = StartMenu()
         self._esc_until = 0.0
+        self._idle = Idle()
         self._checked_at: tuple[tuple[int, int] | None, Element | None] = (None, None)
 
     def start(self) -> None:
@@ -80,6 +82,9 @@ class WindowsPlatform(Platform):
     def use_terminal_as_host(self) -> None:
         """Call at startup, while the terminal the user typed the command in is still in front."""
         self.host = win32.root(win32.foreground())
+
+    def last_input(self) -> float | None:
+        return self._idle.last_input()
 
     def pointer(self) -> tuple[int, int, int] | None:
         return keyboard.pointer()

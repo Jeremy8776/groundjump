@@ -19,7 +19,7 @@ from ctypes import wintypes as w
 
 from ...core.cancel import CancelToken
 from ..base import PlatformError
-from .win32 import desktop_box, user32
+from .win32 import desktop_box, kernel32, user32
 
 _ULONG_PTR = ctypes.c_size_t
 
@@ -303,9 +303,14 @@ def _mouse(flags: int, data: int = 0) -> _Input:
     return _Input(type=0, mouse=_Mouse(0, 0, data & 0xFFFFFFFF, flags, 0, 0))
 
 
+sent_at = 0  # system tick count right after our own last input, see idle.py
+
+
 def _send(events: list[_Input]) -> None:
+    global sent_at
     if not events:
         return
     array = (_Input * len(events))(*events)
     if user32.SendInput(len(events), array, ctypes.sizeof(_Input)) != len(events):
         raise PlatformError("Windows blocked the input. Is a security prompt or the lock screen showing?")
+    sent_at = kernel32.GetTickCount()

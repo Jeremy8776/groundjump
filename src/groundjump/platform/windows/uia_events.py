@@ -32,6 +32,9 @@ _PROPERTIES = (
 _EVENTS = (U.UIA_Invoke_InvokedEventId, U.UIA_MenuOpenedEventId, U.UIA_Text_TextChangedEventId)
 _TIMEOUT_MS = 2000
 WINEVENT_FRAMEWORKS = {"Win32", "WinForm"}  # classic controls: Windows announces their changes as WinEvents
+# Chromium raises WinEvents by itself. A listener on a busy page would call Python for every change on it.
+# shortcut: not measured in a browser. Measure `changed()` on a local page, and listen there if it misses much.
+_ANNOUNCES_ITSELF = WINEVENT_FRAMEWORKS | {"Chrome"}
 
 
 class _Handler(COMObject):
@@ -74,8 +77,8 @@ class UiaListener:
         self.hwnd = hwnd
         try:
             root = self.auto.ElementFromHandle(hwnd)
-            if root.CurrentFrameworkId in WINEVENT_FRAMEWORKS:
-                return  # Windows itself announces every change there, and listening costs the app time
+            if root.CurrentFrameworkId in _ANNOUNCES_ITSELF:
+                return  # listening costs the app time
             scope, ids = U.TreeScope_Subtree, (ctypes.c_int * len(_PROPERTIES))(*_PROPERTIES)
             self._registered = True
             self.auto.AddPropertyChangedEventHandlerNativeArray(root, scope, None, self._handler, ids, len(ids))

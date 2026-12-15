@@ -87,6 +87,7 @@ class _Runner:
                 return
 
     async def close(self) -> None:
+        self.engine.model = None  # the next part uses it too. Whoever made it closes it
         await self.engine.close()
 
 

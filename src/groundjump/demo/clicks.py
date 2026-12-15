@@ -64,6 +64,8 @@ async def run(model: Model | None, runs: int) -> list[Result | str]:
         results.append(await targets(board, model, rounds))
     with RealBoard() as board:
         results.append(await next_button(board, rounds))
+    if model:
+        await model.close()
     _show_all(results)
     return results
 

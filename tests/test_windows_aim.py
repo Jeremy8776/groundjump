@@ -130,6 +130,45 @@ def test_the_hit_test_climbs_from_the_text_inside_a_button_but_not_too_far():
     assert not uia.covers("level9", 1, 1)
 
 
+def test_an_app_that_only_names_the_container_at_a_point_can_still_be_clicked():
+    from groundjump.platform.windows.uia import Uia
+
+    uia = Uia.__new__(Uia)
+    uia.auto = _Auto("window", {"button": "row", "row": "window", "other": "popup"})
+    assert uia.covers("button", 1, 1)
+    assert not uia.covers("other", 1, 1)
+
+
+def test_only_the_users_own_keys_and_buttons_count_as_input(monkeypatch):
+    from groundjump.platform.windows import idle, keyboard
+
+    clock = {"now": 100_000, "input": 99_900, "at": [(5, 5, 0)] * 9}
+
+    class User32:
+        def GetLastInputInfo(self, info):
+            info._obj.tick = clock["input"]
+            return True
+
+    class Kernel32:
+        def GetTickCount(self):
+            return clock["now"]
+
+    monkeypatch.setattr(idle, "user32", User32())
+    monkeypatch.setattr(idle, "kernel32", Kernel32())
+    monkeypatch.setattr(keyboard, "pointer", lambda: clock["at"].pop())
+    watch = idle.Idle()
+    monkeypatch.setattr(keyboard, "sent_at", 99_890)  # that input was ours, a clock tick apart
+    assert watch.last_input() == 0.0
+    monkeypatch.setattr(keyboard, "sent_at", 90_000)
+    clock["at"] = [(5, 5, 0), (9, 5, 0)]  # the mouse is moving
+    assert watch.last_input() == 0.0
+    clock["at"] = [(5, 5, 0), (5, 5, 0)]
+    assert time.monotonic() - watch.last_input() == pytest.approx(0.1, abs=0.05)
+    seen = watch.last_input
+    clock["input"] = 95_000  # long ago: nothing new
+    assert time.monotonic() - seen() < 1
+
+
 def test_a_click_that_lost_its_target_sends_no_button_and_gives_the_mouse_back(monkeypatch):
     from groundjump.platform.windows import keyboard
 

@@ -45,6 +45,7 @@ _TYPEABLE = {"edit", "document", "combobox", "spinner"}
 
 _TIMEOUT_MS = 2000
 _CLIMB = 5  # parents to climb from the deepest element at a point, looking for the one checked
+_CLIMB_OUT = 25  # web pages nest deeply
 _LIST_WAIT = 0.6  # seconds; browsers fill a drop-down list a moment after it opens
 COM_ERRORS = (comtypes.COMError, OSError, ValueError)  # ValueError: a NULL pointer from comtypes
 
@@ -157,18 +158,29 @@ class Uia:
 
     def covers(self, raw: Any, x: int, y: int) -> bool:
         """True when `raw`, or something inside it, lies on top at this point. The deepest element
-        there is often the text or picture inside a button, so this climbs a few parents."""
+        there is often the text or picture inside a button, so this climbs a few parents. Some apps only
+        name the container at a point. Then nothing else lies over `raw` as far as can be known."""
         try:
-            hit = self.auto.ElementFromPoint(POINT(x, y))
+            found = hit = self.auto.ElementFromPoint(POINT(x, y))
             walker = self.auto.RawViewWalker
             for _ in range(_CLIMB):
                 if not hit:
-                    return False
+                    break
                 if self.auto.CompareElements(hit, raw):
                     return True
                 hit = walker.GetParentElement(hit)
+            return bool(found) and self._inside(raw, found)
         except COM_ERRORS:
             return False
+
+    def _inside(self, raw: Any, container: Any) -> bool:
+        walker, above = self.auto.RawViewWalker, raw
+        for _ in range(_CLIMB_OUT):
+            above = walker.GetParentElement(above)
+            if not above:
+                return False
+            if self.auto.CompareElements(above, container):
+                return True
         return False
 
     def _convert(self, raw: Any, element_id: int) -> Element:
