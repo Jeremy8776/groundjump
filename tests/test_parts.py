@@ -1,17 +1,22 @@
 """Voice, commands, settings, pictures and timing."""
 
+import asyncio
 import json
 import sys
+import threading
+import time
 
 import numpy as np
 import pytest
-from helpers import Rig, say
+from helpers import Rig, mail, say
 
 from groundjump.commands.base import CommandProvider, CommandRegistry, CommandSpec
 from groundjump.commands.mcp import McpProvider
 from groundjump.config import ConfigError, load, parse
 from groundjump.core.latency import Trace, TraceLog
 from groundjump.core.picture import fit
+from groundjump.core.worker import Worker
+from groundjump.platform.base import PlatformError
 from groundjump.voice.base import SAMPLE_RATE, Transcriber
 from groundjump.voice.listener import Listener
 from groundjump.voice.segmenter import Segmenter
@@ -160,4 +165,33 @@ def test_the_latency_log_has_times_and_no_content(tmp_path):
     trace.mark("finished")
     TraceLog(tmp_path / "a" / "log.jsonl").write(trace)
     entry = json.loads((tmp_path / "a" / "log.jsonl").read_text())
-    assert set(entry) == {"at", "route", "total_ms", "marks", "stages"}
+    assert set(entry) == {"at", "route", "total_ms", "marks", "stages", "end", "steps"}
+
+
+async def test_the_log_tells_what_happened_without_any_words(tmp_path):
+    def secret(request):
+        raise ValueError("my secret diary")
+
+    replies = [say({"do": "click", "id": 7}, {"do": "click", "id": 99}), "nonsense {broken}", secret]
+    async with Rig(replies) as rig:
+        rig.engine.trace_log = TraceLog(tmp_path / "log.jsonl")
+        await rig.order("make my diary heavy")
+    text = (tmp_path / "log.jsonl").read_text()
+    entry = json.loads(text)
+    assert entry["end"] == "error" and entry["steps"] == "turn click click! turn unusable turn"
+    assert entry["error"].startswith("ValueError at ") and "diary" not in text
+
+
+async def test_after_a_call_that_hangs_the_next_one_fails_at_once():
+    go = threading.Event()
+    worker = Worker(mail(), timeout=0.05)
+    with pytest.raises(PlatformError, match="not responding"):
+        await worker.run(go.wait)
+    started = time.monotonic()
+    with pytest.raises(PlatformError, match="still not"):
+        await worker.run(lambda: 1)
+    assert time.monotonic() - started < 0.04
+    go.set()
+    await asyncio.sleep(0.02)
+    assert await worker.run(lambda: 1) == 1
+    await worker.close()

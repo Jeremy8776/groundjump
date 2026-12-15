@@ -135,6 +135,8 @@ def fast(text):
         ("scroll down a lot", Action("scroll", dir="down", amount=10)),
         ("scroll to the top", Action("scroll", dir="top", amount=4)),
         ("type Hello, World", Action("type", text="Hello, World")),
+        ("type in hello world", Action("type", text="hello world")),
+        ("type a quick brown fox", Action("type", text="a quick brown fox")),
         ("set subject to Lunch then dinner", Action("set", id=1, text="Lunch then dinner")),
         ("undo that", Action("key", keys="ctrl+z")),
         ("open notepad", Action("open", app="notepad")),
@@ -203,3 +205,10 @@ def test_place_names_from_a_model():
 
 def test_mock_helpers():
     assert MockPlatform([button("A"), field("B")]).named("B").actions == FIELD
+
+
+@pytest.mark.parametrize("order", [
+    "type an email to Andrew saying I am late", "could you type a poem about the sea", "type me a short story", "type up the notes",
+])  # fmt: skip
+def test_something_to_be_written_is_left_to_the_model(order):
+    assert plan(order, Snapshot(None), {}) is None

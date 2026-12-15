@@ -42,7 +42,7 @@ _DRAWING = """\
 """
 _PAINTING = """\
 {"do":"paint","id":7,"path":"M100 100 L900 100"}  draw INSIDE the app in front, with the tool that is selected there: the mouse really follows the path over the canvas, which is element 7. The canvas is 1000 wide, whatever its size, and everything stays in it
-  First click a pencil or brush, then a colour, then draw everything in that colour, then the next colour. "paint" only draws lines: to fill a shape, click the app's fill tool and then click_at inside the shape. Keep every path short, at most about 40 points: nothing is drawn until its line is complete, so several short ones show sooner than one long one
+  First click a pencil or brush, then a colour, then draw everything in that colour, then the next colour. Write all of that in one reply when you can see the tools. "paint" only draws lines: to fill a shape, click the app's fill tool and then click_at inside the shape. Keep every path short, at most about 40 points: nothing is drawn until its line is complete, so several short ones show sooner than one long one
 """
 _PAINT_SEEN = """\
 {"do":"paint","x":10,"y":20,"to_x":900,"to_y":800,"path":"M100 100 L900 100"}  the same when the canvas is not in the list: x, y, to_x and to_y are its corners in the picture
@@ -58,7 +58,7 @@ _MARK_SEEN = """\
 {"do":"mark","x":10,"y":20,"to_x":30,"to_y":40,"shape":"circle"}  the same around a part of the picture, from its top left to its bottom right corner
 """
 _VISION = """\
-{"do":"look"}  get a picture of the window. Slow: use it only when the list does not show what you need
+{"do":"look"}  get a picture of the window. Slow: use it only when the list does not show what you need. After click_at, drag and paint the next picture comes by itself
 {"do":"click_at","x":10,"y":20,"label":"what is there"}  click a place in the picture, only for things that are not in the list
 {"do":"drag","x":10,"y":20,"to_x":30,"to_y":40,"label":"what is moved"}
 """

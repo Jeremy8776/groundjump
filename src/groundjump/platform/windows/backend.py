@@ -242,8 +242,11 @@ class WindowsPlatform(Platform):
             if not found or "set" not in found[0].actions:
                 cancel.sleep(0.05)
                 return
-            if ending in "".join(self.uia.text(found[0]).split()):
-                return
+            try:
+                if ending in "".join(self.uia.text(found[0]).split()):
+                    return
+            except PlatformError:
+                return  # the app has put another field there. The text was typed, and typing it again would double it
 
     def press(self, keys: str, times: int, cancel: CancelToken) -> None:
         guard = self._guard(self._bring_to_front())

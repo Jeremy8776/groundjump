@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Awaitable, Callable
+from contextlib import suppress
 from dataclasses import replace
 
 from ..commands.base import CommandError, CommandRegistry
@@ -53,6 +54,13 @@ class Executor:
         self.surface = ""  # what the user chose the last time that it was not clear, see surface.py
 
     async def perform(self, task: Task, action: Action, snap: Snapshot) -> Outcome:
+        before = task.troubles
+        outcome = await self._perform(task, action, snap)
+        refused = task.troubles > before or outcome is Outcome.DENIED
+        task.trace.step(action.do + "!" * refused)
+        return outcome
+
+    async def _perform(self, task: Task, action: Action, snap: Snapshot) -> Outcome:
         # Windows are found by title, not by id, so several can be placed in one reply.
         by_title = action.do == "window" and action.title
         if task.moved and action.do not in {"done", "say"} and not by_title:
@@ -90,7 +98,8 @@ class Executor:
             task.want_picture = True
             return Outcome.LOOK
         elif action.do == "wait":
-            await asyncio.sleep(action.ms / 1000)
+            with task.trace.span("wait"), suppress(TimeoutError):  # something new from the user ends it
+                await asyncio.wait_for(task.redirected.wait(), action.ms / 1000)
             return Outcome.LOOK
         elif action.do == "label":
             self._label(task, action, snap)
@@ -199,6 +208,9 @@ class Executor:
 
         with task.trace.span("check"):
             found = await self.worker.run(self._look_up, task, action, snap)
+        by_sight = action.do == "paint" or action.x is not None
+        if by_sight:  # the list does not show what comes of it, so the next turn gets a picture without asking
+            task.want_picture = task.by_sight = True
         if isinstance(found, str):
             return task.trouble(f"{action.short()} -> not done: {found}")
         context = found
@@ -276,7 +288,7 @@ class Executor:
             if action.do == "paint" and (canvas := self._marked(task, action, snap, window.rect)):
                 point = canvas.center
             if point is None:
-                return 'you have no picture yet, use {"do":"look"} first'
+                return "you had no picture to point at, or it was an old one"
             if window.rect != task.picture_rect:
                 return "the window moved since the picture was taken"
             target = self.platform.element_at(*point)
@@ -297,7 +309,10 @@ class Executor:
         if canvas is None:
             return None
         starts = [Rect(*stroke[0], 1, 1) for stroke in within(action.path, canvas)]
-        others = (e for e in snap.elements if e.clickable and e.rect and e.id != action.id and not e.rect.contains(canvas))
+        others = (
+            e for e in snap.elements
+            if e.clickable and e.rect and e.id != action.id and not safety.is_canvas(e, canvas)
+        )  # fmt: skip
         return next((e for e in others if any(e.rect.contains(start) for start in starts)), None)
 
     def _act(self, task: Task, action: Action, context: safety.Context) -> str:
@@ -412,8 +427,7 @@ class Executor:
         where = f' (in "{window.title}")' if window and window.title not in verdict.reason else ""
         # A model that lost its place may ask to send twice. Say so, so the user can tell.
         again = "You already said yes to this once. Do it again: " if verdict.reason in task.approved else "OK to "
-        with task.trace.span("waiting_for_user"):
-            answer = await self.ask("confirm", f"{again}{verdict.reason}{where}?")
+        answer = await self.ask("confirm", f"{again}{verdict.reason}{where}?")
         if answer is True:
             task.approved.add(verdict.reason)
         return answer if isinstance(answer, bool) else None

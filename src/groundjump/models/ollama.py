@@ -18,7 +18,7 @@ from typing import Any
 
 import httpx
 
-from .base import Model, ModelCaps, ModelError, Request
+from .base import Model, ModelCaps, ModelError, ReplyCut, Request
 from .http import BadRequest, new_client, post_stream
 
 BASE_URL = "http://localhost:11434"
@@ -69,6 +69,8 @@ class Ollama(Model):
                     async for line in response.aiter_lines():
                         if text := _text_of(line):
                             yield text
+                        if '"length"' in line and json.loads(line).get("done_reason") == "length":
+                            raise ReplyCut
                 return
             except BadRequest as exc:
                 if "think" not in body or "think" not in str(exc):

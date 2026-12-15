@@ -6,8 +6,10 @@ import time
 
 from helpers import Rig, say
 
+from groundjump.core import reply
 from groundjump.core.elements import Window
-from groundjump.models.base import ModelCaps
+from groundjump.models.base import ModelCaps, ReplyCut
+from groundjump.models.mock import ScriptedModel
 from groundjump.platform.mock import button
 
 EMAIL = say(
@@ -62,6 +64,59 @@ async def test_a_reply_that_never_ends_is_cut_off():
         assert (await rig.order("make it heavy"))["text"] == "Ready"
         assert "too long" in rig.model.requests[1].user and rig.model.closed_early == 1
         assert len(rig.engine.last_trace.stages["model_reply"]) == 2
+
+
+async def test_a_provider_that_cuts_a_reply_is_reported_to_the_model():
+    class Cuts(ScriptedModel):
+        async def stream(self, request):
+            async for text in super().stream(request):
+                yield text
+            if len(self.requests) == 1:
+                raise ReplyCut
+
+    for half, advice in (('{"do":"paint","id":7,"path":"M0 0 L1', "fewer points"), ('{"do":"type","text":"Dear', "shorter lines")):
+        async with Rig() as rig:
+            rig.engine.model = rig.model = Cuts([say({"do": "click", "id": 7}) + half])
+            assert (await rig.order("make it heavy"))["ok"]
+            assert rig.done == ["click Bold"] and advice in rig.model.requests[1].user
+
+
+async def test_the_user_sees_what_it_is_waiting_for(monkeypatch):
+    monkeypatch.setattr(reply, "PATIENT_SECONDS", 0)
+    line = '{"do":"draw","path":"M0 0 ' + "L10 10 " * 30 + '"}'
+    async with Rig([line], delay=0.02, chunk=40, tell_every_s=0.01) as rig:
+        await rig.order("make it heavy")
+        seen = [e["text"] for e in rig.of("status") if e["state"] == "thinking"]
+        assert any(t.startswith("Waiting for scripted") for t in seen) and any(t.startswith("Planning the next line") for t in seen)
+
+
+async def test_a_question_and_a_wait_are_timed_and_a_wait_ends_when_the_user_speaks():
+    async with Rig([say({"do": "ask", "text": "Which?"}), say({"do": "wait", "ms": 4000}), say({"do": "done"})]) as rig:
+        rig.engine.submit("make it heavy")
+        await rig.until_asked()
+        rig.engine.submit("the first")
+        await rig.until(lambda: len(rig.model.requests) == 2)
+        await asyncio.sleep(0.05)
+        started = time.monotonic()
+        rig.engine.submit("no, the other one")
+        await rig.finish()
+        assert time.monotonic() - started < 1
+        assert {"waiting_for_user", "wait"} <= set(rig.engine.last_trace.stages)
+
+
+async def test_the_simple_part_of_a_mixed_order_runs_once():
+    async with Rig([say({"do": "done"})]) as rig:
+        rig.engine.prewarm()
+        await rig.until(lambda: rig.engine._seen())
+        await rig.order("press urgent then write a poem about lunch")
+        assert rig.done == ["click Urgent"]
+
+
+async def test_old_answers_do_not_fill_the_next_request():
+    async with Rig([say({"do": "done", "text": "long " * 900}), say({"do": "done"})]) as rig:
+        await rig.order("tell me a story")
+        await rig.order("make it heavy")
+        assert len(rig.model.requests[1].user) < len(rig.model.requests[0].user) + 800
 
 
 async def test_a_model_that_falls_silent_is_given_up():

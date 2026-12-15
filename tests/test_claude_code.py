@@ -7,7 +7,7 @@ import sys
 import pytest
 
 from groundjump.models import choice
-from groundjump.models.base import ModelError, Picture, Request
+from groundjump.models.base import ModelError, Picture, ReplyCut, Request
 from groundjump.models.claude_code import ClaudeCode, clean_environment
 
 PRETEND = r"""
@@ -36,6 +36,13 @@ for line in sys.stdin:
   if mode == "limit":
     out(type="result", subtype="success", is_error=True, result="You have reached your limit")
     sys.exit()
+  if mode == "long":
+    text('{"do":"paint","path":"M0 0')
+    out(type="stream_event", event={"type": "message_delta", "delta": {"stop_reason": "max_tokens"}})
+    text("a second reply behind the first")
+  if mode == "once" and not (here / "died").exists():
+    (here / "died").write_text("")
+    sys.exit(1)
   if mode == "dies":
     sys.exit(1)
   text("a")
@@ -83,6 +90,32 @@ async def test_a_conversation_that_cannot_be_cleared_is_never_used_again(claude)
     await model.close()
     first, second = claude.seen()
     assert first["pid"] != second["pid"]
+
+
+async def test_a_reply_over_the_limit_ends_there(claude):
+    model, got = claude("long"), []
+    with pytest.raises(ReplyCut):
+        async for text in model.stream(Request("S", "U")):
+            got.append(text)
+    await model.close()
+    assert got == ['{"do":"paint","path":"M0 0']
+    assert clean_environment({})["CLAUDE_CODE_MAX_OUTPUT_TOKENS"] == str(Request("", "").max_tokens)
+
+
+async def test_a_process_that_died_while_waiting_is_replaced_once(claude):
+    model = claude("once")
+    assert await collect(model) == "ab"
+    await model.close()
+    assert len(claude.seen()) == 2
+
+
+async def test_an_order_during_the_start_does_not_start_a_second_process(claude):
+    model = claude()
+    started, start = [], model._open
+    model._open = lambda system: started.append(system) or start(system)
+    _, text = await asyncio.gather(model.expect("SYSTEM £"), collect(model))
+    await model.close()
+    assert text == "ab" and len(started) == 1
 
 
 async def test_stopping_ends_the_process_and_the_next_order_works(claude):

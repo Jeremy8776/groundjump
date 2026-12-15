@@ -14,7 +14,7 @@ from typing import Any
 
 import httpx
 
-from .base import Model, ModelCaps, ModelError, Request
+from .base import Model, ModelCaps, ModelError, ReplyCut, Request
 from .http import BadRequest, new_client, post_stream, read_sse
 
 _OPTIONAL = ("reasoning_effort", "stream_options", "temperature")
@@ -98,6 +98,8 @@ class OpenAICompatible(Model):
                     async for event in read_sse(response):
                         if text := _text_of(event):
                             yield text
+                        if (event.get("choices") or [{}])[0].get("finish_reason") == "length":
+                            raise ReplyCut
                 return
             except BadRequest as exc:
                 culprit = next((f for f in _OPTIONAL if f in body and f in str(exc)), None)

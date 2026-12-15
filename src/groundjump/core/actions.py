@@ -200,6 +200,11 @@ class ActionStream:
         self._thinking = False
         self._tail = ""
 
+    @property
+    def drawing(self) -> bool:
+        """The line being written has a path in it, the only thing that gets long."""
+        return self._depth > 0 and '"path"' in "".join(self._object[:200])
+
     def feed(self, chunk: str) -> list[Action | ActionError]:
         out: list[Action | ActionError] = []
         for char in chunk:

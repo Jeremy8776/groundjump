@@ -154,6 +154,7 @@ def _borrowed_mouse() -> Iterator[None]:
 
 
 def click(x: int, y: int, how: str, cancel: CancelToken, guard: Guard) -> None:
+    wait_for_free_modifiers(cancel)  # with Ctrl still down from the yes key, a click means something else
     cancel.check()
     guard()
     down, up = _BUTTONS["right" if how == "right" else "left"]
@@ -167,6 +168,7 @@ def click(x: int, y: int, how: str, cancel: CancelToken, guard: Guard) -> None:
 
 
 def drag(x: int, y: int, to_x: int, to_y: int, cancel: CancelToken, guard: Guard) -> None:
+    wait_for_free_modifiers(cancel)
     cancel.check()
     guard()
     with _borrowed_mouse():
@@ -184,10 +186,12 @@ def drag(x: int, y: int, to_x: int, to_y: int, cancel: CancelToken, guard: Guard
             _send([_mouse(0x4)])
 
 
-STRIDE = 9  # pixels between two places of the mouse, close enough for an app to draw a smooth line
+STRIDE = 6  # pixels between two places of the mouse, close enough for an app to draw a smooth line
+STEP_SECONDS = 0.004
 
 
 def paint(strokes: list[list[tuple[int, int]]], cancel: CancelToken, guard: Guard) -> None:
+    wait_for_free_modifiers(cancel)
     with _borrowed_mouse():
         for stroke in strokes:
             cancel.check()
@@ -200,7 +204,8 @@ def paint(strokes: list[list[tuple[int, int]]], cancel: CancelToken, guard: Guar
                     steps = max(round(math.dist((x, y), (to_x, to_y)) / STRIDE), 1)
                     for step in range(1, steps + 1):
                         _move(round(x + (to_x - x) * step / steps), round(y + (to_y - y) * step / steps))
-                        cancel.sleep(0.004)
+                        cancel.check()
+                        time.sleep(STEP_SECONDS)  # exact. `cancel.sleep` takes 16 ms at least, and a long line 10 s
                     guard()
                 cancel.sleep(0.02)
             finally:
@@ -212,6 +217,7 @@ def wheel(x: int, y: int, direction: str, amount: int, cancel: CancelToken, guar
     sideways = direction in {"left", "right"}
     notches = 60 if direction in {"top", "bottom"} else amount
     delta = 120 if direction in {"up", "top", "right"} else -120
+    wait_for_free_modifiers(cancel)  # Ctrl and the wheel zoom
     guard()
     with _borrowed_mouse():
         for _ in range(notches):

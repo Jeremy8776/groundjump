@@ -10,7 +10,7 @@ import pytest
 
 from groundjump.models import ollama, registry
 from groundjump.models.anthropic_sdk import Claude
-from groundjump.models.base import ModelError, Picture, Request
+from groundjump.models.base import ModelError, Picture, ReplyCut, Request
 from groundjump.models.gemini import Gemini
 from groundjump.models.ollama import Ollama
 from groundjump.models.openai_compat import PRESETS, OpenAICompatible
@@ -49,6 +49,22 @@ async def collect(model, request=ASK):
 
 def chunk(text):
     return {"choices": [{"delta": {"content": text}}]}
+
+
+async def test_a_reply_cut_at_the_limit_is_not_taken_for_a_whole_one():
+    last = {"choices": [{"delta": {}, "finish_reason": "length"}]}
+    gemini = {"candidates": [{"content": {"parts": [{"text": "a"}]}, "finishReason": "MAX_TOKENS"}]}
+    ollama = json.dumps({"message": {"content": "a"}}) + "\n" + json.dumps({"done": True, "done_reason": "length"})
+    for model in (
+        OpenAICompatible(PRESETS["openai"], "m", key="k", client=Server(sse(chunk("a"), last)).client),
+        Gemini("m", key="k", client=Server(sse(gemini)).client),
+        Ollama("m", client=Server((200, ollama)).client),
+    ):
+        got = []
+        with pytest.raises(ReplyCut):
+            async for text in model.stream(ASK):
+                got.append(text)
+        assert got == ["a"], model
 
 
 async def test_openai_request_and_reply():

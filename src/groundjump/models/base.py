@@ -16,6 +16,13 @@ class ModelError(RuntimeError):
     """Anything that stopped the model from answering, in words a user can act on."""
 
 
+class ReplyCut(ModelError):
+    """The reply reached its limit in the middle. What came before it is fine."""
+
+    def __init__(self) -> None:
+        super().__init__("the reply was too long")
+
+
 @dataclass(frozen=True)
 class ModelCaps:
     vision: bool = False

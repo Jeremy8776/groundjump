@@ -60,6 +60,8 @@ can see and touch only that.
   stands still. It steps aside when your cursor wants that place, and follows once your cursor rests far away.
 - **A green pointer** leaves the bubble, glides to each button or field Groundjump works on, and a ring shows each click. It is only a
   drawing: clicks go through it, and the work never waits for it. Afterwards it goes back into the bubble.
+- **While the model takes its time,** the bubble says what it is waiting for and how long: `Waiting for ...`, `Writing the next step` or
+  `Planning the next line to draw`. A line is only drawn once it is complete.
 - **Your own mouse stays yours.** You can go on using it while Groundjump works. Most steps do not touch it. Some apps only
   react to a real click or wheel turn. Then Groundjump borrows your mouse for about a twentieth of a second, longer for
   scrolling and dragging, and puts it back. Typing key by key still needs its window in front.
@@ -124,11 +126,13 @@ Groundjump uses the processor.
 
 Groundjump then listens all the time. Start with its name: **"Groundjump, press New Game"**. For 10 seconds after
 each order, and after it asks you something or finishes a spoken task, you can leave the name out. What you say can
-also change a task that is already running. "Stop" always works, with or without the name.
+also change a task that is already running. "Stop" always works, with or without the name, also as "stop stop stop" or "okay, stop please".
+"Thank you", "okay" and the like are not orders and do not interrupt anything, but "yeah" and "okay" do answer a question.
 
 **You can pause in the middle of a sentence.** Groundjump looks at the words so far. A complete simple order, such as "scroll
 down", runs at once. After half a sentence, such as "put this on the" or "could you", it waits up to 2.5 seconds longer and shows what it
-has heard. Other requests get 0.4 seconds more. When you go on, it recognises the whole sentence again as one.
+has heard. A single word that is no order waits as long, because it is often the misheard start of one: "draw a" can arrive as "Jewelry".
+Other requests get 0.4 seconds more. "No, open Notepad" after half a sentence starts over. When you go on, it recognises the whole sentence again as one.
 
 Press **F9** to turn the microphone off and on. The bubble tells you which it is.
 
@@ -140,6 +144,8 @@ uv run groundjump mic
 
 This lists your microphones and remembers the one you pick. You can also change it while Groundjump runs: type `mic`
 to see the list, then for example `mic 2`, or `mic default` to follow the system. `--mic` sets one for a single run.
+
+If your microphone is unplugged, Groundjump says so and looks for it, or for the default one, until sound comes in again.
 
 **If it does not react,** run this and talk for 20 seconds. It shows how loud you are, what it heard, and whether it
 caught the name. No order is carried out:
@@ -258,7 +264,7 @@ Groundjump never prints keys, logs them or writes them to a file.
 Every action passes a check just before it runs. The check is plain code. It does not ask a model, and it
 uses what the operating system says is under the action, not what the model claims.
 
-**It asks you first** before it sends, posts, pays, deletes, installs, accepts terms, signs out or closes a window. It also asks
+**It asks you first** before it sends, posts, pays, deletes, installs, accepts terms, signs out, or closes a window or an app (not a browser tab). It also asks
 before typing into a terminal, filling in bank or identity details, acting in a password manager, pressing a button that has no name,
 clicking by sight where it cannot read what is under the pointer,
 and drawing with the mouse in an app that is not known as a drawing app.
@@ -303,7 +309,9 @@ Watch it while it works, and keep the stop key in mind. Do not leave it alone wi
 - **Password fields** are never read into that text. A picture shows whatever the window shows.
 - **Claude models:** for Opus, Sonnet and Fable, Groundjump turns on Anthropic's server-side fallback. If one model
   wrongly refuses a request, Anthropic may answer it with another Claude model. Haiku does not use this.
-- **Log:** `~/.groundjump/latency.jsonl` holds timings only, never content. Turn it off with `log_latency = false`.
+- **Log:** `~/.groundjump/latency.jsonl` holds timings, the kinds of steps (such as `click` or `paint`, and whether they worked) and the
+  place in the program where an error came from. It never holds what you said, wrote or had on your screen. Turn it off with `log_latency = false`.
+  If the overlay fails to draw something, `overlay-problems.txt` beside it gets the kind of error and the place, nothing else.
 - There is no telemetry.
 
 ## Settings
@@ -391,13 +399,14 @@ per drawing. The test window is small. Large apps and web pages take longer to r
 | Drawing pictures, circling and underlining | Tested over a window of the test, and with `gemma4:26b` on a simulated desktop. Not yet used in everyday work | Missing | Missing |
 | Putting your mouse back after a real click | Tested in the test window. Not tried while a hand moves it | Missing | Missing |
 | `mouse_stops`, stop by moving the mouse | Tested with simulated movement only, never with a hand on a real mouse or a touchpad | Missing | Missing |
+| Pauses, "stop" in other words, chatter | Tested with written text and made-up sounds, not yet with a real voice. A lost microphone only simulated, nobody has pulled one out | Same shared code | Same shared code |
 | Command box | Opens. Typing into it not tested | Never run | Never run |
 | Clicking by sight, from a picture | Simulated only, never on a real window | Never run | Never run |
 | Open a website by name or address | Simulated only, never with a real browser | Written, never run | Written, never run |
 | Move, size and minimise windows | Tested with the test window, also to a portrait screen on the left and a third one on the right. All at 100%, so moving between screens with different scaling is written but untested | Missing | Missing |
 | Knowing the screens, and naming one | Tested on three real screens. Screens above each other, other scaling and a removed screen only simulated. Nobody has pulled out a real cable yet. The bubble's size follows the scaling of the main screen only | Missing | Missing |
 | A free place for drawings | Tested on made-up pages, and by reading the test window. Not yet used over real apps. Text in very pale colours may count as empty | Missing | Missing |
-| Drawing inside an app | The mouse was tested on a canvas of the test, not in Paint or any real drawing app. With `gemma4:26b` on a simulated Paint, it picked the right way to draw, but sometimes stopped before the picture was finished | Missing | Missing |
+| Drawing inside an app | The mouse was tested on a canvas of the test, not in Paint or any real drawing app. With `gemma4:26b` on a simulated Paint, it picked the right way to draw, but sometimes stopped before the picture was finished. In PhotoCraft it once took four minutes. Pictures now come by themselves, long replies are cut and lines are drawn about twice as fast, but that was only tested on simulated apps | Missing | Missing |
 | Limit it to one window, `demo`, `bench` | Works | Missing | Missing |
 
 On every system:

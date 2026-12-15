@@ -9,6 +9,7 @@ lines on stdout, and the process ends when stdin closes. Clicks pass straight th
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import queue
@@ -19,6 +20,8 @@ import time
 import tkinter as tk
 from typing import Any
 
+from ..config import HOME
+from ..core.latency import whereabouts
 from . import native
 from .bubble import Bubble
 from .card import Card
@@ -125,6 +128,15 @@ class Overlay:
             send({"type": "left_out", "number": number})
 
     def _tick(self) -> None:
+        """One picture that cannot be drawn must not freeze everything after it."""
+        try:
+            self._frame()
+        except Exception as exc:  # noqa: BLE001
+            note_problem(whereabouts(exc))
+        with contextlib.suppress(tk.TclError):  # it has just been closed
+            self.root.after(15, self._tick)
+
+    def _frame(self) -> None:
         if self.left_out_until and time.monotonic() > self.left_out_until:
             self._leave_out(False)
         changed = self._expire() | self._follow_desktop()
@@ -141,7 +153,6 @@ class Overlay:
         if changed:
             self.draw()
         self._animate()
-        self.root.after(15, self._tick)
 
     def _follow_desktop(self) -> bool:
         """A screen was plugged in, removed or moved: cover what there is now."""
@@ -376,6 +387,19 @@ class CommandBar:
         self.hide()
         if text:
             send({"type": "text", "text": text})
+
+
+_problems: set[str] = set()
+
+
+def note_problem(what: str) -> None:
+    """Once for each kind. Only the kind of error and the place in this program, never what was on show."""
+    if what not in _problems:
+        _problems.add(what)
+        with contextlib.suppress(OSError):
+            HOME.mkdir(exist_ok=True)
+            with (HOME / "overlay-problems.txt").open("a", encoding="utf-8") as file:
+                file.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {what}\n")
 
 
 def send(message: dict[str, Any]) -> None:

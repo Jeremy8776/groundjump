@@ -42,6 +42,7 @@ class Task:
     closing: str = ""
     stopped_by: str = ""  # why, when it was not a plain stop
     surface: str = ""  # where a drawing has to go, see surface.py. "" when that does not matter
+    by_sight: bool = False  # this turn worked on what only a picture shows
     painted: int = 0  # lines drawn inside an app
     tried: set[tuple[str, int]] = field(default_factory=set)  # (what was done, screen it was done on)
 

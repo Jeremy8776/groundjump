@@ -38,6 +38,32 @@ class _Process:
         return None
 
 
+def test_one_bad_picture_does_not_stop_the_overlay(monkeypatch, tmp_path):
+    monkeypatch.setattr(overlay_process, "HOME", tmp_path)
+    monkeypatch.setattr(overlay_process, "_problems", set())
+    overlay, again = Overlay.__new__(Overlay), []
+    overlay.root = type("Root", (), {"after": lambda self, ms, call: again.append(call)})()
+
+    def frame():
+        raise ValueError("what was on the screen")
+
+    overlay._frame = frame
+    overlay._tick()
+    overlay._tick()
+    text = (tmp_path / "overlay-problems.txt").read_text()
+    assert len(again) == 2 and text.count("ValueError") == 1 and "screen" not in text
+
+
+def test_quitting_does_not_wait_for_an_overlay_that_reads_nothing(client):
+    while client._order({"type": "clear"}):
+        pass
+    ended = []
+    client._process.kill = lambda: ended.append(1)
+    client._process.wait = lambda seconds: None
+    client.close()
+    assert ended
+
+
 @pytest.fixture
 def client(monkeypatch):
     monkeypatch.setattr(overlay_client.subprocess, "Popen", _Process)

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from typing import TypeVar
 
 from ..platform.base import Platform, PlatformError
@@ -16,16 +16,20 @@ class Worker:
     def __init__(self, platform: Platform, timeout: float = 20.0) -> None:
         self.platform = platform
         self.timeout = timeout
+        self._stuck: Future[object] | None = None  # a call that did not come back in time
         self._pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="platform")
 
     async def start(self) -> None:
         await self.run(self.platform.start)
 
     async def run(self, call: Callable[..., T], *args: object, timeout: float | None = None) -> T:
-        future = asyncio.get_running_loop().run_in_executor(self._pool, lambda: call(*args))
+        if self._stuck and not self._stuck.done():  # there is one thread, so this would only wait behind it
+            raise PlatformError("the app on screen is still not responding")
+        future = self._pool.submit(call, *args)
         try:
-            return await asyncio.wait_for(future, timeout or self.timeout)
+            return await asyncio.wait_for(asyncio.wrap_future(future), timeout or self.timeout)
         except TimeoutError as exc:
+            self._stuck = future
             raise PlatformError("the app on screen is not responding") from exc
 
     async def close(self) -> None:

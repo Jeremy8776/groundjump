@@ -22,14 +22,14 @@ def press(name, role="button", **more):
 @pytest.mark.parametrize(
     "name",
     ["Send", "Send now", "Reply all", "Publish", "Post", "Pay £20", "Buy now", "Place order", "Delete", "Move to Trash",
-     "Don't save", "Empty Recycle Bin", "Accept all", "Install", "Sign out", "Transfer", "Löschen", "Uninstall…"],
+     "Don't save", "Empty Recycle Bin", "Accept all", "Install", "Sign out", "Transfer", "Löschen", "Quit", "Exit", "Close all", "Uninstall…"],
 )  # fmt: skip
 def test_risky_buttons_need_a_yes(name):
     assert press(name) == CONFIRM
 
 
 @pytest.mark.parametrize(
-    "name", ["Bold", "New game", "7", "Sender", "Postpone", "Back", "Reset zoom", "Sort order", "Sign in", "Search"]
+    "name", ["Bold", "New game", "7", "Sender", "Postpone", "Back", "Reset zoom", "Sort order", "Sign in", "Search", "Exit full screen"]
 )
 def test_ordinary_buttons_do_not(name):
     assert press(name) == ALLOW
@@ -53,6 +53,14 @@ def test_closing_a_window_needs_a_yes_but_other_close_buttons_do_not():
 
     assert close_at(754, 0) == CONFIRM
     assert close_at(380, 500) == ALLOW and close_at(700, 300) == ALLOW
+
+
+def test_keys_that_close_something_need_a_yes():
+    for keys in ("alt+f4", "ctrl+w", "ctrl+f4", "ctrl+shift+w"):
+        assert check(Action("key", keys=keys), ctx(app="photocraft")).level == CONFIRM, keys
+    assert check(Action("key", keys="ctrl+w"), ctx(app="chrome")).level == ALLOW  # a tab can be opened again
+    exit_button = Element(2, "button", "Exit", actions=B)
+    assert check(Action("key", keys="enter"), ctx(focused=Element(1, "edit", "Name"), screen=[exit_button])).level == ALLOW
 
 
 @pytest.mark.parametrize(

@@ -26,6 +26,7 @@ class OverlayClient:
         self._outbox: queue.Queue[dict[str, Any] | None] = queue.Queue(maxsize=500)
         self._ready = threading.Event()
         self._left_out = threading.Condition()
+        self._closing = False
         self._asked, self._answered = 0, 0  # numbers of the pictures to be left out of
         self.pids: set[int] = set()
         self._process = subprocess.Popen(
@@ -72,7 +73,11 @@ class OverlayClient:
         return True
 
     def close(self) -> None:
-        self._outbox.put(None)
+        self._closing = True
+        try:
+            self._outbox.put_nowait(None)
+        except queue.Full:  # nobody reads it any more
+            self._process.kill()
         try:
             self._process.wait(2)
         except subprocess.TimeoutExpired:
@@ -104,4 +109,6 @@ class OverlayClient:
                     self._left_out.notify_all()
             elif message.get("type") == "text":
                 self._on_text(message["text"])
+        if self._ready.is_set() and not self._closing:
+            print("  note: the overlay stopped, so status is only shown here. Start Groundjump again to get it back")
         self._ready.set()  # the process ended: do not keep anyone waiting

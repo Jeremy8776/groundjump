@@ -11,6 +11,7 @@ from groundjump.core.elements import Element, Rect, Snapshot, Window
 from groundjump.core.screens import Screen
 from groundjump.core.space import GOOD, choose, free_place
 from groundjump.core.surface import APP, EITHER, SCREEN, answered, surface, wish
+from groundjump.models.base import ModelCaps
 from groundjump.platform.base import PlatformError, Sight
 from groundjump.platform.mock import MockPlatform, button
 
@@ -93,6 +94,46 @@ async def test_a_line_never_starts_on_a_button():
         rig.platform.add(button("Delete layer", rect=Rect(140, 140, 40, 40)))
         await rig.order("draw a line in Paint")
         assert rig.done == [] and 'start on button "Delete layer"' in rig.model.requests[1].user
+
+
+BY_SIGHT = {"do": "paint", "x": 90, "y": 110, "to_x": 910, "to_y": 900, "path": LINE}
+
+
+def painter():
+    """Like an egui app: buttons, and a canvas without a name that says it can be clicked."""
+    app = MockPlatform([button(name, rect=Rect(10, 10 + 25 * n, 80, 20)) for n, name in enumerate(("Brush", "Red", "Save as"))], title="Art", app="photocraft")
+    app.add(Element(0, "custom", rect=Rect(100, 100, 800, 600), actions=frozenset({"click"})))
+    return app
+
+
+async def test_a_picture_comes_by_itself_after_work_by_sight():
+    """In PhotoCraft every second turn only asked for a picture. Now one "look" is enough."""
+    lines = [{**BY_SIGHT, "path": f"M1 1 L{n} 9"} for n in (200, 300, 400)]
+    async with Rig([say({"do": "look"}), *map(say, lines), say(DONE)], platform=painter(), caps=ModelCaps(vision=True)) as rig:
+        assert (await rig.order("draw a house with the brush"))["ok"]
+        assert len(rig.done) == 3 and rig.of("confirm") == []
+        assert [r.picture is not None for r in rig.model.requests] == [False, True, True, True, True]
+        assert "nothing in the list" not in rig.model.requests[-1].user
+
+
+async def test_work_by_sight_without_a_picture_gets_one_at_once():
+    async with Rig([say(BY_SIGHT), say(BY_SIGHT, DONE)], platform=painter(), caps=ModelCaps(vision=True)) as rig:
+        assert (await rig.order("draw a house with the brush"))["ok"]
+        assert len(rig.done) == 1 and rig.model.requests[1].picture
+
+
+async def test_a_canvas_that_can_be_clicked_is_still_a_canvas():
+    by_id = [{"do": "paint", "id": 4, "path": f"M1 1 L{n} 9"} for n in (200, 300)]
+    async with Rig([say(*by_id, DONE)], platform=painter()) as rig:
+        assert (await rig.order("draw a house with the brush"))["ok"]
+        assert len(rig.done) == 2 and rig.of("confirm") == []
+
+
+def test_a_small_thing_that_can_be_clicked_is_not_a_canvas():
+    window = Window(1, "Art", "photocraft", rect=Rect(0, 0, 1000, 800))
+    swatch = Element(1, "custom", rect=Rect(10, 10, 40, 40), actions=frozenset({"click"}))
+    verdict = safety.check(Action("paint", id=1, path=LINE), safety.Context(Snapshot(window, [swatch]), window, swatch))
+    assert verdict.level == safety.CONFIRM
 
 
 def test_painting_is_never_allowed_among_files_and_never_leaves_the_canvas():

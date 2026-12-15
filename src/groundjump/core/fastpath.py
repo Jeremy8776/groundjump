@@ -39,7 +39,12 @@ _SCROLL = re.compile(
 _PRESS = re.compile(r"^(?P<v>press|click|tap|hit|push|select|choose|open|launch|start|run|play|check|tick|uncheck|untick|double click|right click)"
                     r"\s+(?:on\s+)?(?P<what>.+)$", re.I)  # fmt: skip
 _STARTS = {"open", "launch", "start", "run", "play"}
-_TYPE = re.compile(r"^(?:type|type in|dictate)[:\s]+(?P<text>.+)$", re.I | re.S)
+_TYPE = re.compile(r"^(?:type in|type|dictate)[:\s]+(?P<text>.+)$", re.I | re.S)
+# "type an email to Andrew" asks for one to be written, not for those words
+_COMPOSE = re.compile(
+    r"^(?:(?:me|him|her|them|us) )?(?:an?|some|the|my|another|up|out)\s+(?:[\w-]+\s+){0,2}"
+    r"(?:e-?mails?|letters?|poems?|messages?|stor(?:y|ies)|repl(?:y|ies)|notes?|lists?|summar(?:y|ies)|essays?|paragraphs?|sentences?|"
+    r"intro(?:duction)?|description|post|invitation|joke|haiku|limerick|recipe|text|answer|box|field|bar)\b", re.I)  # fmt: skip
 _SET = re.compile(r"^(?:set|change)\s+(?P<field>.+?)\s+to\s+(?P<text>.+)$", re.I | re.S)
 _FOCUS = re.compile(r"^(?:focus|go to|switch to|jump to|bring up|show me|show)\s+(?P<what>.+)$", re.I)
 _MARK = re.compile(
@@ -114,7 +119,7 @@ def plan(
         return None
 
     if match := _TYPE.match(order):
-        return [Action("type", text=match["text"])]
+        return None if _COMPOSE.match(match["text"]) else [Action("type", text=match["text"])]
     if match := _SET.match(order):
         field, _ = find(match["field"], snapshot.elements, need="set")
         return [Action("set", id=field.id, text=match["text"])] if field else None

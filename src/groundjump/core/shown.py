@@ -40,8 +40,9 @@ _SIZE = re.compile(
     rf"(?:(?:make|show) {_IT} )?(?P<more>(?:a bit|a little|a lot|much|even) )?(?P<way>bigger|larger|smaller)(?: {_THING})?(?: again)?"
 )
 _NOTES = r"(?:the |this |that |these |those )?(?:notes?|labels?|arrows?)"
+_CARD = r"(?:the |this |that |your )?(?:card|answer|bubble)"  # a message or a popup may well be the app's own
 _HIDE = re.compile(
-    rf"(?:hide|dismiss|clear|remove) (?:{_IT}|{_NOTES})|close (?:{_THING}|{_NOTES})|take (?:that|it) away|(?:hide|dismiss)"
+    rf"(?:hide|dismiss) (?:{_IT}|{_NOTES})|(?:clear|remove|close) (?:{_CARD}|{_NOTES})|take (?:that|it) away|(?:hide|dismiss)"
 )
 _ERASE = re.compile(
     r"(?:hide|clear|remove|erase|wipe|rub out) (?:that|it|this|them|everything|"

@@ -6,6 +6,7 @@ them in two small windows that let every click through. It can stand in for `Car
 
 from __future__ import annotations
 
+import re
 import time
 import tkinter as tk
 from dataclasses import replace
@@ -18,6 +19,7 @@ from .layout import Box, inside
 from .native import Sprite
 from .speech import Page
 
+_NUMBER = re.compile(r"\d+")
 BORROWED_SECONDS = 0.7  # a scroll or drag by Groundjump itself is over by then
 
 
@@ -75,7 +77,8 @@ class Bubble:
             self.character.poke(now)
             _, _, wide, high = self._screen(self._cursor)
             self._page = Page(speech, (wide, high), self.scale)
-            if not before or (speech.title, speech.detail) != (before.title, before.detail):
+            # a number that counts up is the same sentence, so it is not written again every second
+            if not before or _NUMBER.sub("", speech.title + speech.detail) != _NUMBER.sub("", before.title + before.detail):
                 self._new_since = now
 
     def tick(self, pointer: Point | None) -> None:

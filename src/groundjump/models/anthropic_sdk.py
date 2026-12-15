@@ -14,7 +14,7 @@ from typing import Any
 
 import anthropic
 
-from .base import Model, ModelCaps, ModelError, Request
+from .base import Model, ModelCaps, ModelError, ReplyCut, Request
 
 DEFAULT_MODEL = "claude-opus-5-5"
 _NO_THINKING = {"claude-haiku-5-5": "disabled", "claude-sonnet-5-5": "between_tools"}
@@ -67,6 +67,8 @@ class Claude(Model):
                 final = await stream.get_final_message()
             if final.stop_reason == "refusal":
                 raise ModelError("Claude declined this request")
+            if final.stop_reason == "max_tokens":
+                raise ReplyCut
         except anthropic.AuthenticationError as exc:
             raise ModelError("Anthropic rejected the API key or sign-in") from exc
         except anthropic.NotFoundError as exc:

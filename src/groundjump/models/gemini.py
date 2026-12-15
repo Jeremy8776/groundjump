@@ -13,7 +13,7 @@ from typing import Any
 
 import httpx
 
-from .base import Model, ModelCaps, ModelError, Request
+from .base import Model, ModelCaps, ModelError, ReplyCut, Request
 from .http import BadRequest, new_client, post_stream, read_sse
 
 BASE_URL = "https://generativelanguage.googleapis.com/v1beta"
@@ -63,6 +63,8 @@ class Gemini(Model):
                     async for event in read_sse(response):
                         for text in _texts(event):
                             yield text
+                        if (event.get("candidates") or [{}])[0].get("finishReason") == "MAX_TOKENS":
+                            raise ReplyCut
                 return
             except BadRequest as exc:
                 if not self._levels or "think" not in str(exc).casefold():

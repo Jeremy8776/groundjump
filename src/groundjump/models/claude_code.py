@@ -23,13 +23,14 @@ from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
 
-from .base import Model, ModelCaps, ModelError, Request
+from .base import Model, ModelCaps, ModelError, ReplyCut, Request
 
 DEFAULT_MODEL = "haiku"
 SIGN_IN = "Run: claude auth login"
 _KEEP = {"CLAUDE_CONFIG_DIR", "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_GIT_BASH_PATH"}
 _NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 _LONGEST_LINE = 8 * 1024 * 1024
+REST_SECONDS = 1.5  # for the end of a reply that nobody reads any more. A new process costs more than that
 
 
 def clean_environment(source: dict[str, str]) -> dict[str, str]:
@@ -38,9 +39,14 @@ def clean_environment(source: dict[str, str]) -> dict[str, str]:
     kept = {k: v for k, v in source.items() if k in _KEEP or not k.upper().startswith(("ANTHROPIC", "CLAUDE"))}
     return kept | {
         "CLAUDE_CODE_DISABLE_THINKING": "1",  # thinking first would cost seconds per step
-        "CLAUDE_CODE_MAX_OUTPUT_TOKENS": "8000",
+        "CLAUDE_CODE_MAX_OUTPUT_TOKENS": str(Request.max_tokens),
+        "CLAUDE_CODE_MAX_RETRIES": "3",  # it waits longer each time, and nobody sees that
         "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
     }
+
+
+class _Gone(ModelError):
+    """The program ended by itself."""
 
 
 class ClaudeCode(Model):
@@ -55,6 +61,7 @@ class ClaudeCode(Model):
         self._spare: asyncio.subprocess.Process | None = None
         self._tidying: asyncio.Future[None] | None = None
         self._spare_system = ""
+        self._opening = asyncio.Lock()  # an order may come while the first process is still being started
 
     async def prepare(self) -> None:
         if self._signed_in:
@@ -80,6 +87,10 @@ class ClaudeCode(Model):
         self._signed_in = True
 
     async def expect(self, system: str) -> None:
+        async with self._opening:
+            await self._ready(system)
+
+    async def _ready(self, system: str) -> None:
         await self.prepare()
         await self._tidied()
         if self._spare and self._spare.returncode is None and self._spare_system == system:
@@ -88,8 +99,23 @@ class ClaudeCode(Model):
         self._spare, self._spare_system = await self._open(system), system
 
     async def stream(self, request: Request) -> AsyncIterator[str]:
-        await self.expect(request.system)
-        process, self._spare = self._spare, None
+        """A process that died while it was waiting is replaced once, as long as nothing has been said."""
+        for last in (False, True):
+            said = False
+            try:
+                async with contextlib.aclosing(self._reply(request)) as reply:
+                    async for text in reply:
+                        said = True
+                        yield text
+                return
+            except _Gone:
+                if said or last:
+                    raise
+
+    async def _reply(self, request: Request) -> AsyncIterator[str]:
+        async with self._opening:
+            await self._ready(request.system)
+            process, self._spare = self._spare, None
         assert process
         finished = False
         try:
@@ -101,7 +127,7 @@ class ClaudeCode(Model):
                         yield text
                 finished = True
             except OSError as exc:
-                raise ModelError("Claude Code stopped unexpectedly") from exc
+                raise _Gone("Claude Code stopped unexpectedly") from exc
         finally:
             # A task of its own: nobody waits for it, and stopping an order cannot interrupt it.
             self._tidying = asyncio.ensure_future(self._tidy(process, finished, request.system))
@@ -159,7 +185,7 @@ async def _clear(process: asyncio.subprocess.Process, finished: bool) -> bool:
     cleared = False
     try:
         if not finished:
-            async with asyncio.timeout(0.5), contextlib.aclosing(_read(process)) as rest:
+            async with asyncio.timeout(REST_SECONDS), contextlib.aclosing(_read(process)) as rest:
                 async for _ in rest:
                     pass
         async with asyncio.timeout(2):
@@ -167,7 +193,7 @@ async def _clear(process: asyncio.subprocess.Process, finished: bool) -> bool:
             await process.stdin.drain()
             async for line in process.stdout:
                 data = json.loads(line)
-                cleared |= data.get("type") == "conversation_reset"
+                cleared |= "conversation_reset" in (data.get("type"), data.get("subtype"))
                 if data.get("type") == "result":
                     return cleared
     except (OSError, ValueError, TimeoutError, ModelError):
@@ -198,12 +224,14 @@ async def _read(process: asyncio.subprocess.Process) -> AsyncIterator[str]:
                 yield text
         elif kind == "stream_event" and (event.get("delta") or {}).get("stop_reason") == "refusal":
             raise ModelError("Claude declined this request")
+        elif kind == "stream_event" and (event.get("delta") or {}).get("stop_reason") == "max_tokens":
+            raise ReplyCut  # left alone, the program goes on with a second reply behind this one
         elif kind == "result":
             if data.get("is_error") or data.get("subtype") != "success":
                 detail = data.get("result") or "; ".join(map(str, data.get("errors") or [])) or data.get("subtype")
                 raise ModelError(f"Claude: {str(detail)[:300]}")
             return
-    raise ModelError(f"Claude Code stopped without an answer. Check the sign-in: {SIGN_IN.removeprefix('Run: ')}")
+    raise _Gone(f"Claude Code stopped without an answer. Check the sign-in: {SIGN_IN.removeprefix('Run: ')}")
 
 
 async def _end(process: asyncio.subprocess.Process | None) -> None:

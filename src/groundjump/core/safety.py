@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from . import safety_words as words
 from . import web
 from .actions import Action
-from .elements import Element, Snapshot, Window, clip
+from .elements import Element, Rect, Snapshot, Window, clip
 
 ALLOW, CONFIRM, BLOCK = "allow", "confirm", "block"
 
@@ -134,12 +134,19 @@ def _point(action: Action, ctx: Context) -> Verdict:
     return _click(target, ctx)
 
 
+def is_canvas(element: Element, area: Rect | None) -> bool:
+    """A large surface without a job of its own. Many canvases say that they can be clicked."""
+    shared = element.rect.shared(area) if element.rect and area else None
+    return element.role in _VAGUE and shared is not None and shared.area * 5 >= area.area
+
+
 def _paint(ctx: Context, app: str) -> Verdict:
     """Lines drawn with the button held down, all of them within the canvas."""
     target, title = ctx.target, clip(ctx.window.title if ctx.window else "", 60)
     if app in {"explorer", "finder", "nautilus"} or app in words.TERMINALS:
         return Verdict(BLOCK, "no-canvas", "that is not a place to draw in")
-    if target and (target.clickable or target.role not in _VAGUE):
+    window = ctx.window.rect if ctx.window else None
+    if target and not is_canvas(target, window) and (target.clickable or target.role not in _VAGUE):
         return Verdict(CONFIRM, "unverified", f'draw with the mouse over {target.describe()} in "{title}"')
     if any(app.startswith(name) for name in words.DRAWING_APPS):
         return Verdict()
@@ -175,7 +182,10 @@ def _key(keys: str, ctx: Context, app: str) -> Verdict:
         return Verdict(CONFIRM, "terminal", f"press {keys} in a terminal")
     if parts in ({"win", "r"}, {"win", "l"}, {"win", "x"}):
         return Verdict(CONFIRM, "system", f"press {keys}")
-    if parts in ({"alt", "f4"}, {"ctrl", "q"}, {"cmd", "q"}):
+    closes = [{"alt", "f4"}, {"ctrl", "q"}, {"cmd", "q"}, {"ctrl", "shift", "w"}]
+    if app not in words.BROWSERS:  # there it only closes a tab, and that can be undone
+        closes += [{"ctrl", "w"}, {"ctrl", "f4"}, {"cmd", "w"}]
+    if parts in closes:
         return Verdict(CONFIRM, "close", f'close "{clip(ctx.window.title if ctx.window else "", 60)}"')
     focused = ctx.focused
     if parts & {"enter", "return"}:
@@ -205,7 +215,7 @@ def _enter(focused: Element | None, ctx: Context, app: str) -> Verdict:
     if _is_run_box(ctx.window):
         return Verdict(CONFIRM, "system", "run this command")
     for element in ctx.snapshot.elements:
-        if element.enabled and element.role in {"button", "splitbutton"} and (found := risky(element.title, "button")):
+        if element.enabled and element.role in {"button", "splitbutton"} and (found := risky(element.title, "button")) not in {"", "close"}:
             return Verdict(CONFIRM, found, f"press Enter, which may press {element.describe()}")
     return Verdict()
 

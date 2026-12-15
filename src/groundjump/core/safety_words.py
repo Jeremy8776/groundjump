@@ -37,16 +37,20 @@ RISKY: dict[str, re.Pattern[str]] = {
         "run anyway", "merge", "deploy", "release", "log out", "sign out", "shut down", "shutdown", "restart", "reboot",
         "turn off", "disable", "zustimmen", "akzeptieren", "accepter", "aceptar",
     ),
+    "close": _words("quit", "exit", "close all", "close window", "close program", "close app", "beenden", "quitter", "salir"),
 }  # fmt: skip
 
 # Harmless phrases that contain a risky word.
 HARMLESS = _words(
     "reset zoom", "remove formatting", "drop cap", "drop shadow", "drop down", "dropdown", "comment out", "sort order",
     "empty state", "share view", "post code", "postcode", "sign in",
+    "exit full screen", "exit fullscreen",
 )  # fmt: skip
 
 # Buttons that only mean something together with the dialog around them.
 GENERIC_YES = frozenset({"ok", "yes", "confirm", "continue", "proceed", "done", "finish", "ja", "oui", "si"})
+
+BROWSERS = frozenset({"chrome", "msedge", "firefox", "brave", "opera", "vivaldi", "arc", "zen", "google chrome", "safari"})
 
 SEARCH_FIELD = _words("search", "find", "filter", "address", "address bar", "url", "location", "go to")
 

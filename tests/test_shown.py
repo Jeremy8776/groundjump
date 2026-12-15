@@ -51,7 +51,8 @@ def test_these_words_are_ordinary_orders_without_a_card():
     it, events, clock = shown()
     assert not it.order("make it bigger") and not it.order("hide this")
     it.card("Short", None)
-    for other in ("make the picture bigger", "hide chrome", "close that", "close this window", "bigger picture", "stop"):
+    for other in ("make the picture bigger", "hide chrome", "close that", "close this window", "bigger picture", "stop",
+                  "close the message", "close the popup", "remove it", "clear that"):
         assert not it.order(other), other
     clock.now += events[-1]["seconds"] + GRACE_SECONDS + 0.1
     assert not it.order("bigger")

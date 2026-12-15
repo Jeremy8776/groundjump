@@ -1,10 +1,12 @@
-"""Per-stage timing. One Trace per instruction; only timings are stored, never content."""
+"""Per-stage timing. One Trace per instruction. It keeps timings, the kinds of steps and where an error
+came from, never what was said, written or shown."""
 
 from __future__ import annotations
 
 import json
 import statistics
 import time
+import traceback
 from collections import defaultdict
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -17,6 +19,8 @@ class Trace:
         self.started = time.perf_counter()
         self.stages: dict[str, list[float]] = defaultdict(list)
         self.marks: dict[str, float] = {}
+        self.steps: list[str] = []  # such as "turn+picture", "click", "paint!" for one that did not work
+        self.end = self.error = ""
 
     def now_ms(self) -> float:
         return (time.perf_counter() - self.started) * 1000
@@ -36,6 +40,9 @@ class Trace:
         """Record the first time something happened, measured from the instruction."""
         self.marks.setdefault(name, self.now_ms())
 
+    def step(self, name: str) -> None:
+        self.steps.append(name)
+
     def used(self, route: str) -> None:
         self.route = route if self.route in {"", route} else "mixed"
 
@@ -48,6 +55,9 @@ class Trace:
                 k: {"n": len(v), "median_ms": round(statistics.median(v), 1), "sum_ms": round(sum(v), 1)}
                 for k, v in self.stages.items()
             },
+            "end": self.end,
+            "steps": " ".join(self.steps[:200]),
+            **({"error": self.error} if self.error else {}),
         }
 
     def line(self) -> str:
@@ -58,6 +68,12 @@ class Trace:
             count = f" x{len(values)}" if len(values) > 1 else ""
             parts.append(f"{stage} {statistics.median(values):.0f} ms{count}")
         return f"[{self.route or 'none'}] " + ", ".join(parts)
+
+
+def whereabouts(exc: BaseException) -> str:
+    """The kind of an error and the place in this program. Its text could quote the screen, so that stays out."""
+    frames = [f for f in traceback.extract_tb(exc.__traceback__) if "groundjump" in f.filename]
+    return type(exc).__name__ + (f" at {Path(frames[-1].filename).name}:{frames[-1].lineno}" if frames else "")
 
 
 class TraceLog:
