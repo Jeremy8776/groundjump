@@ -9,10 +9,9 @@ surface as None or PlatformError, never as a crash.
 
 from __future__ import annotations
 
-import threading
 import time
-from collections.abc import Callable
 from ctypes.wintypes import POINT
+from dataclasses import replace
 from typing import Any
 
 import comtypes
@@ -22,6 +21,7 @@ from ...core.elements import Element, Rect
 from ...core.matching import ACCEPT, normalise, score
 from ..base import PlatformError
 from . import classic
+from .press import Delivered, flip, press_without_hanging
 
 comtypes.client.GetModule("UIAutomationCore.dll")
 from comtypes.gen import UIAutomationClient as U  # noqa: E402
@@ -44,9 +44,9 @@ _PRESSABLE = {"button", "link", "menuitem", "splitbutton", "tab", "listitem", "t
 _TYPEABLE = {"edit", "document", "combobox", "spinner"}
 
 _TIMEOUT_MS = 2000
-_PRESS_WAIT = 0.25  # seconds; a press that opens a dialog may not return until it is closed
+_CLIMB = 5  # parents to climb from the deepest element at a point, looking for the one checked
 _LIST_WAIT = 0.6  # seconds; browsers fill a drop-down list a moment after it opens
-_COM_ERRORS = (comtypes.COMError, OSError, ValueError)  # ValueError: a NULL pointer from comtypes
+COM_ERRORS = (comtypes.COMError, OSError, ValueError)  # ValueError: a NULL pointer from comtypes
 
 _PROPERTIES = (
     U.UIA_NamePropertyId, U.UIA_ControlTypePropertyId, U.UIA_BoundingRectanglePropertyId, U.UIA_IsEnabledPropertyId,
@@ -73,6 +73,7 @@ class Uia:
             self._is(U.UIA_IsControlElementPropertyId, True),
             self._any(*(self._is(U.UIA_ControlTypePropertyId, n) for n in ROLES)),
         )
+        self._true = self.auto.CreateTrueCondition()
         self._scrollable = self._all(
             self._is(U.UIA_IsOffscreenPropertyId, False), self._is(U.UIA_IsScrollPatternAvailablePropertyId, True)
         )
@@ -104,41 +105,71 @@ class Uia:
                 found = root.FindAllBuildCache(U.TreeScope_Descendants, self._wanted, self.cache)
                 count = found.Length
                 break
-            except _COM_ERRORS:
+            except COM_ERRORS:
                 if attempt == 2:
                     return [], False
-        elements: list[Element] = []
-        last_name = ""
-        for index in range(min(count, limit * 4)):
+        return finish(self.convert_all(found, min(count, limit * 4)), count, first_id, limit)
+
+    def convert_all(self, found: Any, count: int | None = None) -> list[Element | None]:
+        """One entry per element found, None where it went away while being read."""
+        items: list[Element | None] = []
+        for index in range(found.Length if count is None else count):
             try:
-                element = self._convert(found.GetElement(index), first_id + len(elements))
-            except _COM_ERRORS:
-                continue
-            if _is_noise(element, last_name):
-                continue
-            elements.append(element)
-            last_name = element.name
-        return _keep_useful(elements, limit), count > limit * 4 or len(elements) > limit
+                items.append(self._convert(found.GetElement(index), 0))
+            except COM_ERRORS:
+                items.append(None)
+        return items
+
+    def children(self, hwnd: int) -> list[Any]:
+        """The direct children of a window, in order, with their window handles. Raises COM errors."""
+        found = self.auto.ElementFromHandle(hwnd).FindAllBuildCache(U.TreeScope_Children, self._true, self.cache)
+        return [found.GetElement(i) for i in range(found.Length)]
+
+    def subtree(self, raw: Any) -> list[Element | None]:
+        """What window_elements would find in this element and below, in the same order. Raises COM errors."""
+        return self.convert_all(raw.FindAllBuildCache(U.TreeScope_Subtree, self._wanted, self.cache))
+
+    def framework(self, hwnd: int) -> str:
+        try:
+            return self.auto.ElementFromHandle(hwnd).CurrentFrameworkId or ""
+        except COM_ERRORS:
+            return ""
 
     def refresh(self, element: Element) -> Element | None:
         try:
             return self._convert(element.handle.BuildUpdatedCache(self.cache), element.id)
-        except _COM_ERRORS:
+        except COM_ERRORS:
             return None
 
     def focused(self) -> tuple[Element, int] | None:
         try:
             raw = self.auto.GetFocusedElementBuildCache(self.cache)
             return self._convert(raw, -1), raw.CachedProcessId
-        except _COM_ERRORS:
+        except COM_ERRORS:
             return None
 
     def at_point(self, x: int, y: int) -> tuple[Element, int] | None:
         try:
             raw = self.auto.ElementFromPointBuildCache(POINT(x, y), self.cache)
             return self._convert(raw, -1), raw.CachedProcessId
-        except _COM_ERRORS:
+        except COM_ERRORS:
             return None
+
+    def covers(self, raw: Any, x: int, y: int) -> bool:
+        """True when `raw`, or something inside it, lies on top at this point. The deepest element
+        there is often the text or picture inside a button, so this climbs a few parents."""
+        try:
+            hit = self.auto.ElementFromPoint(POINT(x, y))
+            walker = self.auto.RawViewWalker
+            for _ in range(_CLIMB):
+                if not hit:
+                    return False
+                if self.auto.CompareElements(hit, raw):
+                    return True
+                hit = walker.GetParentElement(hit)
+        except COM_ERRORS:
+            return False
+        return False
 
     def _convert(self, raw: Any, element_id: int) -> Element:
         get = raw.GetCachedPropertyValue
@@ -196,7 +227,7 @@ class Uia:
             if pattern := self._pattern(raw, U.UIA_TextPatternId, U.IUIAutomationTextPattern):
                 return pattern.DocumentRange.GetText(limit)
             return raw.CurrentName or ""
-        except _COM_ERRORS as exc:
+        except COM_ERRORS as exc:
             raise PlatformError("the element went away") from exc
 
     # --------------------------------------------------------------- acting
@@ -205,11 +236,12 @@ class Uia:
     def _pattern(raw: Any, pattern_id: int, interface: Any) -> Any | None:
         try:
             return raw.GetCurrentPattern(pattern_id).QueryInterface(interface)
-        except _COM_ERRORS:
+        except COM_ERRORS:
             return None
 
-    def press(self, element: Element) -> bool:
-        """Press without the mouse. False means this element has no way to do that."""
+    def press(self, element: Element, delivered: Delivered | None = None) -> bool:
+        """Press without the mouse. False means this element has no way to do that, and that
+        nothing was sent. `delivered(seconds, done)` waits for proof that the app took it."""
         raw = element.handle
         if element.role in {"edit", "document"}:
             return self.focus(element)
@@ -219,7 +251,7 @@ class Uia:
             ("click", U.UIA_InvokePatternId, U.IUIAutomationInvokePattern, lambda p: p.Invoke()),
             ("toggle", U.UIA_TogglePatternId, U.IUIAutomationTogglePattern, lambda p: p.Toggle()),
             ("select", U.UIA_SelectionItemPatternId, U.IUIAutomationSelectionItemPattern, lambda p: p.Select()),
-            ("expand", U.UIA_ExpandCollapsePatternId, U.IUIAutomationExpandCollapsePattern, _flip),
+            ("expand", U.UIA_ExpandCollapsePatternId, U.IUIAutomationExpandCollapsePattern, flip),
         )
         for action, pattern_id, interface, call in attempts:
             if action not in element.actions:
@@ -227,7 +259,7 @@ class Uia:
             pattern = self._pattern(raw, pattern_id, interface)
             if pattern is None:
                 continue
-            _press_without_hanging(lambda call=call, pattern=pattern: call(pattern))
+            press_without_hanging(lambda call=call, pattern=pattern: call(pattern), delivered)
             return True
         return False
 
@@ -235,13 +267,13 @@ class Uia:
         try:
             element.handle.SetFocus()
             return True
-        except _COM_ERRORS:
+        except COM_ERRORS:
             return False
 
     def is_focused(self, element: Element) -> bool:
         try:
             return bool(self.auto.CompareElements(self.auto.GetFocusedElement(), element.handle))
-        except _COM_ERRORS:
+        except COM_ERRORS:
             return False
 
     def set_value(self, element: Element, text: str) -> bool:
@@ -256,7 +288,7 @@ class Uia:
             else:
                 pattern.SetValue(text)
             return _same_text(pattern.CurrentValue or "", text)
-        except _COM_ERRORS:
+        except COM_ERRORS:
             return False
 
     def choose(self, element: Element, text: str) -> bool:
@@ -288,13 +320,13 @@ class Uia:
                 raise PlatformError("that list does not let me choose an option")
             pattern.Select()
             return True
-        except _COM_ERRORS as exc:
+        except COM_ERRORS as exc:
             raise PlatformError("the app refused that choice") from exc
         finally:
             if box:
                 try:
                     box.Collapse()
-                except _COM_ERRORS:
+                except COM_ERRORS:
                     pass
 
     def scroll(self, hwnd: int, element: Element | None, direction: str, amount: int) -> bool:
@@ -316,7 +348,7 @@ class Uia:
                 else:
                     pattern.Scroll(step, nothing)
             return True
-        except _COM_ERRORS:
+        except COM_ERRORS:
             return False
 
     def _largest_scroller(self, hwnd: int, vertical: bool) -> Any | None:
@@ -325,7 +357,7 @@ class Uia:
                 U.TreeScope_Subtree, self._scrollable, self.cache
             )
             candidates = [found.GetElement(i) for i in range(found.Length)]
-        except _COM_ERRORS:
+        except COM_ERRORS:
             return None
         best, best_area = None, 0
         for raw in candidates:
@@ -336,40 +368,12 @@ class Uia:
                 if not (pattern.CurrentVerticallyScrollable if vertical else pattern.CurrentHorizontallyScrollable):
                     continue
                 box = raw.CachedBoundingRectangle
-            except _COM_ERRORS:
+            except COM_ERRORS:
                 continue
             area = (box.right - box.left) * (box.bottom - box.top)
             if area > best_area:
                 best, best_area = pattern, area
         return best
-
-
-def _press_without_hanging(call: Callable[[], None]) -> None:
-    """Run the press on a thread of its own. Some apps only return from it when the dialog it
-    opened is closed, and by then the press has long been delivered."""
-    errors: list[Exception] = []
-
-    def run() -> None:
-        comtypes.CoInitializeEx(comtypes.COINIT_MULTITHREADED)
-        try:
-            call()
-        except Exception as exc:  # noqa: BLE001  (reported below when it was quick enough)
-            errors.append(exc)
-        finally:
-            comtypes.CoUninitialize()
-
-    thread = threading.Thread(target=run, name="press", daemon=True)
-    thread.start()
-    thread.join(_PRESS_WAIT)
-    if errors and not thread.is_alive():
-        raise PlatformError("the app refused that press") from errors[0]
-
-
-def _flip(pattern: Any) -> None:
-    if pattern.CurrentExpandCollapseState == 0:
-        pattern.Expand()
-    else:
-        pattern.Collapse()
 
 
 def _readable(automation_id: str) -> str:
@@ -398,6 +402,19 @@ def _is_noise(element: Element, last_name: str) -> bool:
     if element.role == "text" and (not element.name or element.name == last_name):
         return True
     return element.rect is not None and element.rect.area == 0
+
+
+def finish(items: list[Element | None], count: int, first_id: int, limit: int) -> tuple[list[Element], bool]:
+    """From elements in reading order, `count` found in all, to the list shown: noise left out, ids
+    given in order, and cut to `limit`. Also says whether anything was cut."""
+    elements: list[Element] = []
+    last_name = ""
+    for item in items[: limit * 4]:
+        if item is None or _is_noise(item, last_name):
+            continue
+        elements.append(replace(item, id=first_id + len(elements)))
+        last_name = item.name
+    return _keep_useful(elements, limit), count > limit * 4 or len(elements) > limit
 
 
 def _keep_useful(elements: list[Element], limit: int) -> list[Element]:

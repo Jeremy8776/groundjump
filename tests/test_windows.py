@@ -321,3 +321,4 @@ def test_a_real_click_gives_the_mouse_back(platform, demo, monkeypatch):
     platform.click_at(*target, "left", GO)
     assert moves == [target, target, seen[0][:2]]
     assert demo.wait_for(lambda s: s["games"] == games + 1)
+

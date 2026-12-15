@@ -19,7 +19,7 @@ from ctypes import wintypes as w
 
 from ...core.cancel import CancelToken
 from ..base import PlatformError
-from .win32 import user32
+from .win32 import desktop_box, user32
 
 _ULONG_PTR = ctypes.c_size_t
 
@@ -153,18 +153,56 @@ def _borrowed_mouse() -> Iterator[None]:
                 _move(*before[:2])
 
 
-def click(x: int, y: int, how: str, cancel: CancelToken, guard: Guard) -> None:
+HOVER = 0.02  # seconds on the target before the button goes down, so hover effects happen as for a person
+
+
+def click(x: int, y: int, how: str, cancel: CancelToken, guard: Guard, aim: Guard = lambda: None) -> None:
+    """`aim` runs right before the button goes down, with the pointer on the spot, and raises when
+    the spot no longer shows what was checked."""
+    global _own_moves
     wait_for_free_modifiers(cancel)  # with Ctrl still down from the yes key, a click means something else
     cancel.check()
     guard()
     down, up = _BUTTONS["right" if how == "right" else "left"]
-    with _borrowed_mouse():
+    before = pointer()
+    try:
         _move(x, y)
-        cancel.sleep(0.02)  # let hover effects happen, as they do for a person
+        time.sleep(HOVER)  # exact. `cancel.sleep` takes 30 ms for 20, measured
+        cancel.check()
         guard()
-        for _ in range(2 if how == "double" else 1):
-            _move(x, y)
-            _send([_mouse(down), _mouse(up)])
+        aim()
+        _move(x, y)
+        presses = [_mouse(down), _mouse(up)] * (2 if how == "double" else 1)
+        if before is None or abs(before[0] - x) + abs(before[1] - y) <= 2:
+            _send(presses)  # nothing to give back, or too close to tell apart: wait as before
+            time.sleep(0.03)
+            return
+        _own_moves += 1  # the queued move is ours too
+        _send([*presses, _absolute(*before[:2])])
+        _until_moved_from(x, y)
+    finally:
+        if before:
+            with suppress(PlatformError):
+                _move(*before[:2])  # exact: the move sent with the click may be a pixel off
+
+
+def _absolute(x: int, y: int) -> _Input:
+    """A move in the input queue itself, so it can only happen after the presses before it."""
+    left, top, width, height = desktop_box()
+    nx = ((x - left) * 65535) // max(width - 1, 1)
+    ny = ((y - top) * 65535) // max(height - 1, 1)
+    return _Input(type=0, mouse=_Mouse(nx, ny, 0, 0x8000 | 0x4000 | 0x1, 0, 0))  # absolute, whole desktop, move
+
+
+def _until_moved_from(x: int, y: int, seconds: float = 0.03) -> None:
+    """Windows hands out queued input on a thread of its own. Once the pointer has left the target, the
+    presses queued before the move away have been handed out, so the pointer may be put back."""
+    deadline = time.perf_counter() + seconds
+    at = w.POINT()
+    while time.perf_counter() < deadline:
+        if user32.GetCursorPos(ctypes.byref(at)) and (at.x, at.y) != (x, y):
+            return
+        time.sleep(0)
 
 
 def drag(x: int, y: int, to_x: int, to_y: int, cancel: CancelToken, guard: Guard) -> None:
