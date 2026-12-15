@@ -282,3 +282,23 @@ def test_see_then_click_loop(platform, app):
     print(f"\nsee-then-click: {per_minute:.0f} presses per minute, {len(reads)} reads for 40 presses, "
           f"read median {statistics.median(reads) * 1000:.1f} ms")  # fmt: skip
     assert per_minute > 100
+
+
+def test_without_x11_only_elements_work(app, monkeypatch):
+    """What is left on Wayland: AT-SPI alone. Run on X11 with Wayland pretended, so the app is not a real
+    Wayland client and this says nothing about the coordinates such apps report."""
+    monkeypatch.setenv("WAYLAND_DISPLAY", "wayland-0")
+    made = LinuxPlatform()
+    made.start()
+    try:
+        assert made.x is None and made.caps.notes and made.screens() == [] and made.pointer() is None
+        snap = made.snapshot()
+        assert snap.window.title == "Groundjump Linux Test Window", snap.render()
+        made.set_text(next(e for e in snap.elements if e.name == "To" and e.role == "edit"), "wayland@example.test", GO)
+        app.wait_for(lambda s: s["to"] == "wayland@example.test")
+        for refused in (lambda: made.type_text("x", GO), lambda: made.press("enter", 1, GO),
+                        lambda: made.click_at(1, 1, "left", GO), lambda: made.hotkeys().start(None, None)):  # fmt: skip
+            with pytest.raises(PlatformError, match="Wayland"):
+                refused()
+    finally:
+        made.close()

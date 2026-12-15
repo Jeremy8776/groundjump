@@ -20,7 +20,7 @@ from ..core.cancel import CancelToken
 from ..core.elements import Element, Rect, Snapshot, Window
 from ..core.matching import normalise, score
 from ..core.screens import Screen
-from .base import Hotkeys, Platform, PlatformCaps, PlatformError, Shot
+from .base import Hotkeys, KeyBindings, KeyHandlers, Platform, PlatformCaps, PlatformError, Shot
 from .linux_bus import ACCESSIBLE, ACTIVE, DEFUNCT, SHOWING, Bus, Ref, has
 from .linux_events import Watcher
 from .linux_tree import Tree
@@ -65,6 +65,9 @@ class LinuxPlatform(Platform):
     def close(self) -> None:
         self.watcher.close()
         self.bus.close()
+        if self.x:
+            self.x.display.close()
+            self.x = None
 
     def use_terminal_as_host(self) -> None:
         """Call at startup, while the terminal the user typed the command in is still in front."""
@@ -76,6 +79,8 @@ class LinuxPlatform(Platform):
                 pass  # start() says what is wrong
 
     def hotkeys(self) -> Hotkeys:
+        if self.wayland:
+            return _NoKeysOnWayland()
         from .pynput_hotkeys import PynputHotkeys
 
         return PynputHotkeys(lambda: time.monotonic() < self._esc_until)
@@ -126,11 +131,12 @@ class LinuxPlatform(Platform):
             return known
         apps = self.bus.apps()
         pids = self.bus.pids(apps)
-        mine = [app for app in apps if pids[app.bus] == window.pid] or apps  # a sandbox may hide the real pid
-        frames = [frame for app in mine for frame in self._children(app)]
+        mine = [app for app in apps if pids[app.bus] == window.pid]
+        frames = [frame for app in mine or apps for frame in self._children(app)]  # a sandbox may hide the real pid
         read = self._names_and_states(frames)
         showing = [(ref, name, states) for ref, (name, states) in zip(frames, read, strict=True) if states and has(states, SHOWING)]
-        best = next((ref for ref, name, _ in showing if name == window.title), None)
+        titled = [ref for ref, name, _ in showing if name == window.title]
+        best = titled[0] if titled and (mine or len(titled) == 1) else None  # by title alone only when that is clear
         if best is None and len(mine) == 1:
             best = next((ref for ref, _, states in showing if has(states, ACTIVE)), None)
         if best:
@@ -365,3 +371,13 @@ class LinuxPlatform(Platform):
             raise PlatformError(f"there is no installed app called {name}")
         apps[best].launch([], None)
 
+
+class _NoKeysOnWayland(Hotkeys):
+    """Wayland gives no app the keys pressed in other apps, so the stop key could not work. The contract says
+    to refuse then. shortcut: no Wayland keys, until the GlobalShortcuts portal of xdg-desktop-portal is used."""
+
+    def start(self, bindings: KeyBindings, handlers: KeyHandlers) -> list[str]:
+        raise PlatformError("on Wayland I cannot see the stop key in other apps, so I will not start. Log in with X11")
+
+    def close(self) -> None:
+        pass
