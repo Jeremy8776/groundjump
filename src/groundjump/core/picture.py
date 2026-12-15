@@ -12,6 +12,7 @@ if TYPE_CHECKING:
     from PIL.Image import Image
 
 PATCH = 28  # pixels per visual token, per side
+QUALITY = 80  # JPEG quality
 
 
 def fit(width: int, height: int, max_edge: int, max_tokens: int) -> tuple[int, int]:
@@ -25,10 +26,10 @@ def fit(width: int, height: int, max_edge: int, max_tokens: int) -> tuple[int, i
         scale *= 0.98
 
 
-def encode(image: Image, caps: ModelCaps) -> Picture:
+def encode(image: Image, caps: ModelCaps, quality: int = QUALITY) -> Picture:
     size = fit(image.width, image.height, caps.max_image_edge, caps.max_image_tokens)
     if size != image.size:
         image = image.resize(size, reducing_gap=2.0)
     buffer = io.BytesIO()
-    image.convert("RGB").save(buffer, "JPEG", quality=80)
+    image.convert("RGB").save(buffer, "JPEG", quality=quality)
     return Picture(buffer.getvalue(), *size)
