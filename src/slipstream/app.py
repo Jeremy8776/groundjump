@@ -135,6 +135,7 @@ class App:
         ready = overlay.wait_ready()
         if ready:
             self.events.sinks.append(overlay)
+            self.platform.without_overlay = overlay.left_out
         else:
             print("  note: the overlay did not start, so status is only shown here")
         self.platform.own_pids |= overlay.pids  # type: ignore[attr-defined]

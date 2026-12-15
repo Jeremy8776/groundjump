@@ -2,13 +2,19 @@
 their own, and only ever take a picture of that window."""
 
 import ctypes
+import io
+import subprocess
 import sys
 import time
 from ctypes import wintypes
 
 import pytest
 
+from slipstream.overlay import __main__ as overlay_process
+from slipstream.overlay import client as overlay_client
+from slipstream.overlay import native
 from slipstream.overlay.__main__ import Overlay, place
+from slipstream.overlay.client import OverlayClient
 
 windows_only = pytest.mark.skipif(sys.platform != "win32", reason="Windows only")
 
@@ -19,10 +25,74 @@ def test_screens_left_of_the_main_one_are_not_read_as_right_aligned():
     assert place(1920, 2160, 0, -1080) == "1920x2160+0+-1080"
 
 
+class _Process:
+    """Stands in for the overlay process: no window, and only the answers a test gives."""
+
+    pid = 0
+
+    def __init__(self, *_, **__):
+        self.stdin = io.StringIO()
+        self.stdout = iter(())
+
+    def poll(self):
+        return None
+
+
+@pytest.fixture
+def client(monkeypatch):
+    monkeypatch.setattr(overlay_client.subprocess, "Popen", _Process)
+    monkeypatch.setattr(OverlayClient, "_write", lambda self: None)  # what is sent stays in the outbox
+    return OverlayClient(lambda text: None)
+
+
+def _sent(client):
+    return [client._outbox.get_nowait() for _ in range(client._outbox.qsize())]
+
+
+def test_a_picture_waits_for_the_overlay_to_step_out_and_puts_it_back_even_after_an_error(client):
+    client._process.stdout = iter(['{"type": "left_out", "number": 1}\n'])
+    client._read()
+    started = time.monotonic()
+    with pytest.raises(OSError), client.left_out():
+        assert [(event["type"], event["on"]) for event in _sent(client)] == [("leave_out", True)]
+        raise OSError("no picture")
+    assert time.monotonic() - started < overlay_client.LEAVE_OUT_SECONDS
+    assert [event["on"] for event in _sent(client)] == [False]
+
+
+def test_a_silent_overlay_holds_up_a_picture_only_briefly_and_an_old_answer_does_not_count(client):
+    for _ in range(2):
+        started = time.monotonic()
+        with client.left_out():
+            waited = time.monotonic() - started
+        assert overlay_client.LEAVE_OUT_SECONDS * 0.9 <= waited < 0.5
+        client._process.stdout = iter(['{"type": "left_out", "number": 1}\n'])  # late, for the first picture
+        client._read()
+
+
+def test_a_full_queue_or_a_dead_overlay_does_not_hold_up_a_picture(client):
+    client._process.poll = lambda: 1
+    started = time.monotonic()
+    with client.left_out():
+        pass
+    while client._order({"type": "clear"}):
+        pass
+    client._process.poll = lambda: None
+    with client.left_out():
+        pass
+    assert time.monotonic() - started < overlay_client.LEAVE_OUT_SECONDS
+
+
 def _rect(hwnd):
     rect = wintypes.RECT()
     ctypes.windll.user32.GetWindowRect(wintypes.HWND(hwnd), ctypes.byref(rect))
     return rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top
+
+
+def _left_out(hwnd):
+    affinity = wintypes.DWORD()
+    assert ctypes.windll.user32.GetWindowDisplayAffinity(wintypes.HWND(hwnd), ctypes.byref(affinity))
+    return affinity.value == 0x11
 
 
 def _windows_of(pids):
@@ -43,7 +113,6 @@ def _windows_of(pids):
 @windows_only
 @pytest.mark.desktop
 def test_the_process_starts_covers_every_screen_and_ends():
-    from slipstream.overlay.client import OverlayClient
     from slipstream.platform.windows.win32 import make_dpi_aware
 
     make_dpi_aware()
@@ -57,9 +126,7 @@ def test_the_process_starts_covers_every_screen_and_ends():
         (hwnd,) = [hwnd for hwnd in _windows_of(client.pids) if _rect(hwnd) == whole]
         style = user32.GetWindowLongW(wintypes.HWND(hwnd), -20)
         assert style & 0x20 and style & 0x8 and style & 0x08000000  # click-through, on top, never focused
-        affinity = wintypes.DWORD()
-        user32.GetWindowDisplayAffinity(wintypes.HWND(hwnd), ctypes.byref(affinity))
-        assert affinity.value == 0x11  # left out of screenshots
+        assert not any(_left_out(hwnd) for hwnd in _windows_of(client.pids))
     finally:
         client.close()
     assert client._process.returncode == 0
@@ -91,8 +158,6 @@ def test_the_pill_highlight_and_label_are_really_drawn(monkeypatch, extra_left):
         back.attributes("-topmost", True)
         back.geometry(place(w, h, x, y))
         overlay.root.update()
-        hwnd = wintypes.HWND(int(overlay.window.wm_frame(), 16))
-        ctypes.windll.user32.SetWindowDisplayAffinity(hwnd, 0)  # so this test can see it
         overlay.window.lift()
         overlay.handle({"type": "highlight", "rect": [x + 60, y + 60, 180, 44], "text": ""})
         overlay.handle({"type": "label", "rect": [x + 300, y + 50, 120, 30], "text": "Here", "seconds": 9})
@@ -113,6 +178,17 @@ def test_the_pill_highlight_and_label_are_really_drawn(monkeypatch, extra_left):
     assert (0x16, 0x18, 0x1D) in pill
 
 
+def _with_a_pretend_cursor(monkeypatch, x, y):
+    """Start the real overlay process with its bubble beside this place, not beside the user's mouse."""
+    code = (
+        "from slipstream.overlay import __main__ as m, native\n"
+        f"native.cursor = lambda: native.Cursor({x}, {y}, True, False)\n"
+        "m.main()"
+    )
+    start = subprocess.Popen
+    monkeypatch.setattr(overlay_client.subprocess, "Popen", lambda _, **more: start([sys.executable, "-c", code], **more))
+
+
 def _film(overlay, seconds, until=lambda: False):
     """Let the overlay run, as its own loop would."""
     end = time.monotonic() + seconds
@@ -125,7 +201,6 @@ def _film(overlay, seconds, until=lambda: False):
 @pytest.mark.desktop
 def test_the_bubble_is_beside_the_cursor_on_every_screen_and_never_in_the_way(monkeypatch):
     """With a pretend cursor, because the real one is the user's."""
-    from slipstream.overlay import native
     from slipstream.overlay.layout import inside, overlap
     from slipstream.platform.windows.layout import _monitors, _work_area
     from slipstream.platform.windows.win32 import foreground, make_dpi_aware, pid_of
@@ -159,15 +234,95 @@ def test_the_bubble_is_beside_the_cursor_on_every_screen_and_never_in_the_way(mo
                 for left, top, width, height in (words, body):
                     point = wintypes.POINT(left + width // 2, top + height // 2)
                     assert user32.WindowFromPoint(point) not in ours
-                for hwnd in ours:
-                    affinity = wintypes.DWORD()
-                    user32.GetWindowDisplayAffinity(wintypes.HWND(hwnd), ctypes.byref(affinity))
-                    assert affinity.value == 0x11
+                assert not any(_left_out(hwnd) for hwnd in ours)
                 assert pid_of(foreground()) not in me  # the user may switch windows meanwhile
         overlay.handle({"type": "hide"})
         overlay.handle({"type": "clear"})
         _film(overlay, 2.5, lambda: len(_windows_of(me)) == 2)
         assert len(_windows_of(me)) == 2  # the droplet stays, the rest is gone
+    finally:
+        overlay.root.destroy()
+
+
+@windows_only
+@pytest.mark.desktop
+def test_screenshots_show_the_drawings_but_the_pictures_for_the_model_do_not(monkeypatch):
+    """With the real overlay process over a window of this test, and the same code that the engine uses."""
+    import tkinter as tk
+
+    import mss
+    from PIL import Image, ImageChops
+
+    from slipstream.core.elements import Rect
+    from slipstream.platform.windows import win32
+    from slipstream.platform.windows.backend import WindowsPlatform
+
+    win32.make_dpi_aware()
+    before = native.front()
+    root = tk.Tk()
+    root.withdraw()
+    back = tk.Toplevel(root, bg="#dfe3ea")
+    back.overrideredirect(True)
+    back.attributes("-topmost", True)
+    back.geometry(place(600, 300, 200, 200))
+    root.update()
+    native.give_back(before)
+    platform = WindowsPlatform()
+    monkeypatch.setattr(platform, "_bring_to_front", lambda: int(back.wm_frame(), 16))
+    area = Rect(200, 200, 600, 300)
+
+    def screenshot():
+        with mss.MSS() as screen:
+            raw = screen.grab({"left": area.x, "top": area.y, "width": area.w, "height": area.h})
+        return Image.frombytes("RGB", raw.size, raw.bgra, "raw", "BGRX")
+
+    def drawn(image):
+        return ImageChops.difference(image, Image.new("RGB", image.size, "#dfe3ea")).getbbox()
+
+    _with_a_pretend_cursor(monkeypatch, 600, 300)
+    client = OverlayClient(lambda text: None)
+    try:
+        assert client.wait_ready(20)
+        platform.without_overlay = client.left_out
+        client({"type": "label", "rect": [300, 250, 120, 30], "text": "Here", "seconds": 60})
+        client({"type": "pointer", "at": [500, 420], "act": "left"})
+        end = time.monotonic() + 1.5
+        while time.monotonic() < end:
+            root.update()
+            time.sleep(0.01)
+        times = []
+        for _ in range(20):
+            seen = screenshot()
+            assert drawn(seen.crop((90, 40, 230, 90))) and drawn(seen.crop((290, 210, 340, 260)))  # note, pointer
+            assert drawn(seen.crop((340, 40, 460, 160)))  # the bubble
+            started = time.monotonic()
+            shot = platform.capture()
+            times.append(time.monotonic() - started)
+            assert shot.rect == area and not drawn(shot.image)
+            time.sleep(0.05)
+        assert sorted(times)[10] < 0.1  # with the picture itself
+    finally:
+        client.close()
+        root.destroy()
+
+
+@windows_only
+@pytest.mark.desktop
+def test_the_drawings_return_to_screenshots_when_the_engine_never_says_so(monkeypatch):
+    monkeypatch.setattr(Overlay, "_read", lambda self: None)
+    monkeypatch.setattr(overlay_process, "LEFT_OUT_SECONDS", 0.1)
+    said = []
+    monkeypatch.setattr(overlay_process, "send", said.append)
+    before = native.front()
+    overlay = Overlay()
+    try:
+        overlay.root.update()
+        native.give_back(before)
+        hwnd = overlay.bubble._body.hwnd.value
+        overlay._leave_out(True, 7)
+        assert said == [{"type": "left_out", "number": 7}] and _left_out(hwnd)
+        _film(overlay, 2, lambda: not _left_out(hwnd))
+        assert not _left_out(hwnd)
     finally:
         overlay.root.destroy()
 

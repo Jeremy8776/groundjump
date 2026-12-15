@@ -39,20 +39,29 @@ can see and touch only that.
 
 ### On screen
 
-- **A green pointer** glides to each button or field Slipstream works on, and a ring shows each click. It is only a
-  drawing: clicks go through it, and the work never waits for it.
+- **A bubble** lives beside your cursor: a small droplet with eyes. It trails your mouse, shows by movement and colour
+  what Slipstream is doing, and dozes off when there is nothing to do. It fades while you drag, or when an app hides the
+  cursor, unless it has something to tell you. With "Animation effects" off in Windows, it no longer hops, wobbles or blinks.
+- **Its words** appear next to it: what it is doing, its questions and its answers. When there is something to read, it
+  stands still. It steps aside when your cursor wants that place, and follows once your cursor rests far away.
+- **A green pointer** leaves the bubble, glides to each button or field Slipstream works on, and a ring shows each click. It is only a
+  drawing: clicks go through it, and the work never waits for it. Afterwards it goes back into the bubble.
 - **Your own mouse stays yours.** You can go on using it while Slipstream works. Most steps do not touch it. Some apps only
   react to a real click or wheel turn. Then Slipstream borrows your mouse for about a twentieth of a second, longer for
   scrolling and dragging, and puts it back. Typing key by key still needs its window in front.
-- **Answers** appear on a large card beside the window they are about. Say or type `bigger`, `make that smaller` or
-  `hide that`. This needs no model, and the size you choose stays until you quit. The card goes away by itself, later for
-  longer text. Without a card on screen, these words are ordinary orders, so `hide this` then minimises the window.
+- **Answers** are shown larger. Say or type `bigger`, `make that smaller` or `hide that`. This needs no model, and the
+  size you choose stays until you quit. An answer goes away by itself, later for longer text. Without one on screen, these words are ordinary orders, so `hide this` then minimises the window.
 - **Notes** point to their element with an arrow, for example after `show me where to change my password`. `hide the
   notes` clears them.
 - **Optional: stop by moving the mouse.** With `mouse_stops = true` in the settings, moving your mouse stops the running
   task. Small knocks do not count, and neither does moving it while Slipstream waits for your yes or your answer.
 
-None of these drawings show up in screenshots or screen recordings, so the model does not see them either.
+The bubble and the pointer exist only on Windows. On macOS and Linux, a status line at the bottom of the screen and an
+answer card beside the window take their place.
+
+All of this shows up in your screenshots and screen recordings. Only the pictures Slipstream takes for its own model
+leave it out, on Windows. For each of those pictures, the drawings are missing from a recording for about 25 ms, which is
+one or two frames. You do not see that on the screen itself. Most orders need no picture.
 
 ### Voice
 
@@ -67,7 +76,7 @@ Slipstream then listens all the time. Start with its name: **"Slipstream, press 
 each order, and after it asks you something or finishes a spoken task, you can leave the name out. What you say can
 also change a task that is already running. "Stop" always works, with or without the name.
 
-Press **F9** to turn the microphone off and on. The status on screen shows which it is.
+Press **F9** to turn the microphone off and on. The bubble tells you which it is.
 
 **Choose a microphone:**
 
@@ -301,8 +310,10 @@ window is small. Large apps and web pages take longer to read.
 | Stop, mid-task steering, asking for a yes | Tested with a simulated desktop | Same shared code | Same shared code |
 | Whole task with a local model | Tested in the test window | Never run | Never run |
 | Global keys | Setup tested. Never pressed physically | Written, never run | Written, never run. X11 only |
-| Status, highlights and labels on screen | Tested, also with a second screen on the left | Never run | Never run. Labels and highlights mostly missing |
-| Drawn pointer, answer card, arrows | Tested, also on a real second screen on the left. Not yet used in everyday work | Card written, never run. No pointer | Card written, never run. No pointer |
+| Highlights, and notes with arrows | Tested, also with a second screen on the left | Never run | Never run. Mostly missing |
+| Bubble beside the cursor, its words, drawn pointer | Tested on three real screens, with a pretend cursor only. Not tested with a hand on the mouse, in a full-screen game or video, or on screens with different scaling | Missing | Missing |
+| Status line and answer card | Status line tested. Card replaced by the bubble | Written, never run | Written, never run |
+| Drawings show in screenshots, but not in pictures for the model | Tested with one way of taking screenshots, over a blank window. Not tried with recording programs such as OBS or the Snipping Tool | Missing: pictures for the model may contain them | Missing: pictures for the model may contain them |
 | Putting your mouse back after a real click | Tested in the test window. Not tried while a hand moves it | Missing | Missing |
 | `mouse_stops`, stop by moving the mouse | Tested with simulated movement only, never with a hand on a real mouse or a touchpad | Missing | Missing |
 | Command box | Opens. Typing into it not tested | Never run | Never run |

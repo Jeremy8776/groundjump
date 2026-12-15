@@ -30,6 +30,8 @@ KEY = "#010203"  # this exact colour is transparent
 PILL, INK, DIM = "#16181d", "#f2f3f5", "#9aa0aa"
 NOTE, NOTE_INK = "#facc15", "#1a1a1a"
 HIGHLIGHT_SECONDS, MESSAGE_SECONDS, HINT_SECONDS = 0.9, 6.0, 9.0
+LEFT_OUT_SECONDS = 2.0  # at most, in case the engine never says that its picture is taken
+_sending = threading.Lock()
 
 
 def place(width: int, height: int, left: int, top: int) -> str:
@@ -50,6 +52,7 @@ class Overlay:
         self.labels: list[tuple[list[int], str, float]] = []
         self.note_boxes: list[Box] = []  # where the notes were drawn
         self.was_at_work = False  # the pointer, in the last picture
+        self.left_out_until = 0.0  # 0 while screenshots show the overlay
 
         self.root = tk.Tk()
         self.root.withdraw()
@@ -100,12 +103,26 @@ class Overlay:
     def _read(self) -> None:
         for line in sys.stdin:
             try:
-                self.inbox.put(json.loads(line))
+                event = json.loads(line)
             except ValueError:
                 continue
+            if event.get("type") == "leave_out":
+                self._leave_out(event["on"], event["number"])
+            else:
+                self.inbox.put(event)
         self.inbox.put(None)
 
+    def _leave_out(self, on: bool, number: int = 0) -> None:
+        """For a picture the engine takes. Done on the reading thread, because the engine is waiting."""
+        self.left_out_until = time.monotonic() + LEFT_OUT_SECONDS if on else 0.0
+        if native.WINDOWS:
+            native.left_out(on)
+        if on:
+            send({"type": "left_out", "number": number})
+
     def _tick(self) -> None:
+        if self.left_out_until and time.monotonic() > self.left_out_until:
+            self._leave_out(False)
         changed = self._expire()
         while True:
             try:
@@ -323,8 +340,9 @@ class CommandBar:
 
 
 def send(message: dict[str, Any]) -> None:
-    sys.stdout.write(json.dumps(message) + "\n")
-    sys.stdout.flush()
+    with _sending:
+        sys.stdout.write(json.dumps(message) + "\n")
+        sys.stdout.flush()
 
 
 def main() -> None:

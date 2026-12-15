@@ -13,6 +13,7 @@ from __future__ import annotations
 import webbrowser
 from abc import ABC, abstractmethod
 from collections.abc import Callable
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
@@ -81,6 +82,7 @@ class Hotkeys(ABC):
 class Platform(ABC):
     caps: PlatformCaps
     shortcuts: dict[str, str] = field(default_factory=dict)
+    without_overlay: Callable[[], AbstractContextManager[None]] = nullcontext  # wrap this around taking a picture
 
     def start(self) -> None:
         """Runs once on the worker thread before anything else."""

@@ -8,12 +8,14 @@ import queue
 import subprocess
 import sys
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from typing import Any
 
 log = logging.getLogger("slipstream")
 _SHOWN = {"status", "highlight", "label", "say", "heard", "clear", "keys", "voice", "ignored", "command_bar",
           "card", "hide", "pointer"}  # fmt: skip
+LEAVE_OUT_SECONDS = 0.15  # the longest a picture waits for the overlay. It normally takes a few milliseconds
 
 
 class OverlayClient:
@@ -23,6 +25,8 @@ class OverlayClient:
         self._on_text = on_text
         self._outbox: queue.Queue[dict[str, Any] | None] = queue.Queue(maxsize=500)
         self._ready = threading.Event()
+        self._left_out = threading.Condition()
+        self._asked, self._answered = 0, 0  # numbers of the pictures to be left out of
         self.pids: set[int] = set()
         self._process = subprocess.Popen(
             [sys.executable, "-m", "slipstream.overlay"],
@@ -38,10 +42,34 @@ class OverlayClient:
     def __call__(self, event: dict[str, Any]) -> None:
         """An event sink. Drops events rather than ever making the engine wait."""
         if event["type"] in _SHOWN:
-            try:
-                self._outbox.put_nowait(event)
-            except queue.Full:
-                pass
+            self._order(event)
+
+    @contextmanager
+    def left_out(self) -> Iterator[None]:
+        """While this lasts, captures do not show the overlay. The user still sees it.
+
+        For the engine's own pictures. Without an answer in time the picture is taken anyway: a drawing
+        on it is better than a task that waits."""
+        with self._left_out:
+            self._asked += 1
+            number = self._asked
+        asked = self._order({"type": "leave_out", "on": True, "number": number})
+        try:
+            if asked and self._process.poll() is None:
+                with self._left_out:
+                    if not self._left_out.wait_for(lambda: self._answered >= number, LEAVE_OUT_SECONDS):
+                        log.warning("the overlay was slow, so it may show in a picture for the model")
+            yield
+        finally:
+            if asked:
+                self._order({"type": "leave_out", "on": False, "number": number})
+
+    def _order(self, event: dict[str, Any]) -> bool:
+        try:
+            self._outbox.put_nowait(event)
+        except queue.Full:
+            return False
+        return True
 
     def close(self) -> None:
         self._outbox.put(None)
@@ -70,6 +98,10 @@ class OverlayClient:
             if message.get("type") == "ready":
                 self.pids.add(message["pid"])
                 self._ready.set()
+            elif message.get("type") == "left_out":
+                with self._left_out:
+                    self._answered = message["number"]
+                    self._left_out.notify_all()
             elif message.get("type") == "text":
                 self._on_text(message["text"])
         self._ready.set()  # the process ended: do not keep anyone waiting

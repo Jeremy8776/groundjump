@@ -171,7 +171,7 @@ class WindowsPlatform(Platform):
         rect = win32.rect_of(self._bring_to_front())
         if rect.area == 0:
             raise PlatformError("the window is not visible")
-        with mss.MSS() as screen:
+        with mss.MSS() as screen, self.without_overlay():
             raw = screen.grab({"left": rect.x, "top": rect.y, "width": rect.w, "height": rect.h})
         return Shot(Image.frombytes("RGB", raw.size, raw.bgra, "raw", "BGRX"), rect)
 

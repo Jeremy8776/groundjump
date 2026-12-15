@@ -1,7 +1,7 @@
 """The Windows calls the overlay needs. On other systems these do little or nothing.
 
-Every window made here lets clicks through, never takes the focus, has no taskbar button and is
-left out of screenshots, so the model never sees Slipstream's own drawings.
+Every window made here lets clicks through, never takes the focus and has no taskbar button. They
+show in screenshots and recordings, except while `left_out` is on for a picture of Slipstream's own.
 """
 
 from __future__ import annotations
@@ -32,7 +32,24 @@ def click_through(window: tk.Misc) -> None:
     hwnd, user32 = handle_of(window), ctypes.windll.user32
     style = user32.GetWindowLongW(hwnd, -20) | _LAYERED | _THROUGH | _NO_BUTTON | _NO_FOCUS
     user32.SetWindowLongW(hwnd, -20, style)
-    user32.SetWindowDisplayAffinity(hwnd, 0x11)
+
+
+def left_out(on: bool) -> None:
+    """Leave every window of this process out of captures, or put them back. They stay on the screen
+    itself all the time. Works from any thread. Returns when Windows has drawn the change."""
+    user32, me = ctypes.WinDLL("user32"), ctypes.windll.kernel32.GetCurrentProcessId()
+
+    @ctypes.WINFUNCTYPE(w.BOOL, w.HWND, w.LPARAM)
+    def each(hwnd: int, _: int) -> bool:
+        owner = w.DWORD()
+        user32.GetWindowThreadProcessId(w.HWND(hwnd), ctypes.byref(owner))
+        if owner.value == me:
+            user32.SetWindowDisplayAffinity(w.HWND(hwnd), 0x11 if on else 0)
+        return True
+
+    user32.EnumWindows(each, 0)
+    if on:
+        ctypes.windll.dwmapi.DwmFlush()
 
 
 def reveal(window: tk.Misc, on: bool) -> None:
