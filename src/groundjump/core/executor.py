@@ -13,7 +13,7 @@ from dataclasses import replace
 
 from ..commands.base import CommandError, CommandRegistry
 from ..platform.base import Platform, PlatformError, Shot
-from . import aim, quiet, reflex, safety
+from . import aim, quiet, reading, reflex, safety
 from .actions import PASSIVE, Action
 from .cancel import Cancelled
 from .drawing import within
@@ -24,9 +24,10 @@ from .looking import moved_on
 from .matching import ACCEPT, normalise, score
 from .onscreen import OnScreen
 from .pointing import Convention
+from .reading import MAX_READ
 from .shown import Shown
 from .surface import APP
-from .switch import MAX_READ, Switching
+from .switch import Switching
 from .task import Outcome, Task
 from .worker import Worker
 
@@ -75,6 +76,8 @@ class Executor(OnScreen, Switching):
         # Windows are found by title, not by id, so several can be placed in one reply.
         by_title = action.do == "window" and action.title
         if task.moved and action.do not in {"done", "say"} and not by_title:
+            return Outcome.LOOK
+        if action.do == "read" and reading.later(task, action, snap):
             return Outcome.LOOK
         try:
             if action.do in PASSIVE and action.do != "read":
@@ -157,7 +160,8 @@ class Executor(OnScreen, Switching):
             return task.trouble(f"{asked.short()} -> not done: {found}")
         context = found
         # changing back to a colour used before is not going in circles
-        attempt = (f"{_fingerprint(asked, context.target)}|{task.painted}", snap.signature())
+        what = f"{_fingerprint(asked, context.target)}|{task.painted}"
+        attempt = (what, snap.signature())
         if action.do in _REPEATABLE and attempt in task.tried:
             return task.trouble(
                 f"{asked.short()} -> not repeated: you already did exactly this on this screen. "
@@ -167,6 +171,11 @@ class Executor(OnScreen, Switching):
         if verdict.level == safety.BLOCK:
             self.events.emit("say", text=f"I did not do that: {verdict.reason}.")
             return task.trouble(f"{action.short()} -> blocked for safety: {verdict.reason}")
+        if verdict.level == safety.CONFIRM and reading.forgotten(task, what, snap):
+            return task.trouble(
+                f"{asked.short()} -> not repeated: you have just done exactly this, the user said yes to it and it worked. "
+                'Write {"do":"done"} if that completes the order. Only if it has to happen twice, write it again'
+            )
 
         target = context.target or (context.focused if action.do in _KEYBOARD else None)
         caption = _caption(action, target)
@@ -195,9 +204,14 @@ class Executor(OnScreen, Switching):
             result = await self.worker.run(self._act, task, action, context, timeout=120)
         task.trace.mark("first_action")
         task.tried.add(attempt)
+        task.fresh.append(attempt)
+        confirmed = verdict.level == safety.CONFIRM
+        task.just_approved = reading.Approved(what, task.turns, reading.frame(snap)) if confirmed else None
         task.painted += action.do == "paint"
         if action.do == "click_at" and self._before and spot:
             task.clicked = self._before, spot
+        if action.do == "click" and target:
+            task.clicked_last = task.turns, target
         if action.do in {"click", "click_at"}:  # shown once it has really happened
             self.events.pointer(spot, action.how)
         elif action.do == "drag":
@@ -228,6 +242,8 @@ class Executor(OnScreen, Switching):
             if action.do in {"click", "set"} and not target.enabled:
                 return f"element {action.id} is {target.describe()}, and it is disabled"
             if action.do == "set" and "set" not in target.actions:
+                if target.role == "edit":
+                    return f"{target.describe()} is read-only: the app fills it in. Press what makes it change"
                 return f"element {action.id} is {target.describe()}, not a text field. Check the id"
         elif action.do in {"click_at", "drag", "paint"}:
             point = aim.to_screen(task, action.x, action.y, self.convention)

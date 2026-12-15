@@ -42,7 +42,7 @@ $new = Add Button 'New game' 16 300 110 32 'New game'
 $cells = @()
 $clear = { foreach ($b in $script:cells) { $b.Text = '-'; $b.AccessibleDescription = 'empty' } }
 $script:mode = ''  # '' (plain board), 'targets' or 'next': set by the Start buttons below
-$new.Add_Click({ & $clear; $state.games += 1; $state.moves = @(); $state.move_ms = @(); $script:mode = ''; $status.Text = 'New game: X to move'; Save })
+$new.Add_Click({ & $clear; $startNext.Visible = $true; $state.games += 1; $state.moves = @(); $state.move_ms = @(); $script:mode = ''; $status.Text = 'New game: X to move'; Save })
 $names = 'Top left', 'Top centre', 'Top right', 'Middle left', 'Centre', 'Middle right', 'Bottom left', 'Bottom centre', 'Bottom right'
 for ($i = 0; $i -lt 9; $i++) {
   $b = Add Button $names[$i] (150 + 64 * ($i % 3)) (300 + 64 * [math]::Floor($i / 3)) 60 60 '-'
@@ -68,7 +68,8 @@ $tgt = Add TextBox 'Target' 16 420 130 26 ''; $tgt.ReadOnly = $true; $tgt.TabSto
 $lastTgt = Add TextBox 'Last target' 16 456 130 26 ''; $lastTgt.ReadOnly = $true; $lastTgt.TabStop = $false
 # Count changes on every hit or press, so no two screens look the same to a model that checks for repeats
 $count = Add TextBox 'Count' 16 488 130 24 '0'; $count.ReadOnly = $true; $count.TabStop = $false
-function Show-Target { $tgt.Text = [string]$state.target; $lastTgt.Text = [string]$state.last_target; $count.Text = [string]$state.targets_hit }
+# Start next belongs to the other game and is hidden until this one ends. Small models took "keep going" to mean that button.
+function Show-Target { $startNext.Visible = $script:mode -ne 'targets' -or $state.target -eq 'Finished'; $tgt.Text = [string]$state.target; $lastTgt.Text = [string]$state.last_target; $count.Text = [string]$state.targets_hit }
 function Press-Target([string]$name) {
   if ($name -eq $state.target) {
     $state.targets_hit += 1; $state.target_ms += [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()

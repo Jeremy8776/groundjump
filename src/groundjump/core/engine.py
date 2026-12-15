@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from ..commands.base import CommandRegistry
 from ..models.base import Model, ModelError, ReplyCut, Request
 from ..platform.base import Platform, PlatformError
-from . import fastpath
+from . import fastpath, reading
 from .actions import PASSIVE, Action, ActionError
 from .asking import build, wants_picture
 from .elements import Snapshot, clip
@@ -289,6 +289,7 @@ class Engine:
             if task.troubles >= self.config.max_troubles:
                 raise ModelError("I got stuck, so I stopped. Last step: " + task.history[-1].lstrip("- "))
             task.turns += 1
+            task.reported, task.fresh = [], []
             task.moved = task.by_sight = task.touched = False
             tried = len(task.tried)
             outcome, snap = await self._think(task, look)
@@ -297,6 +298,7 @@ class Engine:
             if outcome is Outcome.DONE and not task.inbox:
                 return task.closing or "Done."
             steps, old = len(task.tried), snap.signature()
+            task.before = snap if task.touched else None
             # a paid model is never asked on a screen that may still change: a dropped request costs money
             if task.touched:
                 look = await self.settler.look(task, snap, speculate=not self.model.caps.paid)
@@ -311,6 +313,8 @@ class Engine:
                 task.idle = 0
             if steps > tried and snap.signature() == old and not task.by_sight:  # else the new picture shows it
                 task.note("after that, nothing in the list of elements changed")
+            if snap.signature() != old:
+                task.worked()
 
     async def _order(self, task: Task, text: str, snap: Snapshot) -> tuple[Outcome, Snapshot]:
         """Try the fast path, step by step. Whatever it cannot do becomes a goal for the model."""
@@ -342,10 +346,10 @@ class Engine:
 
     async def _perform(self, task: Task, action: Action, snap: Snapshot) -> Outcome:
         if touches := action.do not in PASSIVE:
-            task.touched = True
             await self.settler.watch()  # from here on, a change on screen is a sign that this action shows
         outcome = await self.executor.perform(task, action, snap)
         if touches:
+            task.touched = True  # only now, so that an action can tell whether a line before it did something
             task.trace.acted()
         return outcome
 
@@ -373,6 +377,7 @@ class Engine:
         snap = look.snap
         task.trace.used("model")
         self.events.status("thinking", task.goals[-1], yours=True)
+        reading.report(task, snap)
         request = await build(task, snap, self.model.caps, self._system(self.model), self.worker, self.shown, list(self._earlier))
         task.trace.step(f"turn{'+picture' if request.picture else ''}")
         task.trace.requested()

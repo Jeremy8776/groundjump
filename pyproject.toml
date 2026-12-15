@@ -47,9 +47,10 @@ testpaths = ["tests"]
 markers = [
   "desktop: opens the Groundjump test window on the real Windows desktop",
   "localmodel: calls a model on this machine through Ollama",
+  "linuxdesktop: opens a GTK test window on a Linux X11 desktop with AT-SPI",
 ]
 # faulthandler prints COM errors that comtypes handles as if they were crashes
-addopts = "-p no:faulthandler -m 'not desktop and not localmodel'"
+addopts = "-p no:faulthandler -m 'not desktop and not localmodel and not linuxdesktop'"
 
 [tool.ruff]
 line-length = 110

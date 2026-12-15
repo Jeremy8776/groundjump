@@ -16,6 +16,7 @@ from .actions import Action
 from .elements import Snapshot, Window, quote
 from .events import Events
 from .matching import normalise
+from .reading import MAX_READ
 from .screens import Screen, title
 from .surface import SCREEN, moves_windows
 from .task import Outcome, Task
@@ -24,7 +25,6 @@ from .worker import Worker
 if TYPE_CHECKING:
     from collections.abc import Awaitable
 
-MAX_READ = 4000
 
 
 class Switching:

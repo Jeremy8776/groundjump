@@ -12,11 +12,13 @@ from typing import TYPE_CHECKING
 
 from ..models.base import Picture
 from .cancel import CancelToken
-from .elements import Rect
+from .elements import Element, Rect
 from .latency import Trace
 
 if TYPE_CHECKING:
     from ..platform.base import Shot
+    from .elements import Snapshot
+    from .reading import Approved, Reading
 
 
 class Outcome(Enum):
@@ -52,8 +54,15 @@ class Task:
     heard_at: float = field(default_factory=time.monotonic)  # when the user last told us something
     touched: bool = False  # this turn did something that the screen may show
     by_sight: bool = False  # this turn worked on what only a picture shows
+    clicked_last: tuple[int, Element] | None = None  # the turn of the last click on an element, and which one
+    reading: Reading | None = None  # a read that the next turn answers, see reading.py
+    before: Snapshot | None = None  # what the last turn was shown, when it did something
+    reported: list[str] = field(default_factory=list)  # the lines about its effect, see reading.report
+    just_approved: Approved | None = None  # the last thing done, if the user had to say yes to it
     painted: int = 0  # lines drawn inside an app
     painted_seen: int = 0  # how many of them are in the picture
+    fresh: list[tuple[str, int]] = field(default_factory=list)  # those of `tried` from this turn
+    forgiven: set[tuple[str, int]] = field(default_factory=set)  # see `worked`
     tried: set[tuple[str, int]] = field(default_factory=set)  # (what was done, screen it was done on)
 
     def __post_init__(self) -> None:
@@ -66,8 +75,15 @@ class Task:
         self.redirected.set()
 
     def ready_for_orders(self) -> None:
+        self.just_approved = None
         self.redirected.clear()
         self.action_token = CancelToken(self.stop_token)
+
+    def worked(self) -> None:
+        """This turn changed the screen. When the app comes back to the screen before it, the same step is the right
+        one again: a game starts over, a list is sorted back. Once, because after that it is going in circles."""
+        self.tried -= set(self.fresh) - self.forgiven
+        self.forgiven |= set(self.fresh)
 
     def note(self, text: str) -> None:
         self.history.append("- " + text)

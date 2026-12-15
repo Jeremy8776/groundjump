@@ -35,6 +35,7 @@ _ROLE_WORDS = {
     "option": {"radiobutton", "listitem", "menuitem"},
 }
 _LEADING = re.compile(r"^(?:the|a|an|on|my|this|that)\s+")
+_WRITTEN = re.compile(r'^\s*([a-z]+) "(.+?)"(?: = "(.*)")?\s*$')
 
 
 def normalise(text: str) -> str:
@@ -67,8 +68,19 @@ def score(query: str, name: str) -> float:
     return ratio * 0.95 if ratio >= 0.84 else 0.0
 
 
+def written(text: str) -> tuple[str, str, str | None] | None:
+    """Role, name and value, when a model copies an element the way the history shows it: `button "Centre"`. Taken
+    as plain words, "button centre" is close enough to "Bottom centre" to press that one instead."""
+    match = _WRITTEN.match(text)
+    return (match[1], match[2], match[3]) if match else None
+
+
 def find(query: str, elements: Iterable[Element], *, need: str = "click") -> tuple[Element | None, float]:
     """Best unique match. `need` is "click", "set" or "see". Score is 0.0 when nothing is clear."""
+    exact = written(query)
+    if exact:
+        query = exact[1]
+        elements = [e for e in elements if e.role == exact[0]]
     spoken = normalise(query)
     while (shorter := _LEADING.sub("", spoken)) != spoken:
         spoken = shorter
@@ -76,6 +88,9 @@ def find(query: str, elements: Iterable[Element], *, need: str = "click") -> tup
     head, _, last = spoken.rpartition(" ")
     if head and last in _ROLE_WORDS:
         variants.append((head, _ROLE_WORDS[last], 0.01))
+    first, _, rest = spoken.partition(" ")
+    if rest and first in _ROLE_WORDS:
+        variants.append((rest, _ROLE_WORDS[first], 0.01))
 
     scored: list[tuple[float, Element]] = []
     for element in elements:

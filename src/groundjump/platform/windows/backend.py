@@ -352,10 +352,20 @@ class WindowsPlatform(Platform):
         keyboard.click(x, y, how, cancel, self._guard(hwnd), still_there)
 
     def drag(self, x: int, y: int, to_x: int, to_y: int, cancel: CancelToken) -> None:
-        keyboard.drag(x, y, to_x, to_y, cancel, self._guard(self._bring_to_front()))
+        hwnd = self._bring_to_front()
+        self._uncovered(hwnd, (x, y))
+        keyboard.drag(x, y, to_x, to_y, cancel, self._guard(hwnd))
 
     def paint(self, strokes: list[list[tuple[int, int]]], cancel: CancelToken) -> None:
-        keyboard.paint(strokes, cancel, self._guard(self._bring_to_front()))
+        hwnd = self._bring_to_front()
+        self._uncovered(hwnd, *(stroke[0] for stroke in strokes if stroke))
+        keyboard.paint(strokes, cancel, self._guard(hwnd))
+
+    def _uncovered(self, hwnd: int, *places: tuple[int, int]) -> None:
+        """Where the button goes down, a window that stays on top may lie over the one in front."""
+        pid = win32.pid_of(hwnd)
+        if any(win32.pid_of(win32.window_at(x, y)) != pid for x, y in places):
+            raise PlatformError("another window lies over that place, so I did not touch it")
 
     # ----------------------------------------------------------------- apps
 
