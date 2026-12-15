@@ -273,7 +273,7 @@ On every system:
 |---|---|
 | Ollama | Tested with real models |
 | OpenAI, Anthropic, Gemini, LM Studio, vLLM | Tested against a simulated server only, never the real service |
-| Speech recognition and the name | Tested with a computer voice, never with a real person |
+| Speech recognition and the name | Tested with computer voices. By hand with one person and one headset, for the name only |
 | Choosing and opening a microphone | By hand on Windows with three real microphones. Two gave sound, one opened but stayed silent, and Slipstream warns about that |
 | MCP | Tested with a small real server |
 
