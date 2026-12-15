@@ -167,7 +167,8 @@ def click(x: int, y: int, how: str, cancel: CancelToken, guard: Guard, aim: Guar
     before = pointer()
     try:
         _move(x, y)
-        cancel.sleep(HOVER)
+        time.sleep(HOVER)  # exact. `cancel.sleep` takes 30 ms for 20, measured
+        cancel.check()
         guard()
         aim()
         _move(x, y)
