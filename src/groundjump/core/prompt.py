@@ -42,7 +42,7 @@ _DRAWING = """\
 """
 _PAINTING = """\
 {"do":"paint","id":7,"path":"M100 100 L900 100"}  draw INSIDE the app in front, with the tool that is selected there: the mouse really follows the path over the canvas, which is element 7. The canvas is 1000 wide, whatever its size, and everything stays in it
-  First click a pencil or brush, then a colour, then draw everything in that colour, then the next colour. "paint" only draws lines: to fill a shape, click the app's fill tool and then click_at inside the shape
+  First click a pencil or brush, then a colour, then draw everything in that colour, then the next colour. "paint" only draws lines: to fill a shape, click the app's fill tool and then click_at inside the shape. Keep every path short, at most about 40 points: nothing is drawn until its line is complete, so several short ones show sooner than one long one
 """
 _PAINT_SEEN = """\
 {"do":"paint","x":10,"y":20,"to_x":900,"to_y":800,"path":"M100 100 L900 100"}  the same when the canvas is not in the list: x, y, to_x and to_y are its corners in the picture

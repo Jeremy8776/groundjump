@@ -55,6 +55,29 @@ async def test_a_model_going_in_circles_is_stopped():
         assert rig.done == ["click Bold"]
 
 
+async def test_a_reply_that_never_ends_is_cut_off():
+    """One drawing as an endless line kept a real user waiting, with nothing to see."""
+    endless = '{"do":"paint","id":7,"path":"M0 0' + " L10 10 L20 20" * 50_000
+    async with Rig([endless, say({"do": "done", "text": "Ready"})], chunk=500) as rig:
+        assert (await rig.order("make it heavy"))["text"] == "Ready"
+        assert "too long" in rig.model.requests[1].user and rig.model.closed_early == 1
+        assert len(rig.engine.last_trace.stages["model_reply"]) == 2
+
+
+async def test_a_model_that_falls_silent_is_given_up():
+    async with Rig([EMAIL], delay=5) as rig:
+        rig.engine.config.first_text_s = 0.05
+        result = await rig.order("write to Andrew about lunch")
+        assert not result["ok"] and "stopped answering" in result["text"]
+        assert not rig.engine.busy
+
+
+async def test_a_model_that_falls_silent_in_the_middle_is_given_up():
+    async with Rig([EMAIL], delay=0.2) as rig:
+        rig.engine.config.next_text_s = 0.05
+        assert "stopped answering" in (await rig.order("write to Andrew about lunch"))["text"]
+
+
 async def test_waiting_for_nothing_is_stopped_soon():
     """Once the test window was closed and the model waited for it 25 times."""
     async with Rig([say({"do": "wait", "ms": 1})] * 30) as rig:

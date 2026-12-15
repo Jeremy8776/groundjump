@@ -35,6 +35,8 @@ from .worker import Worker
 
 log = logging.getLogger("groundjump")
 _END = object()
+_CUT = object()  # the reply went far over its limit
+CHARS_PER_TOKEN = 5  # generous, so that only a reply far over its limit is cut
 IDLE_TURNS = 3  # in a row. Enough for something slow to load
 WARM_SECONDS = 6.0  # how old an early look at the screen may be
 
@@ -44,6 +46,8 @@ class EngineConfig:
     careful: bool = False  # show each step and look again after it
     max_turns: int = 30
     max_troubles: int = 4
+    first_text_s: float = 180  # a local model may still have to load
+    next_text_s: float = 30  # once it is writing, a longer silence means that it hangs
     settle_change_ms: int = 250  # how long to wait for a first sign of change
     settle_limit_ms: int = 1500  # how long to wait for the screen to stop changing
     settle_step_ms: int = 40
@@ -315,6 +319,8 @@ class Engine:
                     return Outcome.LOOK
                 if item is _END:
                     break
+                if item is _CUT:
+                    return task.trouble("your reply was far too long and was cut off. Draw with fewer points, in several short lines")
                 if isinstance(item, Exception):
                     if not isinstance(item, ActionError):
                         raise item
@@ -351,9 +357,19 @@ class Engine:
         assert self.model
         parser, started = ActionStream(), trace.now_ms()
         first_text = first_action = False
+        # Not every provider keeps to max_tokens, and one endless line looks like a freeze: nothing is done until it ends.
+        left = request.max_tokens * CHARS_PER_TOKEN
         try:
             async with contextlib.aclosing(self.model.stream(request)) as chunks:
-                async for chunk in chunks:
+                while left > 0:
+                    try:
+                        async with asyncio.timeout(self.config.next_text_s if first_text else self.config.first_text_s):
+                            chunk = await anext(chunks, None)
+                    except TimeoutError as exc:
+                        raise ModelError("The model stopped answering, so I stopped. Please try again.") from exc
+                    if chunk is None:
+                        break
+                    left -= len(chunk)
                     if not first_text:
                         first_text = True
                         trace.add("model_first_token", trace.now_ms() - started)
@@ -362,9 +378,11 @@ class Engine:
                             first_action = True
                             trace.add("model_first_action", trace.now_ms() - started)
                         queue.put_nowait(item)
-            queue.put_nowait(_END)
+            queue.put_nowait(_END if left > 0 else _CUT)
         except Exception as exc:  # noqa: BLE001  (handed to the consumer, which raises it)
             queue.put_nowait(exc)
+        finally:
+            trace.add("model_reply", trace.now_ms() - started)
 
     def _system(self, model: Model) -> str:
         caps = self.platform.caps
