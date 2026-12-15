@@ -117,7 +117,7 @@ async def test_the_rest_of_a_sentence_joins_the_order_it_belongs_to():
         loop = asyncio.get_running_loop()
         voice = VoiceControl(Config(), rig.engine, rig.engine.events, loop.call_soon_threadsafe, Hears())
         voice._heard("Could you", 1)
-        assert not rig.engine.busy and "listening" in rig.of("say")[-1]["text"]
+        assert not rig.engine.busy and rig.of("say")[-1]["text"] == "Yes?"
         voice._heard("Format this text.", 1)
         await rig.until(lambda: rig.model.requests)
         voice._heard("using Markdown", 1)

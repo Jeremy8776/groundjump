@@ -52,6 +52,7 @@ class Overlay:
         self.state, self.text = "idle", ""
         self.listening, self.name = "", ""  # "open", "muted", or "" without an open microphone
         self.message, self.message_until = "", 0.0
+        self.message_yours = self.text_yours = False  # the user's own words, which look different
         self.hint_until = 0.0  # how long the bubble tells which keys there are
         self.highlight: tuple[list[int], str, float] | None = None
         self.labels: list[tuple[list[int], str, float]] = []
@@ -62,6 +63,8 @@ class Overlay:
 
         self.root = tk.Tk()
         self.root.withdraw()
+        if native.WINDOWS:
+            native.cloak_helpers(self.root)
         self.scale = max(self.root.winfo_fpixels("1i") / 96, 1.0)
         self.desktop = self.left, self.top, width, height = self._desktop()
         self.window = tk.Toplevel(self.root, bg=KEY)
@@ -176,7 +179,8 @@ class Overlay:
             return
         mood, title, detail = self._words()
         card, hint = self.bubble.card, time.monotonic() < self.hint_until
-        self.bubble.say(mood, speech(mood, title, detail, message=bool(self.message), hint=hint, card=card))
+        yours = self.message_yours if self.message else self.text_yours
+        self.bubble.say(mood, speech(mood, title, detail, message=bool(self.message), hint=hint, card=card, yours=yours))
         self.bubble.avoid = [tuple(rect) for rect, _, _ in self.labels] + self.note_boxes
         if self.highlight:
             self.bubble.avoid.append(tuple(self.highlight[0]))
@@ -205,16 +209,20 @@ class Overlay:
     def handle(self, event: dict[str, Any]) -> None:
         kind, now = event.get("type"), time.monotonic()
         if kind == "status":
-            self.state, self.text = event["state"], event.get("text", "")
+            self.state, self.text, self.text_yours = event["state"], event.get("text", ""), event.get("yours", False)
+            if self.state in {"acting", "confirm", "asking"}:
+                self._answered()
             if self.text and self.text == self.card.text:
                 self.text = ""  # the card says it already
             elif self.state in {"stopped", "error", "idle"} and self.text:
-                self.message, self.message_until, self.text = self.text, now + MESSAGE_SECONDS, ""
+                self._tell(self.text)
+                self.text = ""
         elif kind == "highlight":
             self.highlight = (event["rect"], event["text"], now + HIGHLIGHT_SECONDS)
         elif kind == "label":
             self.labels.append((event["rect"], event["text"], now + event["seconds"]))
         elif kind == "card":
+            self._answered()
             if self.message == event["text"]:
                 self.message = ""
             self.card.show(event["text"], event["size"], event["seconds"], event["near"], 150 * self.scale, self.note_boxes)
@@ -232,10 +240,12 @@ class Overlay:
         elif kind == "say" and event["text"].strip() == self.card.text:
             pass
         elif kind in {"say", "heard", "hearing"}:
-            self.message, self.message_until = event["text"], now + MESSAGE_SECONDS
+            if kind == "heard":
+                self.card.hide()  # the last answer has been read: this is about something new
+            self._tell(event["text"], yours=kind != "say")
         elif kind == "ignored":
             if self.state == "idle":
-                self.message, self.message_until = event["text"], now + MESSAGE_SECONDS / 2
+                self._tell(event["text"], MESSAGE_SECONDS / 2)
         elif kind == "clear":
             self.highlight = None
             if self.pointer:
@@ -246,6 +256,14 @@ class Overlay:
             self.listening, self.name, self.hint_until = event["mode"], event["name"], now + HINT_SECONDS
         elif kind == "command_bar":
             self.bar.toggle()
+
+    def _tell(self, text: str, seconds: float = MESSAGE_SECONDS, *, yours: bool = False) -> None:
+        self.message, self.message_until, self.message_yours = text, time.monotonic() + seconds, yours
+
+    def _answered(self) -> None:
+        """Groundjump has something to show, so the user's own words make room at once."""
+        if self.message_yours:
+            self.message, self.message_yours = "", False
 
     def _ink(self, event: dict[str, Any]) -> None:
         if not self.sheet or not self.pointer or not self.bubble:

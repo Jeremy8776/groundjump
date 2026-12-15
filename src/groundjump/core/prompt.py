@@ -28,9 +28,9 @@ Actions:
 {"do":"wait","ms":500}  only when something is loading
 {"do":"text_size","to":"bigger"}  bigger or smaller: the size of your own words on the screen, in the bubble, for when the user finds them hard to read
 {"do":"label","id":7,"text":"..."}  draw a note next to an element, when the user wants to be shown something
-{"do":"say","text":"..."}  tell the user something. It is shown large on the screen, so use a few short lines at most
+{"do":"say","text":"..."}  tell the user something in the middle of a task. One short sentence. Never right before "done": put it in "done" instead
 {"do":"ask","text":"..."}  ask, only when you cannot continue without an answer
-{"do":"done","text":"..."}  the task is finished. Always the last line. If the user asked a question, "text" is the answer, also shown large
+{"do":"done","text":"..."}  the task is finished. Always the last line. If the user asked a question, "text" is the answer, shown large: the answer itself first, in as few words as it needs, usually under 15. Otherwise leave "text" out, unless something went wrong or the user cannot see the result
 """
 
 _DRAWING = """\

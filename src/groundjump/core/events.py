@@ -26,9 +26,10 @@ class Events:
             except Exception:  # noqa: BLE001
                 log.exception("event sink failed")
 
-    def status(self, state: str, text: str = "") -> None:
-        """state: idle, listening, thinking, acting, confirm, asking, stopped, error"""
-        self.emit("status", state=state, text=text)
+    def status(self, state: str, text: str = "", *, yours: bool = False) -> None:
+        """state: idle, listening, thinking, acting, confirm, asking, stopped, error.
+        `yours`: the text is what the user said, not something Groundjump has to say."""
+        self.emit("status", state=state, text=text, **({"yours": True} if yours else {}))
 
     def highlight(self, rect: Rect | None, text: str) -> None:
         if rect is not None:

@@ -40,7 +40,7 @@ class VoiceControl:
         self.open_mic = config.voice.listen == "open"
         self.attention = Attention(
             config.voice.name,
-            on_wake=lambda: soon(self._say, "Yes? I am listening."),
+            on_wake=lambda: soon(self._say, "Yes?"),
             on_ignored=lambda text: soon(self._ignored, text),
         )
         self.microphone = config.voice.microphone  # a name, or "" for the system default
@@ -231,7 +231,7 @@ class VoiceControl:
         self._spoken = True
         self.events.emit("heard", text=text)
         if only_an_opening(text) and self.engine.waiting_for != "question":
-            self._say("Yes? I am listening.")
+            self._say("Yes?")
             return
         now = time.monotonic()
         if self.engine.working and goes_on(text) and now < self._last_at + GOES_ON_SECONDS:

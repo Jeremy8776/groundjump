@@ -314,7 +314,7 @@ class Engine:
         """One model reply. Its actions run while the rest of the reply is still being written."""
         assert self.model
         task.trace.used("model")
-        self.events.status("thinking", task.goals[-1])
+        self.events.status("thinking", task.goals[-1], yours=True)
         request = await self._request(task, snap)
         task.trace.step(f"turn{'+picture' if request.picture else ''}")
         warm = self.model.caps.paid or time.monotonic() - self._answered_at < self.config.warm_for_s

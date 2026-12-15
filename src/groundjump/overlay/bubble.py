@@ -144,7 +144,7 @@ class Bubble:
             return
         if self._speech and abs(wide - size[0]) < 0.6 and abs(high - size[1]) < 0.6:
             wide, high = size
-        written = (now - self._new_since - 0.06) / self._page.writing_seconds if lively else 1.0
+        written = (now - self._new_since - 0.06) / self._page.writing_seconds if lively and not self._page.speech.yours else 1.0
         shape = round(wide), round(high), min(round(written, 3), 1.0), self._page
         box = speech_box(spot.middle, spot.side, (wide, high), self.scale)
         place = round(box[0]), round(box[1])

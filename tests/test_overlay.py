@@ -54,6 +54,51 @@ def test_one_bad_picture_does_not_stop_the_overlay(monkeypatch, tmp_path):
     assert len(again) == 2 and text.count("ValueError") == 1 and "screen" not in text
 
 
+def test_the_users_words_make_room_as_soon_as_there_is_something_to_show():
+    overlay = Overlay.__new__(Overlay)
+    overlay.message, overlay.message_yours = "", False
+    hidden = []
+    overlay.card = type("Card", (), {"text": "", "hide": lambda self: hidden.append(1), "show": lambda self, *_: None})()
+    overlay.scale, overlay.note_boxes = 1, []
+    for answer in (
+        {"type": "status", "state": "acting", "text": "Press New Game"},
+        {"type": "status", "state": "asking", "text": "Which Andrew?"},
+        {"type": "card", "text": "Paris", "size": 2, "seconds": 5, "near": None},
+    ):
+        overlay.handle({"type": "heard", "text": "new game"})
+        overlay.handle({"type": "status", "state": "thinking", "text": "new game", "yours": True})
+        assert (overlay.message, overlay.message_yours, overlay.text_yours) == ("new game", True, True)
+        overlay.handle(answer)
+        assert not overlay.message and not overlay.message_yours
+    assert len(hidden) == 3  # an older answer goes when a new order comes
+    overlay.handle({"type": "say", "text": "Yes?"})
+    overlay.handle({"type": "status", "state": "acting", "text": "Press New Game"})
+    assert overlay.message == "Yes?" and not overlay.message_yours
+
+
+@windows_only
+@pytest.mark.desktop
+def test_the_blank_windows_of_tk_are_never_drawn_even_when_something_shows_them():
+    import tkinter as tk
+
+    root = tk.Tk()
+    root.withdraw()
+    user32, cloaked = ctypes.windll.user32, wintypes.DWORD()
+    try:
+        native.cloak_helpers(root)
+        helpers = set(native._helpers) & set(native.own_windows())
+        assert len(helpers) == 2
+        for hwnd in helpers:
+            user32.ShowWindow(wintypes.HWND(hwnd), 4)  # without the focus
+            ctypes.windll.dwmapi.DwmGetWindowAttribute(wintypes.HWND(hwnd), 14, ctypes.byref(cloaked), 4)
+            assert user32.IsWindowVisible(wintypes.HWND(hwnd)) and cloaked.value
+        native.left_out(True)
+        assert not any(_left_out(hwnd) for hwnd in helpers)
+    finally:
+        native.left_out(False)
+        root.destroy()
+
+
 def test_quitting_does_not_wait_for_an_overlay_that_reads_nothing(client):
     while client._order({"type": "clear"}):
         pass
@@ -390,6 +435,10 @@ def test_letters_of_every_language_and_the_shape_are_drawn():
     assert image.getpixel((0, 0))[3] == 0 and image.getpixel((image.width // 2, 4))[3] > 200
     assert page.written(0.5)[0].getbbox()[2] < page.written(1)[0].getbbox()[2]
     page.picture((5, 3))  # while it grows
+    heard = Page(Speech("It is 30 degrees.", yours=True), (1920, 1040), 1)
+    answer = Page(Speech("It is 30 degrees."), (1920, 1040), 1)
+    middle = [one.picture(one.size).getpixel((int(one.size[0]) // 2, 4))[3] for one in (heard, answer)]
+    assert middle[0] < middle[1]  # fainter than what Groundjump says
     sizes = [Page(Speech("It is 30 degrees.", step=step), (1920, 1040), 1).size for step in range(7)]
     assert sizes == sorted(sizes)
     long = Page(Speech("word " * 400, step=6), (1080, 1860), 1)

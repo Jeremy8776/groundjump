@@ -34,6 +34,7 @@ class Speech:
     step: int | None = None
     calm: bool = False  # it has to be read, so it should stand still
     size: int = 2  # how large the user wants captions, 0 to 6
+    yours: bool = False  # the user's own words, shown so that they can see what was heard
 
 
 def words(
@@ -56,12 +57,15 @@ def words(
 
 
 def speech(
-    mood: str, title: str, detail: str, *, message: bool, hint: bool, card: tuple[str, int] | None
+    mood: str, title: str, detail: str, *, message: bool, hint: bool, card: tuple[str, int] | None, yours: bool = False
 ) -> Speech | None:
     """What the bubble itself shows. The droplet already tells the mood, so one line is enough for
-    most things, and nothing at all when there is nothing new. `hint`: the keys are still worth showing."""
+    most things, and nothing at all when there is nothing new. `hint`: the keys are still worth showing.
+    `yours`: `detail` is what the user said."""
     if mood == "confirm":
         return Speech(title, detail, calm=True)
+    if yours and message and detail:  # they are speaking now, so this goes before an older answer
+        return _quoted(detail)
     if mood == "asking":
         return Speech(detail or title, calm=True)
     if card:
@@ -70,7 +74,13 @@ def speech(
         return Speech(title, detail, calm=True) if hint and detail else None
     if mood in {"stopped", "error"} and not detail:
         return None
+    if yours and detail:
+        return _quoted(detail)
     return Speech(detail or title, calm=message and mood not in BUSY)
+
+
+def _quoted(text: str) -> Speech:
+    return Speech(f"\u201c{text}\u201d", yours=True)
 
 
 @dataclass(frozen=True)

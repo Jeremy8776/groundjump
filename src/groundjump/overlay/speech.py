@@ -20,6 +20,7 @@ if TYPE_CHECKING:
 BACK, INK, DIM, DOT = (14, 16, 21), (255, 255, 255), (168, 175, 187), (45, 212, 191)
 POINTS = (13, 17, 22, 29, 38, 50, 66)  # one per size of card the engine can ask for
 CAPTION = (9, 10, 11, 14, 18, 23, 30)  # the same for captions and questions
+YOURS, SOLID, FAINT = (205, 210, 218), 247, 205  # the user's own words: greyer, on a fainter shape without an edge
 MAX_TEXT = 1500
 _WRAP, _CALCULATE, _NO_PREFIX, _BREAK_WORDS = 0x10, 0x400, 0x800, 0x2000
 
@@ -34,14 +35,15 @@ class Page:
         small = CAPTION[min(max(speech.size, 0), len(CAPTION) - 1)]
         self.radius = round((20 if card else 17) * scale)
         room = screen[0] * 0.8 - 2 * self.pad[0], screen[1] * 0.9 - 2 * self.pad[1]
+        strong = not speech.yours  # thin letters, no edge and no pen: Groundjump is not the one who speaks
         step = min(max(speech.step or 0, 0), len(POINTS) - 1)
         text = speech.title if len(speech.title) <= MAX_TEXT else speech.title[:MAX_TEXT] + "…"
         while True:
             height = round((POINTS[step] if card else small) * 96 / 72 * scale)
             # a comfortable line at this size, so that larger text also gets a wider card
-            self._title = text_mask(text, height, True, round(min(height * 19, room[0])))
+            self._title = text_mask(text, height, strong, round(min(height * 19, room[0])))
             if self._title.height > room[1] * 0.5:  # a long answer: rather wide than tall
-                self._title = text_mask(text, height, True, round(min(height * 34, room[0])))
+                self._title = text_mask(text, height, strong, round(min(height * 34, room[0])))
             if step == 0 or (self._title.width <= room[0] and self._title.height <= room[1]):
                 break
             step -= 1
@@ -60,7 +62,7 @@ class Page:
     @property
     def writing_seconds(self) -> float:
         """Long enough to see it being written, too short to wait for."""
-        return min(0.12 + len(self.speech.title) / 160, 0.8)
+        return min(0.08 + len(self.speech.title) / 400, 0.35)
 
     def _measure(self) -> list[tuple[int, int, int]]:
         """Top, bottom and width of each line of the title."""
@@ -98,7 +100,7 @@ class Page:
         image = Image.new("RGBA", whole, (*BACK, 255))
         title, pen = self.written(part)
         at = round(self.pad[0]), round(self.pad[1])
-        image.paste(Image.new("RGBA", title.size, (*INK, 255)), at, title)
+        image.paste(Image.new("RGBA", title.size, (*(YOURS if self.speech.yours else INK), 255)), at, title)
         if pen:
             r = max(self._line * 0.17, 2)
             x, y = at[0] + pen[0] + r * 2, at[1] + pen[1]
@@ -107,12 +109,13 @@ class Page:
             low = at[0], at[1] + title.height + round(2 * self.scale)
             image.paste(Image.new("RGBA", self._detail.size, (*DIM, 255)), low, self._detail)
         line = max(round(self.scale), 1)  # a thin light edge, so it also shows on a dark background
-        if min(whole) > 4 * line + 2:
+        if min(whole) > 4 * line + 2 and not self.speech.yours:
             inner = Image.new("L", whole, 0)
             small = whole[0] - 2 * line, whole[1] - 2 * line
             inner.paste(rounded_mask(small, max(radius - line, 1)), (line, line))
             image.paste((62, 68, 80, 255), (0, 0), ImageChops.subtract(shape, inner))
-        image.putalpha(shape.point([n * 247 // 255 for n in range(256)]))
+        solid = FAINT if self.speech.yours else SOLID
+        image.putalpha(shape.point([n * solid // 255 for n in range(256)]))
         return image
 
 

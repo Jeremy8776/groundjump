@@ -34,20 +34,46 @@ def click_through(window: tk.Misc) -> None:
     user32.SetWindowLongW(hwnd, -20, style)
 
 
-def left_out(on: bool) -> None:
-    """Leave every window of this process out of captures, or put them back. They stay on the screen
-    itself all the time. Works from any thread. Returns when Windows has drawn the change."""
-    user32, me = ctypes.WinDLL("user32"), ctypes.windll.kernel32.GetCurrentProcessId()
+def own_windows() -> list[int]:
+    """Every top-level window of this process, hidden ones too. Works from any thread."""
+    user32, me, found = ctypes.WinDLL("user32"), ctypes.windll.kernel32.GetCurrentProcessId(), []
 
     @ctypes.WINFUNCTYPE(w.BOOL, w.HWND, w.LPARAM)
     def each(hwnd: int, _: int) -> bool:
         owner = w.DWORD()
         user32.GetWindowThreadProcessId(w.HWND(hwnd), ctypes.byref(owner))
         if owner.value == me:
-            user32.SetWindowDisplayAffinity(w.HWND(hwnd), 0x11 if on else 0)
+            found.append(hwnd)
         return True
 
     user32.EnumWindows(each, 0)
+    return found
+
+
+_helpers: set[int] = set()
+
+
+def cloak_helpers(root: tk.Misc) -> None:
+    """Tk keeps two blank windows for itself, "tk" and "TtkMonitorWindow". They are hidden, but have been
+    seen on a desktop all the same. Windows never draws a cloaked window, whoever shows it.
+    Call right after `root` is made, while these are the only ones."""
+    root.update_idletasks()
+    user32, on = ctypes.WinDLL("user32"), w.BOOL(True)
+    for hwnd in own_windows():
+        name = ctypes.create_unicode_buffer(64)
+        user32.GetClassNameW(w.HWND(hwnd), name, 64)
+        if name.value in {"TkTopLevel", "TtkMonitorClass"}:
+            _helpers.add(hwnd)
+            ctypes.windll.dwmapi.DwmSetWindowAttribute(w.HWND(hwnd), 13, ctypes.byref(on), 4)
+
+
+def left_out(on: bool) -> None:
+    """Leave every window of this process out of captures, or put them back. They stay on the screen
+    itself all the time. Works from any thread. Returns when Windows has drawn the change."""
+    user32 = ctypes.WinDLL("user32")
+    for hwnd in own_windows():
+        if hwnd not in _helpers:
+            user32.SetWindowDisplayAffinity(w.HWND(hwnd), 0x11 if on else 0)
     if on:
         ctypes.windll.dwmapi.DwmFlush()
 

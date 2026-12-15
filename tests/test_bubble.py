@@ -185,9 +185,9 @@ def test_a_moving_droplet_has_a_tail_behind_it():
 KEYS = {"talk": "f9", "approve": "ctrl+alt+y", "deny": "ctrl+alt+n"}
 
 
-def said(state, text="", message="", *, listening="open", hint=False, card=None):
+def said(state, text="", message="", *, listening="open", hint=False, card=None, yours=False):
     mood, title, detail = words(state, text, message, listening, "groundjump", KEYS)
-    return mood, speech(mood, title, detail, message=bool(message), hint=hint, card=card)
+    return mood, speech(mood, title, detail, message=bool(message), hint=hint, card=card, yours=yours)
 
 
 def test_it_says_nothing_when_there_is_nothing_new():
@@ -205,3 +205,13 @@ def test_captions_go_along_but_questions_and_answers_stand_still():
     assert said("asking", "Which Andrew?")[1] == Speech("Which Andrew?", calm=True)
     assert said("thinking", card=("It is 30 degrees.", 4))[1] == Speech("It is 30 degrees.", step=4, calm=True)
     assert said("idle", message="Stopped.")[1] == Speech("Stopped.", calm=True)
+
+
+def test_the_users_own_words_do_not_look_like_an_answer():
+    mine = Speech("\u201cscroll down\u201d", yours=True)
+    assert said("thinking", "scroll down", yours=True)[1] == mine
+    card = ("It is 30 degrees.", 2)
+    assert said("idle", message="scroll down", card=card, yours=True)[1] == mine  # speaking now, over an old answer
+    assert said("thinking", "scroll down", card=card, yours=True)[1].step == 2
+    assert said("confirm", "OK to press Send?", "press send", yours=True)[1].title == "OK to press Send?"
+    assert said("thinking", yours=True)[1] == Speech("Thinking")  # nothing was said
