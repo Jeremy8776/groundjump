@@ -10,7 +10,7 @@ import ctypes
 import sys
 import tkinter as tk
 from ctypes import wintypes as w
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 if TYPE_CHECKING:
     from PIL.Image import Image
@@ -90,13 +90,39 @@ class _Blend(ctypes.Structure):
     _fields_ = [("op", ctypes.c_byte), ("flags", ctypes.c_byte), ("alpha", ctypes.c_ubyte), ("format", ctypes.c_byte)]
 
 
+class Cursor(NamedTuple):
+    x: int
+    y: int
+    shown: bool  # games, videos and typing hide it
+    held: bool  # a button is down, so the user is dragging or selecting
+
+
+class _CursorInfo(ctypes.Structure):
+    _fields_ = [("size", w.DWORD), ("flags", w.DWORD), ("cursor", w.HANDLE), ("at", w.POINT)]
+
+
+def cursor() -> Cursor | None:
+    """The user's mouse, or None while Windows keeps it to itself, as on the lock screen."""
+    info, user32 = _CursorInfo(size=ctypes.sizeof(_CursorInfo)), ctypes.windll.user32
+    if not user32.GetCursorInfo(ctypes.byref(info)):
+        return None
+    held = any(user32.GetAsyncKeyState(button) & 0x8000 for button in (1, 2, 4))
+    return Cursor(info.at.x, info.at.y, info.flags == 1, held)
+
+
+def animations_on() -> bool:
+    """Whether the user wants animations: "Animation effects" in the accessibility settings of Windows."""
+    on = w.BOOL(True)
+    ctypes.windll.user32.SystemParametersInfoW(0x1042, 0, ctypes.byref(on), 0)
+    return bool(on.value)
+
+
 class Sprite:
     """A small window that shows a picture with soft edges. Moving it redraws nothing else.
 
     The big overlay window cannot do this: there, one colour is transparent, so edges are jagged."""
 
-    def __init__(self, root: tk.Misc, size: int) -> None:
-        self.size = size
+    def __init__(self, root: tk.Misc) -> None:
         self.window = tk.Toplevel(root)
         self.window.withdraw()
         self.window.overrideredirect(True)
@@ -107,26 +133,54 @@ class Sprite:
         for call in (self._gdi.CreateCompatibleDC, self._gdi.CreateDIBSection, self._gdi.SelectObject):
             call.restype = ctypes.c_void_p
         self._gdi.SelectObject.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+        self._gdi.DeleteObject.argtypes = [ctypes.c_void_p]
         self._dc = ctypes.c_void_p(self._gdi.CreateCompatibleDC(None))
+        self._own: tuple[Any, Any, tuple[int, int]] | None = None  # bitmap, its memory and its size
         self._shown = False
 
-    def load(self, image: Image) -> Any:
-        """Hand a picture of size x size to Windows. Kept until the process ends."""
+    def load(self, image: Image) -> tuple[Any, tuple[int, int]]:
+        """Hand a picture to Windows, to show again and again. Kept until the process ends."""
+        bitmap, bits = self._bitmap(image.size)
+        self._fill(bits, image)
+        return bitmap, image.size
+
+    def draw(self, image: Image, x: int, y: int, alpha: float = 1.0) -> None:
+        """Show a picture that is used once. Its memory is used again for the next one."""
+        if not self._own or self._own[2] != image.size:
+            before = self._own
+            self._own = (*self._bitmap(image.size), image.size)
+            if before:
+                self._gdi.SelectObject(self._dc, self._own[0])  # one in use cannot be deleted
+                self._gdi.DeleteObject(before[0])
+        self._fill(self._own[1], image)
+        self.show((self._own[0], image.size), x, y, alpha)
+
+    def move(self, x: int, y: int, alpha: float = 1.0) -> None:
+        """Show the last drawn picture somewhere else."""
+        if self._own:
+            self.show((self._own[0], self._own[2]), x, y, alpha)
+
+    def _bitmap(self, size: tuple[int, int]) -> tuple[Any, Any]:
+        info = _BitmapInfo(size=ctypes.sizeof(_BitmapInfo), width=size[0], height=-size[1], planes=1, bits=32)
+        bits = ctypes.c_void_p()
+        bitmap = self._gdi.CreateDIBSection(self._dc, ctypes.byref(info), 0, ctypes.byref(bits), None, 0)
+        if not bitmap:
+            raise MemoryError("Windows gave no room for a picture")
+        return ctypes.c_void_p(bitmap), bits
+
+    def _fill(self, bits: Any, image: Image) -> None:
         from PIL import Image as Pictures
         from PIL import ImageChops
 
         red, green, blue, alpha = image.convert("RGBA").split()
         solid = [ImageChops.multiply(band, alpha) for band in (blue, green, red)]
         data = Pictures.merge("RGBA", (*solid, alpha)).tobytes()  # blue first, which is what Windows wants
-        info = _BitmapInfo(size=ctypes.sizeof(_BitmapInfo), width=self.size, height=-self.size, planes=1, bits=32)
-        bits = ctypes.c_void_p()
-        bitmap = self._gdi.CreateDIBSection(self._dc, ctypes.byref(info), 0, ctypes.byref(bits), None, 0)
         ctypes.memmove(bits, data, len(data))
-        return ctypes.c_void_p(bitmap)
 
-    def show(self, bitmap: Any, x: int, y: int, alpha: float = 1.0) -> None:
+    def show(self, picture: tuple[Any, tuple[int, int]], x: int, y: int, alpha: float = 1.0) -> None:
+        bitmap, (wide, high) = picture
         self._gdi.SelectObject(self._dc, bitmap)
-        place, size, start = w.POINT(x, y), w.SIZE(self.size, self.size), w.POINT(0, 0)
+        place, size, start = w.POINT(x, y), w.SIZE(wide, high), w.POINT(0, 0)
         blend = _Blend(0, 0, round(255 * alpha), 1)
         self._user32.UpdateLayeredWindow(
             self.hwnd, None, ctypes.byref(place), ctypes.byref(size), self._dc, ctypes.byref(start), 0, ctypes.byref(blend), 2

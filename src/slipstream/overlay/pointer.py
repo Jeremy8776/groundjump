@@ -10,7 +10,7 @@ import time
 import tkinter as tk
 from typing import TYPE_CHECKING
 
-from .motion import Glide
+from .motion import Frame, Glide
 from .native import Sprite
 
 if TYPE_CHECKING:
@@ -26,21 +26,26 @@ class Pointer:
     def __init__(self, root: tk.Misc, scale: float, home: tuple[float, float]) -> None:
         self.half = round(_HALF * scale)
         self.glide = Glide(home)
-        self.sprite = Sprite(root, self.half * 2)
+        self.sprite = Sprite(root)
         self._plain = self.sprite.load(picture(self.half, scale))
         self._rings = [self.sprite.load(picture(self.half, scale, n / _RINGS)) for n in range(_RINGS)]
         self._last: object = None
 
     def go(self, x: int, y: int, act: str) -> None:
-        self.glide.go(x, y, act, time.monotonic())
+        self.glide.go(x, y, act, time.perf_counter())
 
     def rest(self) -> None:
-        self.glide.rest(time.monotonic())
+        self.glide.rest(time.perf_counter())
 
-    def tick(self) -> None:
-        frame = self.glide.at(time.monotonic())
-        if frame == self._last:
-            return
+    def tick(self, home: tuple[float, float]) -> Frame | None:
+        """`home` is where the bubble is now. Returns what was drawn."""
+        self.glide.home = home
+        frame = self.glide.at(time.perf_counter())
+        if frame != self._last:
+            self._draw(frame)
+        return frame
+
+    def _draw(self, frame: Frame | None) -> None:
         self._last = frame
         if frame is None:
             self.sprite.hide()

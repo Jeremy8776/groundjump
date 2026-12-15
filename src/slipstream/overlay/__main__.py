@@ -1,4 +1,6 @@
-"""The overlay: a status pill, highlights, notes with arrows, the pointer, the answer card and a command bar.
+"""The overlay: the bubble beside the cursor, the pointer, highlights, notes with arrows and a command box.
+
+On systems without the bubble, a status pill at the bottom of the screen and an answer card do its work.
 
 Runs as its own process, because Tk needs the main thread on macOS and because drawing must
 never delay an action. Events come in as JSON lines on stdin, typed orders go out as JSON
@@ -18,19 +20,16 @@ import tkinter as tk
 from typing import Any
 
 from . import native
+from .bubble import Bubble
 from .card import Card
+from .character import STATES, speech, words
 from .layout import Box, arrow, note_spot
 from .pointer import Pointer
 
 KEY = "#010203"  # this exact colour is transparent
 PILL, INK, DIM = "#16181d", "#f2f3f5", "#9aa0aa"
-STATES = {
-    "idle": ("#6b7280", "Ready"), "listening": ("#2dd4bf", "Listening"), "thinking": ("#fbbf24", "Thinking"),
-    "acting": ("#60a5fa", "Working"), "confirm": ("#fb923c", "Waiting for your yes"), "asking": ("#fb923c", "Question"),
-    "stopped": ("#9aa0aa", "Stopped"), "error": ("#f87171", "Problem"),
-}  # fmt: skip
 NOTE, NOTE_INK = "#facc15", "#1a1a1a"
-HIGHLIGHT_SECONDS, MESSAGE_SECONDS = 0.9, 6.0
+HIGHLIGHT_SECONDS, MESSAGE_SECONDS, HINT_SECONDS = 0.9, 6.0, 9.0
 
 
 def place(width: int, height: int, left: int, top: int) -> str:
@@ -40,15 +39,17 @@ def place(width: int, height: int, left: int, top: int) -> str:
 
 
 class Overlay:
-    def __init__(self) -> None:
+    def __init__(self, companion: bool = native.WINDOWS) -> None:
         self.inbox: queue.Queue[dict[str, Any] | None] = queue.Queue()
         self.keys: dict[str, str] = {}
         self.state, self.text = "idle", ""
         self.listening, self.name = "", ""  # "open", "muted", or "" without an open microphone
         self.message, self.message_until = "", 0.0
+        self.hint_until = 0.0  # how long the bubble tells which keys there are
         self.highlight: tuple[list[int], str, float] | None = None
         self.labels: list[tuple[list[int], str, float]] = []
         self.note_boxes: list[Box] = []  # where the notes were drawn
+        self.was_at_work = False  # the pointer, in the last picture
 
         self.root = tk.Tk()
         self.root.withdraw()
@@ -62,9 +63,9 @@ class Overlay:
         self.canvas.pack(fill="both", expand=True)
         self._make_click_through()
         self.bar = CommandBar(self)
-        self.card = Card(self.root, self.scale)
-        middle, low = self.root.winfo_screenwidth() / 2, self.root.winfo_screenheight() - 90 * self.scale
-        self.pointer = Pointer(self.root, self.scale, (middle, low)) if native.WINDOWS else None  # comes out of the pill
+        self.bubble = Bubble(self.root, self.scale) if companion else None
+        self.card: Bubble | Card = self.bubble or Card(self.root, self.scale)
+        self.pointer = Pointer(self.root, self.scale, self.bubble.middle) if self.bubble else None
         self.draw()
         threading.Thread(target=self._read, daemon=True).start()
         self.root.after(15, self._tick)
@@ -118,10 +119,28 @@ class Overlay:
             changed = True
         if changed:
             self.draw()
-        self.card.tick()
-        if self.pointer:
-            self.pointer.tick()
+        self._animate()
         self.root.after(15, self._tick)
+
+    def _animate(self) -> None:
+        if isinstance(self.card, Card):
+            self.card.tick()
+        if not self.bubble or not self.pointer:
+            return
+        mood, title, detail = self._words()
+        card, hint = self.bubble.card, time.monotonic() < self.hint_until
+        self.bubble.say(mood, speech(mood, title, detail, message=bool(self.message), hint=hint, card=card))
+        self.bubble.avoid = [tuple(rect) for rect, _, _ in self.labels] + self.note_boxes
+        if self.highlight:
+            self.bubble.avoid.append(tuple(self.highlight[0]))
+        at_work = self.pointer.tick(self.bubble.middle)
+        if self.was_at_work and not at_work:
+            self.bubble.character.gulp()
+        self.was_at_work = at_work is not None
+        self.bubble.tick((at_work.x, at_work.y) if at_work else None)
+
+    def _words(self) -> tuple[str, str, str]:
+        return words(self.state, self.text, self.message, self.listening, self.name, self.keys)
 
     def _expire(self) -> bool:
         now, before = time.monotonic(), (self.highlight, len(self.labels), self.message)
@@ -166,9 +185,9 @@ class Overlay:
             if self.pointer:
                 self.pointer.rest()
         elif kind == "keys":
-            self.keys = event["keys"]
+            self.keys, self.hint_until = event["keys"], now + HINT_SECONDS
         elif kind == "voice":
-            self.listening, self.name = event["mode"], event["name"]
+            self.listening, self.name, self.hint_until = event["mode"], event["name"], now + HINT_SECONDS
         elif kind == "command_bar":
             self.bar.toggle()
 
@@ -179,7 +198,8 @@ class Overlay:
         if self.highlight:
             self._box(self.highlight[0], STATES["confirm" if self.state == "confirm" else "acting"][0])
         self._notes()
-        self._pill()
+        if not self.bubble:
+            self._pill()
 
     def _box(self, rect: list[int], colour: str) -> None:
         x, y, pad = rect[0] - self.left, rect[1] - self.top, 3
@@ -218,20 +238,8 @@ class Overlay:
             self.canvas.create_line(line, smooth=True, arrow="last", arrowshape=head, width=4 * s + extra, fill=colour)
 
     def _pill(self) -> None:
-        colour, title = STATES.get(self.state, STATES["idle"])
-        detail = self.message or self.text
-        if self.state == "confirm":
-            title = self.text
-            spoken = f'"{self.name}, yes"' if self.listening == "open" else "yes"
-            detail = f"Say {spoken}, or {self.keys.get('approve', '')}.  No: {self.keys.get('deny', '')}"
-        elif self.state == "idle" and self.listening:
-            on, key = self.listening == "open", self.keys.get("talk", "").upper()
-            colour, title = STATES["listening"] if on else (STATES["idle"][0], "Microphone off")
-            hints = [f'Say "{self.name}" and then your order'] if on else []
-            hints += [f"{key}: microphone {'off' if on else 'on'}"] if key else []
-            detail = detail or "   ".join(hints)
-        elif self.state == "idle" and not detail:
-            detail = f"hold {self.keys['talk'].upper()} to talk" if self.keys.get("talk") else ""
+        mood, title, detail = self._words()
+        colour = STATES["listening" if mood == "idle" and self.listening else mood][0]
         s = self.scale
         centre = self.root.winfo_screenwidth() / 2 - self.left
         bottom = self.root.winfo_screenheight() - self.top - 70 * s
@@ -291,8 +299,11 @@ class CommandBar:
     def show(self) -> None:
         root, s = self.overlay.root, self.overlay.scale
         self.window.update_idletasks()
-        x = (root.winfo_screenwidth() - self.window.winfo_reqwidth()) // 2
-        self.window.geometry(f"+{x}+{int(root.winfo_screenheight() - 200 * s)}")
+        wide, high = self.window.winfo_reqwidth(), self.window.winfo_reqheight()
+        x, y = (root.winfo_screenwidth() - wide) / 2, root.winfo_screenheight() - 200 * s
+        if self.overlay.bubble:
+            x, y = self.overlay.bubble.beside((wide, high))
+        self.window.geometry(f"+{round(x)}+{round(y)}")
         self.window.deiconify()
         self.window.lift()
         self.window.focus_force()

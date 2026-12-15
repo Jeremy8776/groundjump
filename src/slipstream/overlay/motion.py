@@ -13,7 +13,7 @@ from dataclasses import dataclass
 MAX_LAG = 0.6
 RING_SECONDS = 0.38
 HOLD_SECONDS = 0.07  # stays this long after a click, so that the eye can connect the two
-REST_SECONDS, FADE_SECONDS = 1.2, 0.3
+REST_SECONDS, RETURN_SECONDS = 0.8, 0.42
 
 
 @dataclass
@@ -35,8 +35,8 @@ class Frame:
 
 class Glide:
     def __init__(self, home: tuple[float, float]) -> None:
-        self.home = home  # where it comes from when it was not on screen
-        self._at = home
+        self.home = home  # the bubble: it comes out of it and goes back in. May change at any time
+        self._at = self._drawn = home
         self._legs: deque[_Leg] = deque()
         self._shown = False
         self._started = 0.0  # when the current leg began
@@ -47,6 +47,8 @@ class Glide:
         """Visit a place, and show a click there when `act` says so."""
         if not self._shown:
             self._shown, self._at, self._rings = True, self.home, []
+        elif self._idle_from is not None and not self._legs:
+            self._at = self._drawn  # it may have been on its way home
         self._idle_from = None
         last = self._legs[-1] if self._legs else None
         if last and (last.x, last.y) == (x, y) and not last.act:
@@ -59,7 +61,7 @@ class Glide:
         self._legs.append(_Leg(x, y, act, now))
 
     def rest(self, now: float) -> None:
-        """The task has ended: finish the journey, then fade away."""
+        """The task has ended: finish the journey, then go home."""
         self._idle_from = now
 
     def at(self, now: float) -> Frame | None:
@@ -71,11 +73,15 @@ class Glide:
         ring = next(((now - start) / RING_SECONDS for start in reversed(self._rings) if start <= now), None)
         alpha = 1.0
         if self._idle_from is not None and not self._legs:
-            over = now - max(self._idle_from, self._started) - REST_SECONDS
-            if over >= FADE_SECONDS:
+            part = (now - max(self._idle_from, self._started) - REST_SECONDS) / RETURN_SECONDS
+            if part >= 1:
                 self._shown = False
                 return None
-            alpha = 1.0 - max(over, 0.0) / FADE_SECONDS
+            if part > 0:
+                far = part * part * (3 - 2 * part)
+                x, y = x + (self.home[0] - x) * far, y + (self.home[1] - y) * far
+                alpha = min((1 - part) / 0.3, 1.0)
+        self._drawn = x, y
         return Frame(round(x), round(y), ring, alpha)
 
     def _travel(self, now: float) -> tuple[float, float]:

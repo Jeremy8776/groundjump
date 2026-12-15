@@ -10,7 +10,7 @@ from slipstream.core.events import Events
 from slipstream.core.shown import GRACE_SECONDS, SIZES, START_SIZE, Shown
 from slipstream.core.takeover import MouseWatch, Takeover
 from slipstream.overlay.layout import arrow, card_spot, inside, note_spot, overlap
-from slipstream.overlay.motion import FADE_SECONDS, MAX_LAG, REST_SECONDS, Glide
+from slipstream.overlay.motion import MAX_LAG, REST_SECONDS, RETURN_SECONDS, Glide
 from slipstream.platform.mock import button
 
 
@@ -116,7 +116,7 @@ async def test_the_pointer_aims_at_the_part_that_can_be_seen():
         assert rig.of("pointer")[0]["at"] == [950, 110]
 
 
-def test_the_pointer_glides_then_clicks_then_fades():
+def test_the_pointer_glides_then_clicks_then_goes_home():
     glide = Glide((0, 0))
     assert glide.at(0) is None
     glide.go(-600, 300, "", 1.0)
@@ -127,10 +127,23 @@ def test_the_pointer_glides_then_clicks_then_fades():
     assert (there.x, there.y) == (-600, 300) and there.ring is not None
     glide.rest(1.3)
     assert glide.at(1.3 + REST_SECONDS / 2).alpha == 1 and glide.at(1.3 + REST_SECONDS / 2).ring is None
-    assert 0 < glide.at(1.3 + REST_SECONDS + FADE_SECONDS / 2).alpha < 1
+    glide.home = (400, 0)  # the bubble has moved meanwhile
+    back = glide.at(1.3 + REST_SECONDS + RETURN_SECONDS * 0.9)
+    assert 200 < back.x < 400 and 0 < back.alpha < 1
     assert glide.at(9) is None
     glide.go(50, 50, "", 10.0)
-    assert (glide.at(10.0).x, glide.at(10.0).y) == (0, 0)  # comes out of the pill again
+    assert (glide.at(10.0).x, glide.at(10.0).y) == (400, 0)  # comes out of the bubble again
+
+
+def test_a_new_order_turns_the_pointer_round_on_its_way_home():
+    glide = Glide((0, 0))
+    glide.go(1000, 0, "", 0.0)
+    glide.at(1.0)
+    glide.rest(1.0)
+    there = glide.at(1.0 + REST_SECONDS + RETURN_SECONDS / 2).x
+    assert 0 < there < 1000
+    glide.go(1000, 0, "left", 2.1)
+    assert abs(glide.at(2.1).x - there) < 5
 
 
 def test_a_click_where_it_already_is_shows_at_once():

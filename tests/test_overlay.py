@@ -53,8 +53,8 @@ def test_the_process_starts_covers_every_screen_and_ends():
         assert client.wait_ready(20)
         client({"type": "status", "state": "idle", "text": ""})
         time.sleep(0.3)
-        (hwnd,) = _windows_of(client.pids)  # the command bar is hidden until it is asked for
-        assert _rect(hwnd) == tuple(user32.GetSystemMetrics(n) for n in (76, 77, 78, 79))
+        whole = tuple(user32.GetSystemMetrics(n) for n in (76, 77, 78, 79))
+        (hwnd,) = [hwnd for hwnd in _windows_of(client.pids) if _rect(hwnd) == whole]
         style = user32.GetWindowLongW(wintypes.HWND(hwnd), -20)
         assert style & 0x20 and style & 0x8 and style & 0x08000000  # click-through, on top, never focused
         affinity = wintypes.DWORD()
@@ -81,7 +81,7 @@ def test_the_pill_highlight_and_label_are_really_drawn(monkeypatch, extra_left):
     width, height = metrics(0), metrics(1)
     monkeypatch.setattr(Overlay, "_desktop", lambda self: (-extra_left, 0, width + extra_left, height))
     monkeypatch.setattr(Overlay, "_read", lambda self: None)  # no stdin here
-    overlay = Overlay()
+    overlay = Overlay(companion=False)  # the pill is for systems without the bubble
     try:
         s = overlay.scale
         w, h = int(800 * s), int(300 * s)
@@ -113,46 +113,79 @@ def test_the_pill_highlight_and_label_are_really_drawn(monkeypatch, extra_left):
     assert (0x16, 0x18, 0x1D) in pill
 
 
+def _film(overlay, seconds, until=lambda: False):
+    """Let the overlay run, as its own loop would."""
+    end = time.monotonic() + seconds
+    while time.monotonic() < end and not until():
+        overlay.root.update()
+        time.sleep(0.005)
+
+
 @windows_only
 @pytest.mark.desktop
-def test_the_pointer_and_card_let_clicks_through_and_never_take_the_focus():
-    """On every screen there is, so also on one left of the main one."""
-    from slipstream.overlay.client import OverlayClient
+def test_the_bubble_is_beside_the_cursor_on_every_screen_and_never_in_the_way(monkeypatch):
+    """With a pretend cursor, because the real one is the user's."""
+    from slipstream.overlay import native
+    from slipstream.overlay.layout import inside, overlap
     from slipstream.platform.windows.layout import _monitors, _work_area
     from slipstream.platform.windows.win32 import foreground, make_dpi_aware, pid_of
 
     make_dpi_aware()
-    user32 = ctypes.windll.user32
+    user32, me = ctypes.windll.user32, {ctypes.windll.kernel32.GetCurrentProcessId()}
     user32.WindowFromPoint.restype = wintypes.HWND
-    client = OverlayClient(lambda text: None)
+    cursor = [0, 0]
+    monkeypatch.setattr(native, "cursor", lambda: native.Cursor(*cursor, True, False))
+    monkeypatch.setattr(Overlay, "_read", lambda self: None)
+    before = native.front()
+    overlay = Overlay()
     try:
-        assert client.wait_ready(20)
-        time.sleep(0.3)
-        (main,) = _windows_of(client.pids)
+        overlay.root.update()
+        native.give_back(before)
+        bubble = overlay.bubble
         for monitor in _monitors():
             area = _work_area(monitor)
-            x, y = area.x + area.w // 2, area.y + area.h // 3
-            near = [area.x, area.y, area.w, area.h]
-            client({"type": "card", "text": "It is 30 degrees.", "size": 2, "seconds": 9, "near": near})
-            client({"type": "pointer", "at": [x, y], "act": "left"})
-            time.sleep(0.9)
-            others = [hwnd for hwnd in _windows_of(client.pids) if hwnd != main]
-            assert len(others) == 2
-            pointer, card = sorted((_rect(hwnd) for hwnd in others), key=lambda r: r[2] != r[3])
-            assert (pointer[0] + pointer[2] // 2, pointer[1] + pointer[3] // 2) == (x, y)
-            assert area.x <= card[0] and card[0] + card[2] <= area.x + area.w
-            assert area.y <= card[1] and card[1] + card[3] <= area.y + area.h
-            for left, top, width, height in (pointer, card):
-                point = wintypes.POINT(left + width // 2, top + height // 2)
-                assert user32.WindowFromPoint(point) not in {main, *others}
-            for hwnd in others:
-                affinity = wintypes.DWORD()
-                user32.GetWindowDisplayAffinity(wintypes.HWND(hwnd), ctypes.byref(affinity))
-                assert affinity.value == 0x11
-            assert pid_of(foreground()) not in client.pids  # the user may switch windows meanwhile
-        client({"type": "hide"})
-        client({"type": "clear"})
-        time.sleep(2.2)
-        assert _windows_of(client.pids) == [main]
+            screen = (area.x, area.y, area.w, area.h)
+            for part in ((0.5, 0.3), (0.99, 0.99), (0.01, 0.5)):  # also where there is little room
+                cursor[:] = area.x + int(area.w * part[0]), area.y + int(area.h * part[1])
+                overlay.handle({"type": "card", "text": "It is 30 degrees.", "size": 2, "seconds": 9, "near": None})
+                overlay.handle({"type": "pointer", "at": [area.x + area.w // 2, area.y + 200], "act": "left"})
+                _film(overlay, 1.3)
+                words, body = _rect(bubble._words.hwnd.value), _rect(bubble._body.hwnd.value)
+                assert inside(words, screen) == words and not overlap(words, (*cursor, 1, 1))
+                off = body[0] + body[2] / 2 - cursor[0], body[1] + body[3] / 2 - cursor[1]
+                assert 30 * overlay.scale <= (off[0] ** 2 + off[1] ** 2) ** 0.5 <= 60 * overlay.scale
+                ours = _windows_of(me)
+                assert len(ours) == 4  # highlights, words, droplet, pointer
+                for left, top, width, height in (words, body):
+                    point = wintypes.POINT(left + width // 2, top + height // 2)
+                    assert user32.WindowFromPoint(point) not in ours
+                for hwnd in ours:
+                    affinity = wintypes.DWORD()
+                    user32.GetWindowDisplayAffinity(wintypes.HWND(hwnd), ctypes.byref(affinity))
+                    assert affinity.value == 0x11
+                assert pid_of(foreground()) not in me  # the user may switch windows meanwhile
+        overlay.handle({"type": "hide"})
+        overlay.handle({"type": "clear"})
+        _film(overlay, 2.5, lambda: len(_windows_of(me)) == 2)
+        assert len(_windows_of(me)) == 2  # the droplet stays, the rest is gone
     finally:
-        client.close()
+        overlay.root.destroy()
+
+
+@windows_only
+def test_letters_of_every_language_and_the_shape_are_drawn():
+    from slipstream.overlay.character import Look, Speech
+    from slipstream.overlay.droplet import HALF, picture
+    from slipstream.overlay.speech import Page
+
+    page = Page(Speech("It is 30 degrees. \u6771\u4eac", step=2), (1920, 1040), 1)
+    image = page.picture(page.size)
+    assert image.getpixel((0, 0))[3] == 0 and image.getpixel((image.width // 2, 4))[3] > 200
+    assert page.written(0.5)[0].getbbox()[2] < page.written(1)[0].getbbox()[2]
+    page.picture((5, 3))  # while it grows
+    sizes = [Page(Speech("It is 30 degrees.", step=step), (1920, 1040), 1).size for step in range(7)]
+    assert sizes == sorted(sizes)
+    long = Page(Speech("word " * 400, step=6), (1080, 1860), 1)
+    assert long.size[0] <= 1080 and long.size[1] <= 1860
+    drop = picture(Look(stretch=1.0, shift=(0.3, -0.9)), HALF, 1)
+    assert drop.getchannel("A").crop((0, 0, HALF * 2, 1)).getextrema()[1] < 20  # nothing is cut off
