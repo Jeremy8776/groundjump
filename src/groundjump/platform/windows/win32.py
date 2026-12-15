@@ -21,6 +21,8 @@ user32.GetWindow.restype = w.HWND
 user32.GetWindow.argtypes = [w.HWND, w.UINT]
 user32.GetAncestor.restype = w.HWND
 user32.GetAncestor.argtypes = [w.HWND, w.UINT]
+user32.WindowFromPoint.restype = w.HWND
+user32.WindowFromPoint.argtypes = [w.POINT]
 user32.GetLastActivePopup.restype = w.HWND
 user32.GetLastActivePopup.argtypes = [w.HWND]
 user32.GetWindowTextW.argtypes = [w.HWND, w.LPWSTR, ctypes.c_int]
@@ -63,6 +65,11 @@ def root(hwnd: int) -> int:
     return user32.GetAncestor(hwnd, GA_ROOT) or hwnd
 
 
+def window_at(x: int, y: int) -> int:
+    """The top-level window that a click at this point would reach."""
+    return root(user32.WindowFromPoint(w.POINT(x, y)) or 0)
+
+
 def owner(hwnd: int) -> int:
     return user32.GetWindow(hwnd, GW_OWNER) or 0
 
@@ -93,10 +100,20 @@ def frame_of(hwnd: int) -> Rect:
     return Rect(box.left, box.top, box.right - box.left, box.bottom - box.top)
 
 
+def desktop_box() -> tuple[int, int, int, int]:
+    """Left, top, width and height of all screens together."""
+    left, top, width, height = (user32.GetSystemMetrics(i) for i in (76, 77, 78, 79))
+    return left, top, width, height
+
+
+def desktop() -> Rect:
+    return Rect(*desktop_box())
+
+
 def rect_of(hwnd: int) -> Rect:
     """The visible frame, cut to the desktop."""
     box = frame_of(hwnd)
-    left, top, width, height = (user32.GetSystemMetrics(i) for i in (76, 77, 78, 79))
+    left, top, width, height = desktop_box()
     x, y = max(box.x, left), max(box.y, top)
     return Rect(x, y, max(min(box.x + box.w, left + width) - x, 0), max(min(box.y + box.h, top + height) - y, 0))
 

@@ -18,8 +18,9 @@ from ...core.cancel import CancelToken
 from ...core.elements import Element, Rect, Snapshot, Window
 from ...core.screens import Screen
 from ..base import Hotkeys, Platform, PlatformCaps, PlatformError, Shot, Sight
-from . import keyboard, layout, win32
+from . import aim, keyboard, layout, win32
 from .apps import StartMenu
+from .watch import ChangeWatch, Delivery
 
 if TYPE_CHECKING:
     from PIL.Image import Image
@@ -40,6 +41,7 @@ class WindowsPlatform(Platform):
         self.host = 0  # the terminal window Groundjump was started from
         self.menu = StartMenu()
         self._esc_until = 0.0
+        self._checked_at: tuple[tuple[int, int] | None, Element | None] = (None, None)
 
     def start(self) -> None:
         win32.make_dpi_aware()
@@ -47,13 +49,29 @@ class WindowsPlatform(Platform):
         import comtypes
 
         comtypes.CoInitializeEx(comtypes.COINIT_MULTITHREADED)
+        from .tree import TreeCache
         from .uia import Uia
 
         self.uia = Uia()
+        self.watcher: ChangeWatch | None = None
+        self.tree: TreeCache | None = None
+        self._mark = 0
+        try:
+            self.watcher = ChangeWatch(lambda pid: pid in self.own_pids or self._is_ours_pid(pid))
+            self.tree = TreeCache(self.uia, self.watcher)
+            if self.pin:
+                self.watcher.follow(self.pin, pinned=True)
+        except OSError:
+            self.watcher = None  # changed() then says it cannot tell, and every snapshot reads in full
         if not self.pin:
             self.menu.load()
 
     def close(self) -> None:
+        if getattr(self, "tree", None):
+            self.tree.close()
+        if getattr(self, "watcher", None):
+            self.watcher.close()
+            self.watcher = self.tree = None
         self.uia = None
         import comtypes
 
@@ -75,6 +93,27 @@ class WindowsPlatform(Platform):
 
     def _is_ours(self, hwnd: int) -> bool:
         return hwnd == self.host or win32.pid_of(hwnd) in self.own_pids
+
+    def _is_ours_pid(self, pid: int) -> bool:
+        return bool(self.host) and pid == win32.pid_of(self.host)
+
+    # ------------------------------------------------------------- changes
+
+    def watch(self) -> None:
+        if not self.watcher:
+            return
+        try:
+            hwnd = self._target()
+            if hwnd:
+                self.watcher.follow(hwnd, pinned=bool(self.pin))
+        except OSError:
+            pass
+        self._mark = self.watcher.mark()
+
+    def changed(self, seconds: float, cancel: CancelToken) -> bool | None:
+        if not self.watcher:
+            return None
+        return self.watcher.wait(self._mark, seconds, cancel)
 
     def _target(self) -> int:
         front = win32.root(win32.foreground())
@@ -145,8 +184,11 @@ class WindowsPlatform(Platform):
             return Snapshot(None, [], self._windows(), screens=self.screens())
         elements: list[Element] = []
         truncated = False
+        if self.tree:
+            self.watcher.follow(hwnd, pinned=bool(self.pin))
         for handle in [*self._popups(hwnd), hwnd]:
-            found, cut = self.uia.window_elements(handle, len(elements) + 1, MAX_ELEMENTS - len(elements))
+            read = self.tree.elements if self.tree and handle == hwnd else self.uia.window_elements
+            found, cut = read(handle, len(elements) + 1, MAX_ELEMENTS - len(elements))
             elements += [replace(e, id=len(elements) + i) for i, e in enumerate(found, 1)]
             truncated |= cut
             if len(elements) >= MAX_ELEMENTS:
@@ -164,7 +206,9 @@ class WindowsPlatform(Platform):
     def element_at(self, x: int, y: int) -> Element | None:
         pid = win32.pid_of(self._bring_to_front())
         found = self.uia.at_point(x, y)
-        return found[0] if found and found[1] == pid else None
+        element = found[0] if found and found[1] == pid else None
+        self._checked_at = ((x, y), element)  # a click at this place must land on this element
+        return element
 
     def read_text(self, element: Element) -> str:
         return self.uia.text(element)
@@ -202,13 +246,35 @@ class WindowsPlatform(Platform):
 
     def click(self, element: Element, how: str, cancel: CancelToken) -> None:
         cancel.check()
-        if how == "left" and self.uia.press(element):
+        if how == "left" and self.uia.press(element, self._delivered()):
             return
-        guard = self._guard(self._bring_to_front())
+        hwnd = self._bring_to_front()
+        guard = self._guard(hwnd)
         fresh = self.uia.refresh(element)  # the window may have moved when it came forward
         if fresh is None or fresh.rect is None or fresh.rect.area == 0:
             raise PlatformError("that element is not visible")
-        keyboard.click(*fresh.rect.center, how, cancel, guard)
+        pid = win32.pid_of(hwnd)
+        seen = aim.visible(fresh.rect, win32.rect_of(hwnd), win32.desktop())
+        spot = next((p for p in aim.places(seen) if self._lands_on(fresh, *p, pid)), None) if seen else None
+        if spot is None:
+            raise PlatformError("that element is hidden behind something else, so I did not click")
+
+        def still_there() -> None:  # right before the button goes down: a menu or toast may have come up
+            if not self._lands_on(fresh, *spot, pid):
+                raise PlatformError("something came up over that element, so I did not click")
+
+        keyboard.click(*spot, how, cancel, guard, still_there)
+
+    def _lands_on(self, element: Element, x: int, y: int, pid: int) -> bool:
+        return win32.pid_of(win32.window_at(x, y)) == pid and self.uia.covers(element.handle, x, y)
+
+    def _delivered(self) -> Delivery | None:
+        """Proof that the target app took a press. None when changes cannot be seen."""
+        if not self.watcher:
+            return None
+        if hwnd := self._target():
+            self.watcher.follow(hwnd, pinned=bool(self.pin))
+        return self.watcher.delivery()
 
     def set_text(self, element: Element, text: str, cancel: CancelToken) -> None:
         cancel.check()
@@ -265,7 +331,20 @@ class WindowsPlatform(Platform):
         keyboard.wheel(*rect.center, direction, amount, cancel, self._guard(hwnd))
 
     def click_at(self, x: int, y: int, how: str, cancel: CancelToken) -> None:
-        keyboard.click(x, y, how, cancel, self._guard(self._bring_to_front()))
+        """Lands only on the app checked at this place: on the element that element_at found there, when
+        it was asked about this very place, else at least on a window of the target app."""
+        hwnd = self._bring_to_front()
+        pid = win32.pid_of(hwnd)
+        place, checked = self._checked_at
+        element = checked if place == (x, y) else None
+
+        def still_there() -> None:
+            if win32.pid_of(win32.window_at(x, y)) != pid:
+                raise PlatformError("another window lies over that place, so I did not click")
+            if element is not None and not self.uia.covers(element.handle, x, y):
+                raise PlatformError("something came up over that place, so I did not click")
+
+        keyboard.click(x, y, how, cancel, self._guard(hwnd), still_there)
 
     def drag(self, x: int, y: int, to_x: int, to_y: int, cancel: CancelToken) -> None:
         keyboard.drag(x, y, to_x, to_y, cancel, self._guard(self._bring_to_front()))
