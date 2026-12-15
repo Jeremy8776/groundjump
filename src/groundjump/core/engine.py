@@ -289,6 +289,7 @@ class Engine:
             if task.troubles >= self.config.max_troubles:
                 raise ModelError("I got stuck, so I stopped. Last step: " + task.history[-1].lstrip("- "))
             task.turns += 1
+            task.reported = []
             task.moved = task.by_sight = task.touched = False
             tried = len(task.tried)
             outcome, snap = await self._think(task, look)
@@ -297,6 +298,7 @@ class Engine:
             if outcome is Outcome.DONE and not task.inbox:
                 return task.closing or "Done."
             steps, old = len(task.tried), snap.signature()
+            task.before = snap if task.touched else None
             # a paid model is never asked on a screen that may still change: a dropped request costs money
             if task.touched:
                 look = await self.settler.look(task, snap, speculate=not self.model.caps.paid)
@@ -342,10 +344,10 @@ class Engine:
 
     async def _perform(self, task: Task, action: Action, snap: Snapshot) -> Outcome:
         if touches := action.do not in PASSIVE:
-            task.touched = True
             await self.settler.watch()  # from here on, a change on screen is a sign that this action shows
         outcome = await self.executor.perform(task, action, snap)
         if touches:
+            task.touched = True  # only now, so that an action can tell whether a line before it did something
             task.trace.acted()
         return outcome
 
@@ -373,7 +375,7 @@ class Engine:
         snap = look.snap
         task.trace.used("model")
         self.events.status("thinking", task.goals[-1], yours=True)
-        reading.answer(task, snap)
+        reading.report(task, snap)
         request = await build(task, snap, self.model.caps, self._system(self.model), self.worker, self.shown, list(self._earlier))
         task.trace.step(f"turn{'+picture' if request.picture else ''}")
         task.trace.requested()

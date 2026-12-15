@@ -77,15 +77,15 @@ def _frame(snap: Snapshot) -> tuple[object, ...]:
 
 
 def _places(snap: Snapshot) -> dict[int, object]:
-    says: dict[int, object] = {_TITLE: _timeless(snap.window.title) if snap.window else ""}
+    says: dict[int, object] = {_TITLE: timeless(snap.window.title) if snap.window else ""}
     for place, e in enumerate(snap.elements):
-        name, value = _timeless(e.name), _timeless(e.value)
+        name, value = timeless(e.name), timeless(e.value)
         rect = e.rect if (name, value) == (e.name, e.value) else None  # the box of a clock grows and shrinks with it
         says[place] = name, value, e.checked, e.selected, e.expanded, e.enabled, rect
     return says
 
 
-def _timeless(text: str) -> str:
+def timeless(text: str) -> str:
     return _TIME.sub("0:00", text)
 
 

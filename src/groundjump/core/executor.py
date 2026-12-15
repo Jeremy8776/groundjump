@@ -239,6 +239,8 @@ class Executor(OnScreen, Switching):
             if action.do in {"click", "set"} and not target.enabled:
                 return f"element {action.id} is {target.describe()}, and it is disabled"
             if action.do == "set" and "set" not in target.actions:
+                if target.role == "edit":
+                    return f"{target.describe()} is read-only: the app fills it in. Press what makes it change"
                 return f"element {action.id} is {target.describe()}, not a text field. Check the id"
         elif action.do in {"click_at", "drag", "paint"}:
             point = aim.to_screen(task, action.x, action.y, self.convention)

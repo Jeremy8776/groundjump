@@ -83,6 +83,8 @@ class _Loop:
         last: _Press | None = None
         quiet_since = time.monotonic()
         self.ex.events.status("acting", f"Press {action.name} again and again")
+        if task.touched:  # what a line before this one did must not count as the effect of the first press
+            await self._next_look(self.snap, quiet_since + COUNT_S, None)
         while True:
             task.action_token.check()
             snap = self.snap

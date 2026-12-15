@@ -350,6 +350,14 @@ async def test_a_target_that_never_reads_the_same_twice_is_given_up():
 # ------------------------------------------------------------------ in the engine
 
 
+async def test_the_effect_of_the_click_before_it_is_not_taken_for_that_of_the_first_press():
+    platform = MockPlatform([button("Go"), Element(0, "text", "Ready")])
+    platform.on_click["Go"] = lambda: platform.change("Ready", name="Gone")  # only the first time
+    async with Rig(['{"do":"click","id":1}\n{"do":"repeat","name":"Go","until":"Finished"}', '{"do":"done"}'], platform=platform) as rig:
+        await rig.order("play the game")
+        assert rig.done == ["click Go"] * 2
+
+
 async def test_a_model_hands_over_a_reflex_and_reads_how_it_went():
     replies = [
         '{"do":"repeat","name":"Next","until":"Finish"}\n{"do":"click","id":99}',

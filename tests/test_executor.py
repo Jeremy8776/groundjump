@@ -96,11 +96,29 @@ async def test_a_dropped_request_leaves_no_old_reading_behind():
     task.turns = 2
     for value in ("2", "3"):  # the screen changed again, so the turn starts again
         platform.change("Dice", value=value)
-        reading.answer(task, platform.snapshot())
+        reading.report(task, platform.snapshot())
     assert len(task.history) == 1 and 'data from the screen: "3"' in task.history[0]
-    task.turns = 3
-    reading.answer(task, platform.snapshot())
+    task.turns, task.reported = 3, []
+    reading.report(task, platform.snapshot())
     assert len(task.history) == 1
+
+
+async def test_the_history_says_what_a_click_changed():
+    goal = Element(0, "edit", "Target", value="Centre")
+    platform = MockPlatform([button("Centre"), button("Next"), goal, Element(0, "text", "12:01"), field("Name", value="x")])
+
+    def pressed() -> None:
+        platform.change("Target", value="Top left")
+        platform.change("Next", name="Finish")
+        platform.change("12:01", name="12:02")
+        platform.change("Name", value="y")
+
+    platform.on_click["Centre"] = pressed
+    async with Rig([say({"do": "click", "id": 1}), say({"do": "wait", "ms": 1}), say({"do": "done"})], platform=platform) as rig:
+        await rig.order("play the game")
+        line = '- after that the screen showed: button "Next" became "Finish", edit "Target" = "Top left" (before: "Centre")\n'
+        _, second, third = (r.user for r in rig.model.requests)
+        assert line in second and third.count("after that the screen showed") == 1
 
 
 # ------------------------------------------------------------ twice by mistake
@@ -132,3 +150,12 @@ async def test_deleting_one_row_after_the_other_is_not_held_up():
     platform.on_click["Delete"] = lambda: platform.elements.pop()
     sent, asked, _ = await ordered([say({"do": "click", "id": 1})] * 3, platform)
     assert sent == ["click Delete"] * 3 and asked == 3
+
+
+async def test_a_field_that_only_shows_something_says_so():
+    platform = MockPlatform([button("Roll"), Element(0, "edit", "Dice", value="1"), field("Name")])
+    async with Rig([say({"do": "set", "id": 2, "text": "6"}), say({"do": "done"})], platform=platform) as rig:
+        await rig.order("make the dice show a six")
+        first, second = (r.user for r in rig.model.requests)
+        assert '2 edit "Dice" value="1" read-only' in first and first.count("read-only") == 1
+        assert rig.done == [] and "is read-only: the app fills it in" in second

@@ -17,6 +17,7 @@ from .latency import Trace
 
 if TYPE_CHECKING:
     from ..platform.base import Shot
+    from .elements import Snapshot
     from .reading import Approved, Reading
 
 
@@ -54,6 +55,8 @@ class Task:
     touched: bool = False  # this turn did something that the screen may show
     by_sight: bool = False  # this turn worked on what only a picture shows
     reading: Reading | None = None  # a read that the next turn answers, see reading.py
+    before: Snapshot | None = None  # what the last turn was shown, when it did something
+    reported: list[str] = field(default_factory=list)  # the lines about its effect, see reading.report
     just_approved: Approved | None = None  # the last thing done, if the user had to say yes to it
     painted: int = 0  # lines drawn inside an app
     painted_seen: int = 0  # how many of them are in the picture
