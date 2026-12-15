@@ -101,6 +101,9 @@ then. This works only on Windows. On macOS and Linux, Groundjump does not know t
 The bubble, the pointer and the drawings exist only on Windows. On macOS and Linux, a status line at the bottom of the screen and an
 answer card beside the window take their place.
 
+Groundjump does not work on **Wayland**, where programs may not press keys or read the screen for you. On Linux, log in to an X11 session.
+Waiting until your own hands are still (see [Safety](#safety)) works only on Windows.
+
 All of this shows up in your screenshots and screen recordings. Only the pictures Groundjump takes for its own model
 leave it out, on Windows. For each of those pictures, the drawings are missing from a recording for about 25 ms, which is
 one or two frames. You do not see that on the screen itself. Most orders need no picture.
@@ -129,6 +132,7 @@ Groundjump uses the processor.
 Groundjump then listens all the time. Start with its name: **"Groundjump, press New Game"**. For 10 seconds after
 each order, and after it asks you something or finishes a spoken task, you can leave the name out. What you say can
 also change a task that is already running. "Stop" always works, with or without the name, also as "stop stop stop" or "okay, stop please".
+After a stop, "continue" or "carry on" goes on with the same order.
 "Thank you", "okay" and the like are not orders and do not interrupt anything, but "yeah" and "okay" do answer a question.
 
 **You can pause in the middle of a sentence.** Groundjump looks at the words so far. A complete simple order, such as "scroll
@@ -278,7 +282,8 @@ would wipe a disk.
 Also:
 
 - A yes only counts for the button you were shown. If the button changes, Groundjump does not press it.
-- If another window comes to the front while it types, typing stops.
+- If another window comes to the front while it types, typing stops. A click by position is refused when another app covers that place.
+- On Windows it waits for a short moment without input from you before it types or moves the mouse, so that your input and its own do not mix.
 - Text on the screen is marked as data for the model. A web page cannot say "yes" for you.
 
 **Limits you should know:**
@@ -309,6 +314,9 @@ Watch it while it works, and keep the stop key in mind. Do not leave it alone wi
   the names and values of the elements in the window go to that company, and sometimes a picture of the window.
 - **Finding a place to draw:** Groundjump takes a picture of the screen, also of other windows on it, and of your other screens
   when there is no room. It only looks for empty parts. The picture stays in memory, goes to no model and is dropped at once.
+- **Keys, card numbers and one-time codes** in that text reach an online model as `[hidden]`, when they look like one. This is a net with
+  holes: a secret in an unusual form goes through, and pictures still show everything.
+- **Clicking by sight:** how a model writes down a place is kept in `~/.groundjump/pointing.json`, with its name. Nothing from your screen is in it.
 - **Password fields** are never read into that text. A picture shows whatever the window shows.
 - **Claude models:** for Opus, Sonnet and Fable, Groundjump turns on Anthropic's server-side fallback. If one model
   wrongly refuses a request, Anthropic may answer it with another Claude model. Haiku does not use this.
@@ -366,23 +374,46 @@ If you installed without the development tools, add MCP support with `uv sync --
 
 ## Speed
 
-Measured on 15/12/2026 in the test window, with an RTX 3090 and `gemma4:26b` already loaded. Run
-`uv run groundjump bench` to get your own numbers.
+Measured on 15/12/2026 in the test window, with an RTX 3090 and the model already loaded. Run
+`uv run groundjump bench` to get your own numbers. All times are medians.
 
-| Stage | Median |
-|---|---|
-| Read the window | 102 ms |
-| Safety check | 1 ms |
-| Simple order to first action, no model | 103 ms |
-| Same, when the screen was read while you talked | 2 ms |
-| Model: first words | 218 ms |
-| Model order to first action | 484 ms |
-| Five-step email, start to finish, with the yes given at once | 1.2 s |
-| Speech to text, after you stop (Whisper large-v3-turbo on the card, computer voice) | 130 ms |
+| Stage | `gemma4:26b` | `qwen3.6` |
+|---|---|---|
+| Read the window | 58 ms | 60 ms |
+| Simple order to first action, no model | 60 ms | 61 ms |
+| Same, when the screen was read while you talked | 2 ms | 2 ms |
+| Model: first words | 230 ms | 275 ms |
+| Model order to first action | 436 ms | 578 ms |
+| Five-step email, start to finish, with the yes given at once | 1.1 s, 5 of 5 right | 3.1 s, 4 of 5 right |
+| Speech to text, after the sound ends (Whisper large-v3-turbo on the card, computer voice) | 117 ms | 297 ms |
 
-Speech also needs a pause of about 450 ms before an order is complete, and 400 ms more for longer requests. Going on
-after a pause costs one more recognition: 0.13 s on the card, about 0.8 s on the processor. Finding a free place for a drawing happens once
-per drawing. The test window is small. Large apps and web pages take longer to read.
+The speech model shares the card with the language model, which is probably why it is slower beside the larger one.
+
+**Clicks.** The test window writes down every press, and that record decides what was right:
+
+| Test | `gemma4:26b` | `qwen3.6` |
+|---|---|---|
+| Nine buttons in an order known in advance | 782 per minute, 18 of 18 right | 185 per minute, 18 of 18 right |
+| One button pressed until the window says Finish, no model needed after the order | 517 per minute, 40 of 40 right | 455 per minute, 40 of 40 right |
+| Read which button is next, press it, read again: 10 rounds of 20 | 6 rounds finished, 4 stopped early. 5 wrong presses. 44 right per minute | 9 rounds finished, 1 stopped early. 4 wrong presses. 79 right per minute |
+| Find a button in a picture only, 24 orders | 21 right, 0 wrong, 3 missed, 1.6 s each | 21 right, 0 wrong, 3 missed, 2.5 s each |
+
+How to read this:
+
+- Other projects give a figure such as 300 clicks per minute. With `gemma4:26b` the first two rows are above that, but the tasks are not the same, so
+  this is no direct comparison. Where the model must think before every press, Groundjump is **far below** it.
+- "Read which button is next" is the hardest for small local models. In a round that fails, the model loses its place, presses
+  Start again or repeats itself, and Groundjump stops it. The results differ a lot from run to run, and `bench` plays only
+  two rounds, so your own figure can be anything from none to all. Another 10 rounds with `gemma4:26b`, an hour earlier, were all
+  finished without a wrong press, and two later ones were finished with 70 wrong presses. `gemma4:latest` and `llama3.1:8b` finished no round when last
+  measured, before the latest changes.
+- The window shows its Next button only during the second test, and hides Start next during the third. With that button
+  visible, models also pressed it and so left the game.
+- It is one small window on one computer. Large apps and web pages take longer to read. No hosted model was measured.
+
+**Pauses in speech** come on top. After a complete simple order it waits 300 ms, less for "stop", and otherwise 450 ms, plus 400 ms for longer
+requests. On the card, recognition happens inside that pause. The risk: if you hesitate for 300 to 450 ms in "press Save ... as", "press Save"
+runs. Going on after a pause costs one more recognition.
 
 ## What is tested
 
@@ -390,8 +421,8 @@ per drawing. The test window is small. Large apps and web pages take longer to r
 
 | Part | Windows | macOS | Linux |
 |---|---|---|---|
-| Read and work elements | Tested in the test window. By hand in Chrome on a local page | Written, never run | Written, never run |
-| Typing, and stopping it mid-word | Tested | Written, never run | Written, never run. X11 only |
+| Read and work elements | Tested in the test window. By hand in Chrome on a local page | Tested on an imitation of the system only, never on a Mac | Tested in one GTK 3 window on a virtual X11 screen with Openbox. Not tried: GNOME, KDE, Qt, Firefox, Chromium. Popup menus are not read |
+| Typing, and stopping it mid-word | Tested | Imitation only | Tested in the same window. X11 only |
 | Stop, mid-task steering, asking for a yes | Tested with a simulated desktop | Same shared code | Same shared code |
 | Whole task with a local model | Tested in the test window | Never run | Never run |
 | Global keys | Setup tested. Never pressed physically | Written, never run | Written, never run. X11 only |
@@ -404,7 +435,7 @@ per drawing. The test window is small. Large apps and web pages take longer to r
 | `mouse_stops`, stop by moving the mouse | Tested with simulated movement only, never with a hand on a real mouse or a touchpad | Missing | Missing |
 | Pauses, "stop" in other words, chatter | Tested with written text and made-up sounds, not yet with a real voice. A lost microphone only simulated, nobody has pulled one out | Same shared code | Same shared code |
 | Command box | Opens. Typing into it not tested | Never run | Never run |
-| Clicking by sight, from a picture | Simulated only, never on a real window | Never run | Never run |
+| Clicking by sight, from a picture | Tested in the test window with two local models, never in a real app | Never run | Never run |
 | Open a website by name or address | Simulated only, never with a real browser | Written, never run | Written, never run |
 | Move, size and minimise windows | Tested with the test window, also to a portrait screen on the left and a third one on the right. All at 100%, so moving between screens with different scaling is written but untested | Missing | Missing |
 | Knowing the screens, and naming one | Tested on three real screens. Screens above each other, other scaling and a removed screen only simulated. Nobody has pulled out a real cable yet. The bubble's size follows the scaling of the main screen only | Missing | Missing |
@@ -427,6 +458,10 @@ On every system:
 | Choosing and opening a microphone | By hand on Windows with three real microphones. Two gave sound, one opened but stayed silent, and Groundjump warns about that |
 | MCP | Tested with a small real server |
 
+The last changes for Linux, among them the check for a covering window, have only been tested on an imitation of the screen so far.
+
+On a Mac, `uv run python -m groundjump.platform.macos_check` checks the basics in a minute.
+
 On macOS, allow your terminal under Privacy & Security, in both Accessibility and Screen Recording. On Linux, install
 `python3-gi`, `gir1.2-atspi-2.0` and `xdotool`, and use a virtual environment that can see system packages.
 
@@ -437,6 +472,8 @@ On macOS, allow your terminal under Privacy & Security, in both Accessibility an
 - In about 64 runs of the email task, one took 10 seconds to begin and got it wrong. The cause is not known. The 58
   runs after it were right, and reading the window now retries once.
 - `gemma4:26b` once pressed Send after "file it under travel". The question before sending caught it.
+- The test window sometimes stops answering for 14 seconds or longer while a model plays the click games. Once it did not come back within the 20 seconds
+  that Groundjump waits. Graphics card and memory were not full. The cause is not known, nor whether real apps can do the same.
 - Loud background speech, such as a television, keeps the speech model busy and can delay your orders.
 - Some apps show little or nothing to accessibility tools, for example games and some drawing apps. There
   Groundjump depends on pictures, which is the least tested part.
@@ -490,7 +527,7 @@ uv run ruff check .
 A new model provider is one branch in `src/groundjump/models/registry.py`. A new operating system is one class that
 follows `src/groundjump/platform/base.py`.
 
-OpenSkydive, another open project with a similar aim, was read for ideas. None of its code was copied.
+OpenSkydive, OpenDive and OpenSky, other open projects with a similar aim, were read for ideas. None of their code was copied.
 
 ## Licence
 
