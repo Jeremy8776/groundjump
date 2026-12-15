@@ -12,6 +12,7 @@ from groundjump.models import ollama, registry
 from groundjump.models.anthropic_sdk import Claude
 from groundjump.models.base import ModelError, Picture, ReplyCut, Request
 from groundjump.models.gemini import Gemini
+from groundjump.models.http import KEEP_ALIVE_SECONDS, new_client
 from groundjump.models.ollama import Ollama
 from groundjump.models.openai_compat import PRESETS, OpenAICompatible
 
@@ -238,3 +239,60 @@ def test_specs(monkeypatch):
     for bad, words in [("nope:m", "unknown"), ("ollama", "which model"), ("custom:m", "base-url"), ("openai", "no API key")]:
         with pytest.raises(ModelError, match=words):
             registry.create_model(bad)
+
+
+# ------------------------------------------------------------ connections
+
+
+def test_connections_stay_open_between_orders():
+    client = new_client()
+    assert client._transport._pool._keepalive_expiry == KEEP_ALIVE_SECONDS > 5  # httpx's own default is 5 seconds
+
+
+async def test_claude_expect_warms_the_connection_with_a_free_count_and_no_order():
+    sent = []
+
+    def answer(request):
+        sent.append((request.url.path, json.loads(request.content)))
+        return httpx2.Response(200, text=json.dumps({"input_tokens": 5}), headers={"content-type": "application/json"})
+
+    def claude_with(handler):
+        made = Claude("claude-haiku-5-5", key="k")
+        http = httpx2.AsyncClient(transport=httpx2.MockTransport(handler))
+        made._client = anthropic.AsyncAnthropic(api_key="k", http_client=http, max_retries=0)
+        return made
+
+    await claude_with(answer).expect("SYSTEM")
+    assert [path for path, _ in sent] == ["/v1/messages/count_tokens"]
+    assert sent[0][1]["system"] == "SYSTEM" and sent[0][1]["model"] == "claude-haiku-5-5"
+    # A refused key must not stop Groundjump here: the first order reports it.
+    await claude_with(lambda request: httpx2.Response(401, text="{}")).expect("SYSTEM")
+
+
+class Endless(httpx.AsyncByteStream):
+    """A reply that is still arriving. Records whether the client closed it."""
+
+    def __init__(self, first: bytes):
+        self.first, self.closed = first, False
+
+    async def __aiter__(self):
+        yield self.first
+
+    async def aclose(self):
+        self.closed = True
+
+
+async def test_closing_a_reply_early_closes_its_response():
+    cases = [
+        (OpenAICompatible(PRESETS["openai"], "m", key="k"), f"data: {json.dumps(chunk('a'))}\n\n".encode()),
+        (Gemini("m", key="k"), f"data: {json.dumps({'candidates': [{'content': {'parts': [{'text': 'a'}]}}]})}\n\n".encode()),
+        (Ollama("m"), (json.dumps({"message": {"content": "a"}}) + "\n").encode()),
+    ]
+    for model, first in cases:
+        body = Endless(first)
+        model._client = httpx.AsyncClient(transport=httpx.MockTransport(lambda request, body=body: httpx.Response(200, stream=body)))
+        stream = model.stream(ASK)
+        assert await anext(stream) == "a"
+        await stream.aclose()
+        assert body.closed, model.name
+        await model.close()

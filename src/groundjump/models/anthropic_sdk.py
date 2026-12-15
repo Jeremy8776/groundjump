@@ -9,6 +9,7 @@ retried on another Claude model instead of ending the task.
 from __future__ import annotations
 
 import base64
+import contextlib
 from collections.abc import AsyncIterator
 from typing import Any
 
@@ -81,6 +82,14 @@ class Claude(Model):
             raise ModelError("could not connect to Anthropic") from exc
         except anthropic.AnthropicError as exc:  # for example, no key and no sign-in
             raise ModelError(f"Anthropic is not set up: {str(exc)[:200]}") from exc
+
+    async def expect(self, system: str) -> None:
+        """Open the connection before the first order. Counting tokens is free and writes nothing to
+        the cache (token-counting docs), so this costs nothing. A failure waits for the first order to report it."""
+        with contextlib.suppress(anthropic.AnthropicError):
+            await self._client.messages.count_tokens(
+                model=self.model, system=system, messages=[{"role": "user", "content": "wait"}]
+            )
 
     async def close(self) -> None:
         await self._client.close()

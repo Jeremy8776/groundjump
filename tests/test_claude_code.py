@@ -46,6 +46,8 @@ for line in sys.stdin:
   if mode == "dies":
     sys.exit(1)
   text("a")
+  if mode == "pause":
+    time.sleep(0.2)  # a short gap: the rest of the reply arrives while the order is being stopped
   if mode == "slow":
     time.sleep(30)
   text("b")
@@ -128,6 +130,19 @@ async def test_stopping_ends_the_process_and_the_next_order_works(claude):
     assert model._spare and model._spare.returncode is None
     await model.close()
     assert model._spare is None
+
+
+async def test_a_stopped_order_keeps_the_one_process_for_the_next(claude):
+    model = claude("pause")
+    stream = model.stream(Request("S", "U"))
+    assert await anext(stream) == "a"
+    await stream.aclose()  # the rest of this reply is read and cleared, so the process is kept
+    await model._tidied()
+    assert model._spare and model._spare.returncode is None
+    assert await collect(model, "S") == "ab"
+    await model.close()
+    first, second = claude.seen()
+    assert first["pid"] == second["pid"]
 
 
 @pytest.mark.parametrize(
