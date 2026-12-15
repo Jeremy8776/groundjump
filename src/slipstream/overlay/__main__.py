@@ -138,6 +138,9 @@ class Overlay:
             self.labels.append((event["rect"], event["text"], now + LABEL_SECONDS))
         elif kind in {"say", "heard"}:
             self.message, self.message_until = event["text"], now + MESSAGE_SECONDS
+        elif kind == "ignored":
+            if self.state == "idle":
+                self.message, self.message_until = event["text"], now + MESSAGE_SECONDS / 2
         elif kind == "clear":
             self.highlight = None
         elif kind == "keys":

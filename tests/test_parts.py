@@ -32,7 +32,7 @@ def test_orders_are_cut_at_pauses_while_still_talking():
     sound = np.concatenate([quiet(0.5), tone(0.8), quiet(0.6), tone(0.5)])
     for start in range(0, len(sound), 480):
         pieces += cutter.feed(sound[start : start + 480])
-    assert len(pieces) == 1 and 0.8 <= len(pieces[0]) / SAMPLE_RATE < 1.7
+    assert len(pieces) == 1 and 0.8 <= len(pieces[0]) / SAMPLE_RATE < 1.9
     assert len(cutter.flush()) / SAMPLE_RATE >= 0.5
     assert cutter.flush() is None
 

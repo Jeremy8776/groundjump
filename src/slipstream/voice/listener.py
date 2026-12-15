@@ -132,8 +132,10 @@ class Listener:
                     log.exception("speech recognition failed")
 
     def _recognise(self, piece: np.ndarray) -> None:
-        self._on_speech()
         started = time.perf_counter()
+        if not self.transcriber.is_speech(piece):
+            return
+        self._on_speech()
         text = self.transcriber.transcribe(piece, self._hints())
         took = (time.perf_counter() - started) * 1000
         order = self._accept(text) if re.search(r"\w", text) else None

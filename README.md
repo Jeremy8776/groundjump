@@ -64,6 +64,15 @@ uv run slipstream mic
 This lists your microphones and remembers the one you pick. You can also change it while Slipstream runs: type `mic`
 to see the list, then for example `mic 2`, or `mic default` to follow the system. `--mic` sets one for a single run.
 
+**If it does not react,** run this and talk for 20 seconds. It shows how loud you are, what it heard, and whether it
+caught the name. No order is carried out:
+
+```powershell
+uv run slipstream mic test
+```
+
+If it keeps mishearing the name, choose another one with `name = "..."` under `[voice]` in the settings.
+
 **Push to talk** is off unless you ask for it. Start with `--listen push`, or set `listen = "push"` in the
 settings, then hold F9 while you talk. `--listen off` turns voice off.
 
@@ -165,7 +174,7 @@ Watch it while it works, and keep the stop key in mind. Do not leave it alone wi
 
 - **Speech** stays on your computer. Sound is kept in memory and dropped after recognition. The microphone
   is open all the time while Slipstream runs, unless you turn it off with F9. Everything said near it is turned into
-  text on your computer, and text that does not begin with the name (or follow within 10 seconds) is dropped. With push to talk,
+  text on your computer, and text that does not begin with the name (or follow within 10 seconds) is shown on screen for a moment and then dropped. With push to talk,
   the microphone is only open while you hold the key.
 - **Screen reading:** when the open microphone hears speech, Slipstream reads the window in front straight away to save
   time. If the speech was not for Slipstream, that reading is dropped.

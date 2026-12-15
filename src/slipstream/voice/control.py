@@ -32,7 +32,11 @@ class VoiceControl:
         self.engine, self.events, self._soon = engine, events, soon
         self.talk_key = config.keys.talk
         self.open_mic = config.voice.listen == "open"
-        self.attention = Attention(config.voice.name)
+        self.attention = Attention(
+            config.voice.name,
+            on_wake=lambda: soon(self._say, "Yes? I am listening."),
+            on_ignored=lambda text: soon(self._ignored, text),
+        )
         self.microphone = config.voice.microphone  # a name, or "" for the system default
         self.ready = False
         self.on = False  # open mode: is it listening now?
@@ -148,6 +152,13 @@ class VoiceControl:
 
     def _accept(self, text: str) -> str | None:
         return self.attention.order(text, confirming=self.engine.waiting_for == "confirm")
+
+    def _say(self, text: str) -> None:
+        self.events.emit("say", text=text)
+
+    def _ignored(self, text: str) -> None:
+        """Only shown on screen for a moment, so the user can see why nothing happened."""
+        self.events.emit("ignored", text=f'Not for me: "{text[:80]}". Say "{self.attention.name}" first.')
 
     def _heard(self, text: str, recognition_ms: float) -> None:
         self._spoken = True

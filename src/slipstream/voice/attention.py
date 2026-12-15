@@ -20,25 +20,50 @@ WINDOW_SECONDS = 10.0
 _NOISE = {"you", "thank you", "thanks", "thanks for watching", "thank you for watching", "bye", "bye bye", "so", "oh", "um", "uh", "hmm", "mm"}  # fmt: skip
 
 
+_OPENERS = {"hey", "hay", "hi", "hello", "yo", "ok", "okay", "oh", "so", "um", "uh", "and", "now", "right", "please"}
+
+
+def _skeleton(text: str) -> str:
+    """How a word sounds, roughly: no vowels, and no difference between letters that get mixed up."""
+    letters = re.sub(r"[aeiouyhw\W_]", "", text.casefold()).translate(str.maketrans("dbzcq", "tpskk"))
+    return re.sub(r"(.)\1+", r"\1", letters)
+
+
 def addressed(text: str, name: str) -> str | None:
     """What was said after the name, "" for only the name, or None when the name is missing.
 
-    Small spelling differences count, because Whisper also writes "Sleepstream" or "slip stream"."""
+    Compares sounds, not spelling, because Whisper also writes "Sleepstream", "slip stream" or, for
+    "hey Slipstream", "Hayslipstream" and "Hase lips dream"."""
     words = list(re.finditer(r"\w+", text))
-    if words and words[0][0].casefold() in {"hey", "hay", "ok", "okay"}:
+    while words and words[0][0].casefold() in _OPENERS:
         words = words[1:]
-    wanted = "".join(re.findall(r"\w+", name.casefold()))
-    for count in (1, 2):
-        heard = "".join(word[0] for word in words[:count]).casefold()
-        close = abs(len(heard) - len(wanted)) < 2 and SequenceMatcher(None, heard, wanted).ratio() > 0.84
-        if len(words) >= count and close:
-            return text[words[count - 1].end() :].lstrip(" ,.:;!?-").strip()
-    return None
+    wanted = _skeleton(name)
+    by_sound = len(wanted) > 4
+    best, end = 0.84, None
+    for count in range(1, min(4, len(words)) + 1):
+        joined = "".join(word[0] for word in words[:count])
+        if by_sound:
+            heard, target = _skeleton(joined), wanted
+        else:  # too short to go by sound: "Mary" and "more" would be the same
+            heard, target = joined.casefold(), "".join(re.findall(r"\w+", name.casefold()))
+        ratio = SequenceMatcher(None, heard, target).ratio()
+        if ratio > best and abs(len(heard) - len(target)) < 2:
+            best, end = ratio, words[count - 1].end()
+    return None if end is None else text[end:].lstrip(" ,.:;!?-").strip()
 
 
 class Attention:
-    def __init__(self, name: str, clock: Callable[[], float] = time.monotonic) -> None:
+    def __init__(
+        self,
+        name: str,
+        clock: Callable[[], float] = time.monotonic,
+        *,
+        on_wake: Callable[[], None] = lambda: None,
+        on_ignored: Callable[[str], None] = lambda text: None,
+    ) -> None:
+        """`on_wake`: only the name was said. `on_ignored`: this was said without the name."""
         self.name = name
+        self._on_wake, self._on_ignored = on_wake, on_ignored
         self._clock = clock
         self._until = 0.0
 
@@ -53,10 +78,13 @@ class Attention:
         named = addressed(text, self.name)
         if named is not None:
             self.wake()
+            if not named:
+                self._on_wake()
             return named or None
-        if self._clock() > self._until or normalise_words(text) in _NOISE:
+        if normalise_words(text) in _NOISE:
             return None
-        if confirming and not (is_yes(text) or is_no(text)):
+        if self._clock() > self._until or (confirming and not (is_yes(text) or is_no(text))):
+            self._on_ignored(text)
             return None
         self.wake()
         return text

@@ -63,7 +63,7 @@ def _parser() -> argparse.ArgumentParser:
     key.add_argument("--delete", action="store_true")
     key.set_defaults(run=_key)
     mic = commands.add_parser("mic", help="choose the microphone")
-    mic.add_argument("choice", nargs="*", help="a number, part of the name, or 'default'")
+    mic.add_argument("choice", nargs="*", help="a number, part of the name, 'default', or 'test'")
     mic.set_defaults(run=_mic)
     voice = commands.add_parser("voice-setup", help="download a speech model")
     voice.add_argument("--size", default="base", choices=["tiny", "base", "small", "medium", "large-v3-turbo"])
@@ -151,6 +151,10 @@ def _key(args: argparse.Namespace) -> int:
 
 def _mic(args: argparse.Namespace) -> int:
     found, choice = microphones(), " ".join(args.choice)
+    if choice.casefold() == "test":
+        from .voice.check import run
+
+        return run(args.config)
     if not choice:
         print(listing(found, remembered()))
         try:

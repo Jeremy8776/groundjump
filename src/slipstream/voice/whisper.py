@@ -40,10 +40,16 @@ class WhisperTranscriber(Transcriber):
             ) from exc
         self.transcribe(np.zeros(SAMPLE_RATE, np.float32), [])  # the first run is slow, so do it now
 
+    def is_speech(self, audio: np.ndarray) -> bool:
+        """With the small Silero model that comes inside faster-whisper. Takes a few milliseconds."""
+        from faster_whisper.vad import get_speech_timestamps
+
+        return bool(get_speech_timestamps(louder(audio), min_speech_duration_ms=100))
+
     def transcribe(self, audio: np.ndarray, hints: list[str]) -> str:
         assert self._model, "call prepare() first"
         segments, _ = self._model.transcribe(
-            audio,
+            louder(audio),
             language=self.language or None,
             beam_size=1,
             without_timestamps=True,
@@ -53,6 +59,12 @@ class WhisperTranscriber(Transcriber):
         kept = [s.text for s in segments if not (s.no_speech_prob > 0.6 and s.avg_logprob < -0.7)]
         text = " ".join(" ".join(kept).split())
         return "" if is_echo(text, hints) else text
+
+
+def louder(audio: np.ndarray) -> np.ndarray:
+    """Bring quiet speech up to a normal level."""
+    peak = float(np.abs(audio).max(initial=0))
+    return audio if peak < 1e-5 else audio * min(0.5 / peak, 100)
 
 
 def is_echo(text: str, hints: list[str]) -> bool:

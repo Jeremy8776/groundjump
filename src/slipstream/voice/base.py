@@ -20,6 +20,10 @@ class Transcriber(ABC):
     def prepare(self) -> None:
         """Load the model. Raise VoiceError with instructions when it is not installed."""
 
+    def is_speech(self, audio: np.ndarray) -> bool:
+        """A quick look before the slow part: is there a voice in this at all?"""
+        return True
+
     @abstractmethod
     def transcribe(self, audio: np.ndarray, hints: list[str]) -> str:
         """Mono float32 at 16 kHz -> text, or "" when nobody spoke.

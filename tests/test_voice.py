@@ -13,6 +13,7 @@ from slipstream.voice import control as control_module
 from slipstream.voice.attention import WINDOW_SECONDS, Attention, addressed
 from slipstream.voice.base import SAMPLE_RATE, Transcriber, VoiceError
 from slipstream.voice.control import VoiceControl
+from slipstream.voice.listener import Listener
 from slipstream.voice.microphones import Microphone, listing, pick, remember, remembered
 from slipstream.voice.segmenter import Segmenter
 from slipstream.voice.whisper import is_echo
@@ -23,11 +24,19 @@ from slipstream.voice.whisper import is_echo
     [
         ("Slipstream, press send.", "press send."), ("Hey slip stream open notepad", "open notepad"),
         ("Hay slipstream scroll down.", "scroll down."), ("Sleepstream Yes", "Yes"), ("Slipstream.", ""),
+        ("Hayslipstream open the folder.", "open the folder."), ("Hase lips dream open the folder", "open the folder"),
+        ("Slickstream Press New Game", "Press New Game"), ("Um, hi, slip stream, undo", "undo"),
         ("I told her to press send", None), ("Slipstreaming is fun", None), ("Livestream starts now", None), ("", None),
+        ("The stream is down", None), ("Select the string", None), ("Please press send", None),
     ],
 )  # fmt: skip
 def test_the_name(heard, order):
     assert addressed(heard, "slipstream") == order
+
+
+def test_a_short_name_is_compared_by_spelling():
+    assert addressed("Mary, scroll down", "mary") == "scroll down"
+    assert addressed("More of that", "mary") is None
 
 
 class Clock:
@@ -47,6 +56,33 @@ def test_the_name_can_be_left_out_for_a_short_while():
     clock.now += WINDOW_SECONDS + 1
     assert attention.order("press send") is None
     assert attention.order("Stop!") == "Stop!"
+
+
+def test_the_user_can_see_what_happened():
+    woke, ignored = [], []
+    attention = Attention("slipstream", Clock(), on_wake=lambda: woke.append(1), on_ignored=ignored.append)
+    attention.order("press send")
+    attention.order("Thank you.")
+    attention.order("Slipstream")
+    assert ignored == ["press send"] and woke == [1]
+
+
+def test_a_quiet_microphone_is_heard():
+    cutter, sound = Segmenter(), np.concatenate([quiet(4), tone(0.6) * 0.02, quiet(0.6)])
+    assert len(cutter.feed(sound)) == 1
+
+
+def test_whisper_is_not_asked_about_sounds_that_are_not_speech():
+    class Deaf(Says):
+        def is_speech(self, audio):
+            return False
+
+    asked = []
+    listener = Listener(Deaf(), lambda *a: asked.append(a), lambda on: None, on_speech=lambda: asked.append(1))
+    listener.start()
+    listener.feed(np.concatenate([tone(0.5), quiet(0.6)]))
+    listener.close()
+    assert asked == []
 
 
 def test_a_yes_to_somebody_else_approves_nothing():
