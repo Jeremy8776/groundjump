@@ -170,6 +170,12 @@ def test_steps_split_but_dictation_does_not():
 
 def test_short_answers():
     assert is_stop("Stop!") and is_stop("Never mind.") and not is_stop("stop the music")
+    for text in ("Stop, stop, stop.", "Okay stop.", "Wait, wait, stop.", "Stop please", "Hang on, stop"):
+        assert is_stop(text), text
+    for text in ("Yeah.", "OK", "sure, go ahead", "Yes please, send it"):
+        assert is_yes(text), text
+    assert is_no("Nah.") and is_no("No, don't send it") and not is_no("no do it") and not is_yes("yeah no")
+    assert not is_yes("okay stop") and not is_stop("cancel the meeting")
     assert is_yes("Yes, please.") and is_no("Don't") and not is_yes("yes but change the title")
     assert clean("OK, can you please press send now?") == "press send"
 

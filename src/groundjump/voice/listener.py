@@ -23,6 +23,7 @@ from typing import Any
 import numpy as np
 
 from ..core.fastpath import is_stop
+from .attention import is_chatter
 from .base import SAMPLE_RATE, Transcriber, VoiceError
 from .endings import unfinished
 from .segmenter import Segmenter
@@ -61,6 +62,7 @@ class Listener:
         self._device = device
         self._stream: Any = None
         self.receiving = False  # has any sound arrived since the microphone was opened?
+        self.heard_at = 0.0  # when sound last came in. An open microphone also sends silence
         self._sound: queue.Queue[np.ndarray | str | None] = queue.Queue()
         self._segmenter = Segmenter()
         self._thread = threading.Thread(target=self._run, name="voice", daemon=True)
@@ -101,6 +103,10 @@ class Listener:
             log.warning("%s", exc)
             self._on_state(False)
 
+    def cut_off(self) -> None:
+        """The microphone went away: what was said so far is all there will be."""
+        self._sound.put(_FLUSH)
+
     def close(self) -> None:
         self._shut()
         self._sound.put(None)
@@ -109,7 +115,7 @@ class Listener:
 
     def feed(self, audio: np.ndarray) -> None:
         """Sound in, from the microphone callback or from a test."""
-        self.receiving = True
+        self.receiving, self.heard_at = True, time.monotonic()
         self._sound.put(audio)
 
     def _open(self) -> None:
@@ -117,7 +123,7 @@ class Listener:
             return
         import sounddevice as sd
 
-        self.receiving = False
+        self.receiving, self.heard_at = False, time.monotonic()
 
         try:
             self._stream = sd.InputStream(
@@ -170,6 +176,8 @@ class Listener:
         text = self.transcriber.transcribe(piece, self._hints())
         if not re.search(r"\w", text):
             return
+        if self._held is not None and is_chatter(text):
+            return  # breathing while they think is not the rest of the sentence
         if self._held is not None and (is_stop(text) or self._starts_over(text)):
             self._let_go(give=not is_stop(text) and not unfinished(self._order))
         before = self._order

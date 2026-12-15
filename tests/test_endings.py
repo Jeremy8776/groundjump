@@ -136,3 +136,42 @@ async def test_it_knows_which_orders_are_complete():
         assert rig.engine.knows("press send") and not rig.engine.knows("format this")
 
 
+
+
+@pytest.mark.parametrize("text", [
+    "I want to draw", "let's open", "draw me", "put this", "make it", "draw a red", "draw a big red", "Jewelry.", "Erm.", "Okay.",
+])  # fmt: skip
+def test_more_halves_wait_long(text):
+    assert patience(text, known=False) == LONG
+
+
+@pytest.mark.parametrize("text", ["faster", "again", "bigger", "read what it says", "draw a house"])
+def test_short_wholes_do_not(text):
+    assert patience(text, known=False) == A_MOMENT
+
+
+def test_breathing_is_not_the_rest_of_the_sentence():
+    words = ("draw a", "Thank you. Thank you.", "house")
+    assert listen(words, word(1), quiet(0.8), word(2), quiet(0.8), word(3), quiet(1.2))[0][0].endswith("house")
+    assert listen(words[:2], word(1), quiet(0.8), word(2), quiet(3))[0] == ["draw a"]
+
+
+async def test_a_correction_after_half_a_sentence_starts_over():
+    async with Rig() as rig:
+        voice = VoiceControl(Config(), rig.engine, rig.engine.events, lambda *a: None, Hears())
+        assert voice._starts_over("No, open Notepad.") and voice._starts_over("Actually, scroll down")
+        assert not voice._starts_over("no the left one") and not voice._starts_over("second screen")
+
+
+async def test_a_yes_is_taken_at_once_only_when_one_was_asked_for():
+    async with Rig([say({"do": "click", "id": 5})]) as rig:
+        voice = VoiceControl(Config(), rig.engine, rig.engine.events, lambda *a: None, Hears())
+        assert voice._patience("Okay.") == LONG
+        rig.engine.submit("off it goes")
+        await rig.until_asked()
+        assert voice._patience("Okay.") == 0 and voice._accept("Yeah.") is None  # nobody spoke this task
+        voice.attention.wake()
+        assert voice._accept("Yeah.") == "Yeah."
+        rig.engine.submit("Yeah.")
+        await rig.finish()
+        assert rig.done == ["click Send"]

@@ -27,6 +27,9 @@ from groundjump.voice.whisper import is_echo
         ("Haygroundjump open the folder.", "open the folder."), ("Crown jump open the folder", "open the folder"),
         ("Grahn Jamp Press New Game", "Press New Game"), ("Um, hi, ground jump, undo", "undo"),
         ("I told her to press send", None), ("Groundjumping is fun", None), ("Don't jump now", None), ("", None),
+        ("Alright Groundjump, scroll down", "scroll down"), ("Excuse me Groundjump scroll down", "scroll down"),
+        ("Groundjump. Groundjump, stop.", "stop."), ("Ground jumped, scroll down", "scroll down"),
+        ("Grandad jumped over the fence.", None), ("Gran jumped in the car", None),
         ("The ground is wet", None), ("Jump to the end", None), ("Please press send", None),
     ],
 )  # fmt: skip
@@ -107,6 +110,35 @@ def test_hints_written_out_for_noise_are_dropped():
     hints = ["New game", "Top left", "Send"]
     assert is_echo("New game, Top left, Send", hints) and is_echo("New game, Top", hints)
     assert not is_echo("New game", hints) and not is_echo("press Send", hints) and not is_echo("hello", [])
+
+
+def test_chatter_is_neither_an_order_nor_an_interruption():
+    attention = Attention("groundjump", Clock())
+    attention.wake()
+    for text in ("Thank you very much.", "Thank you. Thank you.", "Okay.", "Yeah.", "Mm-hmm.", "Cheers.", "I'm sorry.", "Please subscribe."):
+        assert attention.order(text) is None and attention.order(f"Groundjump, {text}") in {None, text}, text
+    assert attention.order("Groundjump, thank you.") is None
+    assert attention.order("Okay.", confirming=True) == attention.order("Okay.", asking=True) == "Okay."
+    assert attention.order("Scroll down, Groundjump.") == "Scroll down"
+
+
+async def test_a_microphone_that_goes_away_is_looked_for(no_hardware, monkeypatch):
+    opened, _ = no_hardware
+    monkeypatch.setattr(control_module, "LOST_SECONDS", 0.04)
+    async with Rig([]) as rig:
+        voice = VoiceControl(Config(), rig.engine, rig.engine.events, asyncio.get_running_loop().call_soon_threadsafe, Says())
+        await voice.start()
+        voice.listener.feed(quiet(0.1))
+        voice._watching = asyncio.ensure_future(voice._watch())
+        said = lambda: " ".join(e["text"] for e in rig.of("say"))  # noqa: E731
+        await rig.until(lambda: "looking for it" in said() and len(opened) > 1)
+        while "hear you again" not in said():
+            voice.listener.feed(quiet(0.1))
+            await asyncio.sleep(0.005)
+        assert said().count("looking for it") == 1
+        await voice._listen(False)
+        await asyncio.wait_for(voice._watching, 1)
+        voice.close()
 
 
 def test_a_noisy_room_stops_counting_as_speech():

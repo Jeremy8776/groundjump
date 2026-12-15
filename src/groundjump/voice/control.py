@@ -8,6 +8,7 @@ spoken tasks may be continued without the name.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import re
 import time
 from collections.abc import Callable
@@ -16,6 +17,7 @@ from typing import Any
 from ..config import Config
 from ..core.engine import Engine
 from ..core.events import Events
+from ..core.fastpath import is_no, is_stop, is_yes, opens_an_order
 from ..core.latency import Trace
 from .attention import Attention, addressed
 from .base import Transcriber, VoiceError
@@ -24,6 +26,7 @@ from .listener import Listener
 from .microphones import listing, microphones, pick, remember
 
 SILENT_SECONDS = 3.0
+LOST_SECONDS = 2.0  # without any sound, not even silence, the microphone is gone
 GOES_ON_SECONDS = 6.0  # after an order, "using Markdown" still belongs to it for this long
 _COMMAND = re.compile(r"^(?:mic|microphone)(?:\s+(?P<what>.+))?$", re.I)
 
@@ -44,6 +47,7 @@ class VoiceControl:
         self.ready = False
         self.on = False  # open mode: is it listening now?
         self._spoken = False  # did the running task come from speech?
+        self._watching: asyncio.Task[None] | None = None
         self._last, self._last_at = "", 0.0  # the order that was spoken last, and when
         self.listener = Listener(
             transcriber,
@@ -57,7 +61,7 @@ class VoiceControl:
             # Reading the window now saves time later: recognition takes longer than reading.
             on_speech=(lambda: soon(engine.prewarm)) if self.open_mic else lambda: None,
             patience=self._patience,
-            starts_over=lambda text: self.open_mic and addressed(text, self.attention.name) is not None,
+            starts_over=self._starts_over,
             on_waiting=lambda order: soon(self._waiting, order),
         )
         events.sinks.append(self._follow)
@@ -155,8 +159,32 @@ class VoiceControl:
             await asyncio.sleep(SILENT_SECONDS)
             if self.on and not self.listener.receiving:
                 self.events.emit("say", text="No sound comes from this microphone. Type mic to choose another.")
+            elif self.on and (self._watching is None or self._watching.done()):
+                self._watching = asyncio.ensure_future(self._watch())
         else:
             print("  the microphone is off")
+
+    async def _watch(self) -> None:
+        """Unplugging a microphone gives no error, only no more sound. Find another one, or the same one again."""
+        wanted, told = self.microphone, False
+        while self.on:
+            await asyncio.sleep(LOST_SECONDS / 2)
+            if not told:
+                wanted = self.microphone
+            if not self.on or time.monotonic() - self.listener.heard_at < LOST_SECONDS:
+                if told:
+                    self._say(f"I can hear you again, through {self.microphone or 'the default microphone'}.")
+                    told = False
+                continue
+            if not told:
+                self.listener.cut_off()
+                self._say("The microphone stopped sending sound. I am looking for it.")
+                told = True
+            with contextlib.suppress(VoiceError):
+                await self._use(wanted)
+            with contextlib.suppress(VoiceError):  # it may not have been open any more
+                await asyncio.to_thread(self.listener.listen, True)
+            await asyncio.sleep(LOST_SECONDS)
 
     def _show_listening(self) -> None:
         self.events.emit("voice", mode="open" if self.on else "muted", name=self.attention.name)
@@ -170,11 +198,21 @@ class VoiceControl:
     def _accept(self, text: str) -> str | None:
         if self._spoken and self.engine.busy:  # "no, the other one" while it works needs no name
             self.attention.wake()
-        return self.attention.order(text, confirming=self.engine.waiting_for == "confirm")
+        waiting = self.engine.waiting_for
+        return self.attention.order(text, confirming=waiting == "confirm", asking=waiting == "question")
+
+    def _starts_over(self, text: str) -> bool:
+        """After half a sentence: "Groundjump, ..." or "no, open Notepad" is a new order, not the rest of it."""
+        corrected = re.match(r"(?:no|actually|sorry)\W+(\w+)", text.strip(), re.I)
+        fresh = bool(corrected and opens_an_order(corrected[1].casefold()))
+        return fresh or (self.open_mic and addressed(text, self.attention.name) is not None)
 
     def _patience(self, order: str) -> float:
         """Voice thread. An answer that was asked for is not a sentence of its own kind: "to", "the blue one"."""
-        if self.engine.waiting_for == "question":
+        waiting = self.engine.waiting_for
+        if is_stop(order) or (waiting == "confirm" and (is_yes(order) or is_no(order))):
+            return 0.0
+        if waiting == "question":
             return A_MOMENT
         return patience(order, self.engine.knows(order))
 

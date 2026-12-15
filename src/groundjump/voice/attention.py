@@ -14,13 +14,23 @@ from collections.abc import Callable
 from difflib import SequenceMatcher
 
 from ..core.fastpath import is_no, is_stop, is_yes, normalise_words
+from .endings import only_an_opening
 
 WINDOW_SECONDS = 10.0
-# What Whisper tends to write for breathing, clicks and music.
-_NOISE = {"you", "thank you", "thanks", "thanks for watching", "thank you for watching", "bye", "bye bye", "so", "oh", "um", "uh", "hmm", "mm"}  # fmt: skip
+# What Whisper tends to write for breathing, clicks and music, and what people say to nobody in particular.
+_CHATTER = re.compile(
+    r"(?:(?:you|so|oh|ah|u[hm]+|e(?:r|rm)+|h?m+|mm ?hmm?|uh ?huh|wow|ok|okay|yeah|yep|alright|right|great|nice|cool|lovely|perfect|brilliant|"
+    r"cheers|(?:im )?sorry|bye|goodbye|see you(?: (?:later|soon|next time|in the next (?:one|video)))?|"
+    r"(?:many )?thanks|thank you|(?:very|so) much|a lot|for watching|(?:please )?(?:like and )?subscribe(?: to (?:my|the) channel)?) ?)+"
+)
 
 
-_OPENERS = {"hey", "hay", "hi", "hello", "yo", "ok", "okay", "oh", "so", "um", "uh", "and", "now", "right", "please"}
+_OPENERS = set("hey hay hi hello yo ok okay oh so um uh erm er and now right please alright then well excuse me no".split())
+
+
+def is_chatter(text: str) -> bool:
+    """ "Thank you. Thank you.", "okay", "mm-hmm": no order, and no reason to interrupt one."""
+    return bool(_CHATTER.fullmatch(normalise_words(text)))
 
 
 def _skeleton(text: str) -> str:
@@ -47,9 +57,21 @@ def addressed(text: str, name: str) -> str | None:
         else:  # too short to go by sound: "Mary" and "more" would be the same
             heard, target = joined.casefold(), "".join(re.findall(r"\w+", name.casefold()))
         ratio = SequenceMatcher(None, heard, target).ratio()
-        if ratio > best and abs(len(heard) - len(target)) < 2:
+        # "Gran jumped in the car" is about somebody else, "ground jumped, scroll down" is not
+        told = re.match(r"\w*ed\s+\w", text[words[count - 1].start():]) and not name.casefold().endswith("ed")
+        if ratio > best and abs(len(heard) - len(target)) < 2 and not told:
             best, end = ratio, words[count - 1].end()
-    return None if end is None else text[end:].lstrip(" ,.:;!?-").strip()
+    if end is None:
+        return None
+    rest = text[end:].lstrip(" ,.:;!?-").strip()
+    again = addressed(rest, name) if rest else None  # "Groundjump. Groundjump, stop."
+    return rest if again is None else again
+
+
+def called_last(text: str, name: str) -> str | None:
+    """What was said before the name, for "scroll down, Groundjump". None when it does not end like that."""
+    order, comma, last = text.rpartition(",")
+    return order.strip() if comma and order.strip() and addressed(last, name) == "" else None
 
 
 def only_a_misheard_name(text: str, name: str) -> bool:
@@ -78,17 +100,22 @@ class Attention:
         """For the next few seconds the name is not needed."""
         self._until = self._clock() + WINDOW_SECONDS
 
-    def order(self, text: str, *, confirming: bool = False) -> str | None:
-        """The order in `text`, or None. `confirming` means a yes or no is being waited for."""
+    def order(self, text: str, *, confirming: bool = False, asking: bool = False) -> str | None:
+        """The order in `text`, or None. `confirming` means a yes or no is being waited for, and
+        `asking` an answer of any kind."""
         if is_stop(text):  # always counts, because stopping by mistake is cheap
             return text
         named = addressed(text, self.name)
+        if named is None:
+            named = called_last(text, self.name)
+        answer = (confirming or asking) and (is_yes(named or text) or is_no(named or text))
         if named is not None:
             self.wake()
-            if not named:
+            if not named or (is_chatter(named) and not answer and not only_an_opening(named)):
                 self._on_wake()
-            return named or None
-        if normalise_words(text) in _NOISE:
+                return None
+            return named
+        if is_chatter(text) and not answer:
             return None
         if self._clock() > self._until or (confirming and not (is_yes(text) or is_no(text))):
             self._on_ignored(text)

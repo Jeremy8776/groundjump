@@ -17,15 +17,18 @@ from .screens import asks_about_screens, describe, find_screen
 from .web import named_site
 
 _POLITE = re.compile(
-    r"^(?:(?:ok|okay|now|and|then|please|just|can you|could you|would you|hey)[,\s]+)+", re.I
+    r"^(?:(?:ok|okay|now|and|then|please|just|no|actually|sorry|can you|could you|would you|hey)[,\s]+)+", re.I
 )
 _TRAIL = re.compile(r"(?:[,\s]+(?:please|now|thanks|thank you|for me))+$", re.I)
-_STOP = {
-    "stop", "stop it", "stop stop", "stop now", "cancel", "cancel that", "abort", "halt", "never mind",
-    "nevermind", "forget it", "stop that", "wait stop", "no stop",
-}  # fmt: skip
-_YES = {"yes", "yes please", "confirm", "confirmed", "yes confirm", "go ahead", "do it", "yes do it", "send it", "yep"}
-_NO = {"no", "nope", "dont", "do not", "no dont", "deny", "no thanks"}
+# Nothing but these words may be in it: "stop stop, please" is for us, "stop the music" is an order.
+_HALT = r"(?:stop|cancel|abort|halt|never ?mind|forget it)"
+_STOP = re.compile(
+    rf"(?:(?:ok|okay|oh|no|please|just|hey|right|wait|hang on|hold on) )*{_HALT}(?: (?:{_HALT}|it|that|this|there|now|everything|please|no|wait))*"
+)
+_AGREE = r"(?:yes|yeah|yep|yup|sure|ok|okay|confirm(?:ed)?|of course|(?:please )?(?:go ahead|go on|do it|do that|send it))"
+_YES = re.compile(rf"{_AGREE}(?: (?:{_AGREE}|then|please|thanks|thank you))*")
+_REFUSE = r"(?:no|nope|nah|deny|not now|not yet|leave it|(?:please )?(?:dont|do not)(?: (?:do|send|press) (?:it|that))?)"
+_NO = re.compile(rf"{_REFUSE}(?: (?:{_REFUSE}|thanks|thank you|please))*")
 
 _COUNTS = {"once": 1, "twice": 2, "a": 1, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "ten": 10}
 _COUNT = r"(?:\s+(?P<n>\d+|once|twice|one|two|three|four|five|ten)(?:\s+times?)?)?"
@@ -64,15 +67,15 @@ def clean(text: str) -> str:
 
 
 def is_stop(text: str) -> bool:
-    return normalise_words(text) in _STOP
+    return bool(_STOP.fullmatch(normalise_words(text)))
 
 
 def is_yes(text: str) -> bool:
-    return normalise_words(text) in _YES
+    return bool(_YES.fullmatch(normalise_words(text)))
 
 
 def is_no(text: str) -> bool:
-    return normalise_words(text) in _NO
+    return bool(_NO.fullmatch(normalise_words(text)))
 
 
 def opens_an_order(word: str) -> bool:
