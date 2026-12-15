@@ -265,6 +265,13 @@ class MacPlatform(Platform):
         if not self.reader.lands_on(ref, x, y, pid):
             raise PlatformError("something else lies over that element now, so I did not click")
 
+    def _still_there(self, x: int, y: int, pid: int) -> None:
+        if self._checked and self._checked[:2] == (x, y):
+            return self._hit(self._checked[2], x, y, pid)
+        ref = self.reader.at(x, y)
+        if ref is None or self.reader.pid(ref) != pid:
+            raise PlatformError("another app lies over that place, or nothing can be read there, so I did not click")
+
     def _mouse(self) -> Input:
         if self._input is None:
             raise PlatformError("the macOS backend has not started")
@@ -304,17 +311,16 @@ class MacPlatform(Platform):
         self._mouse().wheel(*rect.center, direction, amount, cancel, self._guard(window.pid))
 
     def click_at(self, x: int, y: int, how: str, cancel: CancelToken) -> None:
-        """When element_at looked at this place, the same element must still be there."""
+        """Lands only on the app in front: on the element that element_at found at this very place, when it was
+        asked, else at least on something of that app."""
         window = self._bring_to_front()
         cancel.check()
-        if self._checked and self._checked[:2] == (x, y):
-            self._hit(self._checked[2], x, y, window.pid)
+        self._still_there(x, y, window.pid)
         self._mouse().click(x, y, how, cancel, self._guard(window.pid))
 
     def drag(self, x: int, y: int, to_x: int, to_y: int, cancel: CancelToken) -> None:
         window = self._bring_to_front()
-        if self._checked and self._checked[:2] == (x, y):
-            self._hit(self._checked[2], x, y, window.pid)
+        self._still_there(x, y, window.pid)
         self._mouse().drag(x, y, to_x, to_y, cancel, self._guard(window.pid))
 
     # ----------------------------------------------------------------- apps

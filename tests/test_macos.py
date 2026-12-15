@@ -145,6 +145,21 @@ def test_click_at_checks_the_element_seen_by_element_at() -> None:
     assert len(d.posted) == 3
 
 
+@pytest.mark.parametrize("there", [Node(OTHER, {"AXRole": "AXWindow"}), None])
+@pytest.mark.parametrize("asked", [True, False])
+def test_the_mouse_never_presses_where_our_app_is_not_on_top(there, asked) -> None:
+    d, platform, _ = rig()
+    platform.snapshot()
+    d.on_top[(150, 125)] = there
+    if asked:
+        assert platform.element_at(150, 125) is None
+    with pytest.raises(PlatformError, match="another app"):
+        platform.click_at(150, 125, "left", CancelToken())
+    with pytest.raises(PlatformError, match="another app"):
+        platform.drag(150, 125, 200, 125, CancelToken())
+    assert d.posted == []
+
+
 def test_element_at_ignores_other_apps() -> None:
     d, platform, _ = rig()
     d.on_top[(10, 10)] = Node(OTHER, {"AXRole": "AXButton"})
@@ -205,7 +220,8 @@ def test_typed_text_never_splits_a_character() -> None:
 
 
 def test_pointer_counts_our_own_moves() -> None:
-    d, platform, _ = rig()
+    d, platform, parts = rig()
+    d.on_top[(300, 300)] = parts["send"]
     x, y, before = platform.pointer()
     platform.click_at(300, 300, "left", CancelToken())
     assert platform.pointer() == (300, 300, before + 6)

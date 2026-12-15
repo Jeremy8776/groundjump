@@ -6,9 +6,11 @@ reply is. Invariants: text inside <think> blocks is never parsed as an action, a
 malformed object becomes an `ActionError`, never a guess. Two other spellings with one clear meaning are
 taken: `{"click_at":{...}}`, and a "click" with x and y instead of an id.
 
-`{"do":"click","ids":[3,4,5]}` is short for three click lines, and becomes three single clicks, so
-safety, history and stop stay per click. When the object starts with exactly `"do":"click","ids":[`,
-each id runs as soon as the comma or bracket after it is written, never while a number may still grow.
+`{"do":"click","how":"left","ids":[3,4,5]}` is short for three click lines, and becomes three single
+clicks, so safety, history and stop stay per click. When the object starts exactly like that, with the kind
+of press before the ids, each id runs as soon as the comma or bracket after it is written, never while a
+number may still grow. Without "how" in front, it could still follow ("how":"right"), so nothing runs before
+the object is complete.
 """
 
 from __future__ import annotations
@@ -58,8 +60,8 @@ DIRS = ("up", "down", "left", "right", "top", "bottom")
 SIZE_WAYS = ("bigger", "smaller")
 MAX_TEXT = 20_000
 MAX_IDS = 50
-# The start of a batch that can run before it is finished: nothing but "do" comes before the ids.
-_EARLY = re.compile(r'\{\s*"do"\s*:\s*"click"\s*,\s*"ids"\s*:\s*\[\s*((?:\d+\s*,\s*)*\d+)\s*[,\]]')
+# The start of a batch that can run before it is finished: what kind of press it is, then the ids.
+_EARLY = re.compile(r'\{\s*"do"\s*:\s*"click"\s*,\s*"how"\s*:\s*"(left|right|double)"\s*,\s*"ids"\s*:\s*\[\s*((?:\d+\s*,\s*)*\d+)\s*[,\]]')
 
 
 class ActionError(ValueError):
@@ -281,9 +283,9 @@ class ActionStream:
         found = _EARLY.fullmatch("".join(self._object))
         if not found:
             return []
-        ids = re.findall(r"\d+", found[1])[self._sent : MAX_IDS]
+        ids = re.findall(r"\d+", found[2])[self._sent : MAX_IDS]
         self._sent += len(ids)
-        return [parse_action({"do": "click", "id": element}) for element in ids]
+        return [parse_action({"do": "click", "how": found[1], "id": element}) for element in ids]
 
     def _outside(self, char: str) -> None:
         self._tail = (self._tail + char)[-len(self._CLOSE):]
@@ -303,8 +305,10 @@ class ActionStream:
         except (ValueError, RecursionError):
             return [ActionError(f"not valid JSON: {text[:120]}")]
         if sent:  # the rest of a batch that started early
-            if set(raw) != {"do", "ids"}:
-                return [ActionError(f"{sent} ids were pressed as plain clicks already. Write any other field before ids")]
+            if set(raw) != {"do", "how", "ids"}:
+                return [ActionError(f"the first {sent} of these ids were pressed already. Write nothing after ids")]
+            if (found := _EARLY.match(text)) and raw["how"] != found[1]:  # written twice, and the last one counts in JSON
+                return [ActionError(f"{sent} ids were pressed with how={found[1]} already, as it says before ids")]
             try:
                 return list(parse_actions(raw)[sent:])
             except ActionError as exc:

@@ -7,9 +7,9 @@ from dataclasses import replace
 import pytest
 from helpers import Rig
 
-from groundjump.core import reflex
+from groundjump.core import evidence, reflex
 from groundjump.core.actions import Action, ActionError, parse_action
-from groundjump.core.elements import Element, Snapshot, Window
+from groundjump.core.elements import Element, Rect, Snapshot, Window
 from groundjump.core.latency import Trace
 from groundjump.core.task import Outcome, Task
 from groundjump.platform.mock import MockPlatform, button
@@ -18,6 +18,7 @@ from groundjump.platform.mock import MockPlatform, button
 @pytest.fixture(autouse=True)
 def short_patience(monkeypatch):
     monkeypatch.setattr(reflex, "QUIET_S", 0.15)
+    monkeypatch.setattr(reflex, "HOLD_S", 0.05)
 
 
 def wizard(pages: int = 4, platform: MockPlatform | None = None) -> MockPlatform:
@@ -232,6 +233,76 @@ async def test_counted_presses_wait_for_each_page(monkeypatch):
     platform = Slowly([], 0.1)
     _, task, _ = await run(platform, repeat(name="Next", times=2))
     assert platform.pressed_on == ["Page 1", "Page 2"] and task.troubles == 0
+
+
+# ------------------------------------------------------------------ what changes by itself
+
+
+class Ticking(MockPlatform):
+    """A wizard whose pages come `answer_s` after the press, beside a text that changes every `tick_s`."""
+
+    def __init__(self, says, tick_s: float, answer_s: float, page="Page {}") -> None:
+        super().__init__([Element(0, "text", page.format(1)), Element(0, "text", says(0)), button("Next")])
+        self.says, self.tick_s, self.answer_s, self.page = says, tick_s, answer_s, page
+        self.pressed_on: list[int] = []
+        self.started, self.due, self.at = time.monotonic(), None, 1
+        self.on_click["Next"] = self._go
+
+    def _go(self) -> None:
+        self.pressed_on.append(self.at)
+        self.due = self.due or time.monotonic() + self.answer_s
+
+    def snapshot(self) -> Snapshot:
+        now = time.monotonic()
+        if self.due and now >= self.due:
+            self.due, self.at = None, self.at + 1
+        shown = [self.page.format(self.at), self.says(int((now - self.started) / self.tick_s)), "Finish" if self.at >= 3 else "Next"]
+        self.elements = [e if e.name == name else replace(e, name=name) for e, name in zip(self.elements, shown, strict=True)]
+        return super().snapshot()
+
+
+@pytest.mark.parametrize("page", ["Page {}", "About page {} of your setup"])
+@pytest.mark.parametrize(
+    ("says", "tick_s"),
+    [(lambda n: f"12:{n // 60:02}:{n % 60:02}", 0.01), (lambda n: f"{900 - n} seconds left", 0.04), (lambda n: "Live" + "." * (n % 4), 0.04)],
+    ids=["clock", "countdown", "dots"],
+)
+async def test_a_text_that_changes_by_itself_is_no_sign_that_a_press_worked(monkeypatch, says, tick_s, page):
+    monkeypatch.setattr(reflex, "QUIET_S", 2.0)
+    platform = Ticking(says, tick_s, answer_s=0.2, page=page)
+    _, task, _ = await run(platform, repeat(name="Next", until="Finish"))
+    assert platform.pressed_on == [1, 2] and task.troubles == 0, task.history
+
+
+async def test_a_press_that_does_nothing_is_not_repeated_because_of_a_clock():
+    platform = Ticking(lambda n: f"{900 - n} seconds left", 0.04, answer_s=60)
+    _, task, _ = await run(platform, repeat(name="Next", until="Finish"))
+    assert platform.pressed_on == [1] and "did not bring anything new" in task.history[-1]
+
+
+def test_evidence_needs_a_text_to_hold_still_once_and_then_trusts_its_place():
+    def seen(page: str, clock: str = "12:01", *more: Element) -> Snapshot:
+        place = Element(3, "button", "Next", rect=Rect(0, 0, 9, 9), actions=frozenset({"click"}))
+        return Snapshot(Window(1, "Setup"), [Element(1, "text", page), Element(2, "text", clock), place, *more])
+
+    pressed = evidence.key(seen("1").elements[2])
+    learnt = evidence.Evidence(1.0)
+    wait = learnt.since(seen("1"), pressed)
+    assert wait.look(seen("1", "12:02"), 0.0) is None and not wait.shown  # a time of day never counts
+    assert wait.look(seen("2"), 0.1) == 1.0 and not wait.shown
+    assert wait.look(seen("2"), 0.6) == 0.5 and not wait.shown
+    assert wait.look(seen("2"), 1.1) is None and wait.shown
+    again = learnt.since(seen("2"), pressed)
+    again.look(seen("3"), 2.0)
+    assert again.shown
+    fresh = evidence.Evidence(1.0).since(seen("1"), pressed)
+    fresh.look(seen("1", "12:01", Element(4, "button", "Finish")), 0.0)  # a new element is a sign at once
+    assert fresh.shown
+    grey = evidence.Evidence(1.0).since(seen("1"), pressed)
+    off = seen("1")
+    off.elements[2] = replace(off.elements[2], enabled=False)
+    grey.look(off, 0.0)
+    assert grey.shown
 
 
 # ------------------------------------------------------------------ speed

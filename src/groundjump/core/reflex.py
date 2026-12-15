@@ -9,8 +9,9 @@ Invariants, each round:
 - a near tie between names ends the loop, because a guess costs more than a model call;
 - CONFIRM asks the user every time, as a single click does, and grants work the same; BLOCK ends it;
 - another window in front ends it, and the stop token is checked;
-- the same element on an unchanged screen is only pressed again after the last press visibly did
-  something, unless the order asked for a count ("press plus five times");
+- the same element in the same place is only pressed again after the last press visibly did something,
+  unless the order asked for a count ("press plus five times"). A clock that ticks is not a sign of that,
+  see evidence.py;
 - a change only counts once the screen holds still and is not loading: "Loading" beside the old Next
   button is not the next page. A counted press that shows nothing waits COUNT_S before the next one.
 Hard caps: MAX_PRESSES presses, and QUIET_S seconds without anything to press.
@@ -30,6 +31,7 @@ from . import safety
 from .actions import Action
 from .cancel import Cancelled, CancelToken
 from .elements import Element, Snapshot, clip
+from .evidence import HOLD_S, Evidence, Key, Wait, key
 from .matching import ACCEPT, find, normalise, score
 from .task import Outcome, Task
 
@@ -48,9 +50,9 @@ _LOADING = re.compile(r"\b(?:loading|please wait|one moment|processing|working o
 
 @dataclass
 class _Press:
-    key: tuple[object, ...]  # which element, where
+    key: Key
     at: float
-    changed: bool = False  # the screen has looked different since, at least once
+    changed: bool = False  # the screen has shown since that the press did something
 
 
 async def repeat(ex: Executor, task: Task, action: Action, snap: Snapshot) -> Outcome:
@@ -73,6 +75,7 @@ class _Loop:
         self.cap = action.times or MAX_PRESSES
         self.presses, self.why, self.failed, self.reached = 0, "", False, False
         self.pressed: Element | None = None
+        self.evidence = Evidence(0 if self.counted else HOLD_S)  # a counted press goes on without a sign anyway
         self.started = snap.signature()
 
     async def run(self) -> Outcome:
@@ -96,7 +99,7 @@ class _Loop:
             if element is None and _tied(action.name, snap):
                 self.why = f'more than one thing matches "{clip(action.name, 60)}"'
                 return Outcome.LOOK
-            stuck = bool(element and last and not self.counted and last.key == _key(element) and not last.changed)
+            stuck = bool(element and last and not self.counted and last.key == key(element) and not last.changed)
             if element is None or stuck:
                 since = last.at if stuck and last else quiet_since
                 patience = QUIET_S if last or _loading(snap) else FIRST_S
@@ -115,7 +118,7 @@ class _Loop:
                     return Outcome.LOOK
                 await self._next_look(snap, quiet_since + QUIET_S, last)
                 continue
-            last = _Press(_key(element), time.monotonic())
+            last = _Press(key(element), time.monotonic())
             quiet_since = last.at
             if self.presses < self.cap:
                 await self._next_look(snap, last.at + (COUNT_S if self.counted else QUIET_S), last)
@@ -123,7 +126,8 @@ class _Loop:
                 self.snap = await self.ex.worker.run(self.platform.snapshot)
 
     async def _next_look(self, before: Snapshot, deadline: float, last: _Press | None) -> None:
-        self.snap, changed = await self.ex.worker.run(_changed, self.platform, before, deadline, self.task.action_token)
+        wait = self.evidence.since(before, last.key if last else None)
+        self.snap, changed = await self.ex.worker.run(_changed, self.platform, before, deadline, self.task.action_token, wait)
         if last and changed:
             last.changed = True
 
@@ -204,27 +208,27 @@ class _Loop:
         return Outcome.LOOK
 
 
-def _changed(platform: Platform, before: Snapshot, deadline: float, token: CancelToken) -> tuple[Snapshot, bool]:
+def _changed(platform: Platform, before: Snapshot, deadline: float, token: CancelToken, wait: Wait) -> tuple[Snapshot, bool]:
     """Worker thread. The next snapshot that holds still and is not loading after something changed, or the last
-    one at the deadline. And whether anything changed: a new target can look just like the old one."""
-    old, loading = _look(before), _loading(before)
-    previous, restless_until, differs = None, 0.0, False
+    one at the deadline. And whether what changed shows that the press did something."""
+    loading = _loading(before)
+    previous, restless_until = None, 0.0
     while True:
         token.check()
         platform.watch()  # before the look, so nothing that happens after it is missed
         snap = platform.snapshot()
         now, look = time.monotonic(), _look(snap)
         left = deadline - now
-        differs = differs or look != old
+        settles = wait.look(snap, now)
         if left <= 0:
-            return snap, differs and _loading(snap) <= loading  # still loading: let the model look
-        waiting = not differs or _loading(snap) > loading
+            return snap, wait.shown and _loading(snap) <= loading  # still loading: let the model look
+        waiting = not wait.shown or _loading(snap) > loading
         if not waiting:
             restless_until = restless_until or now + RESTLESS_S
             if look == previous or now >= restless_until:
                 return snap, True
         previous = look
-        sign = platform.changed(left if waiting else STILL_S, token)
+        sign = platform.changed(min(left, settles or left) if waiting else STILL_S, token)
         if sign is False and not waiting:
             return snap, True
         if sign is None:
@@ -237,12 +241,8 @@ def _loading(snap: Snapshot) -> int:
 
 
 def _look(snap: Snapshot) -> int:
-    """Everything that can show that a press did something, positions included."""
+    """Everything that has to hold still before the next press, positions included."""
     return hash((snap.signature(), tuple(e.rect for e in snap.elements)))
-
-
-def _key(element: Element) -> tuple[object, ...]:
-    return element.role, element.name, element.rect
 
 
 def _shows(text: str, snap: Snapshot) -> bool:

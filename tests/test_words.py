@@ -225,7 +225,7 @@ def test_a_batch_of_ids_is_one_click_per_id_in_order():
 
 def test_ids_run_as_soon_as_each_number_is_complete_and_never_before():
     stream = ActionStream()
-    assert stream.feed('{"do":"click","ids":[3') == []  # it may still become 35
+    assert stream.feed('{"do":"click","how":"left","ids":[3') == []  # it may still become 35
     assert stream.feed("5") == []
     assert stream.feed(",") == [Action("click", id=35)]
     assert stream.feed(" 4") == []
@@ -236,22 +236,32 @@ def test_ids_run_as_soon_as_each_number_is_complete_and_never_before():
 
 @pytest.mark.parametrize("size", [1, 3, 1000])
 def test_early_ids_do_not_depend_on_chunks(size):
-    text = '{"do":"click","ids":[12, 3 ,40]}\n{"do":"click","how":"double","ids":[7,8]}'
+    text = '{"do":"click","how":"left","ids":[12, 3 ,40]}\n{"do":"click","how":"double","ids":[7,8]}'
     items = feed(*[text[i : i + size] for i in range(0, len(text), size)])
     assert [(a.id, a.how) for a in items] == [(12, "left"), (3, "left"), (40, "left"), (7, "double"), (8, "double")]
 
 
+def test_a_kind_of_press_after_the_ids_still_counts_for_all_of_them():
+    stream = ActionStream()
+    assert stream.feed('{"do":"click","ids":[3,4]') == []  # what kind of press it is may still follow
+    assert stream.feed(',"how":"right"}') == [Action("click", id=3, how="right"), Action("click", id=4, how="right")]
+
+
 def test_a_batch_that_changes_its_mind_after_the_ids_is_reported():
-    items = feed('{"do":"click","ids":[3,4],"how":"double"}')
-    assert items[:2] == [Action("click", id=3), Action("click", id=4)]
-    assert isinstance(items[2], ActionError) and "before ids" in str(items[2])
+    for rest in ('"how":"right"', '"id":9'):
+        items = feed('{"do":"click","how":"left","ids":[3,4],' + rest + "}")
+        assert items[:2] == [Action("click", id=3), Action("click", id=4)], rest
+        assert len(items) == 3 and isinstance(items[2], ActionError) and "already" in str(items[2]), rest
 
 
 def test_bad_batches_are_errors_and_run_nothing():
-    for text in ('{"do":"click","ids":[]}', '{"do":"click","ids":"3,4"}', '{"do":"click","how":"left","ids":[3,{}]}'):
+    for text in ('{"do":"click","ids":[]}', '{"do":"click","ids":"3,4"}', '{"do":"click","ids":[3,{}]}'):
         items = feed(text)
         assert len(items) == 1 and isinstance(items[0], ActionError), text
-    assert len(feed('{"do":"click","ids":[' + ",".join(["1"] * 60) + "]}")) == 51  # 50 clicks, then the error
+    many = "[" + ",".join(["1"] * 60) + "]}"
+    assert len(feed('{"do":"click","how":"left","ids":' + many)) == 51  # 50 clicks, then the error
+    (only,) = feed('{"do":"click","ids":' + many)
+    assert isinstance(only, ActionError)
 
 
 # ------------------------------------------------------- several presses at once
