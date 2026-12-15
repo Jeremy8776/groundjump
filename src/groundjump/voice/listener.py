@@ -8,6 +8,48 @@ A pause ends a piece, not always a sentence. `patience` says how long to wait fo
 words so far. When more comes, the sound of both is recognised again as one, because a speech model
 hears a whole sentence better than its halves. Waiting is counted in sound, not on a clock, so that
 slow recognition cannot use up the time the user has to go on.
+
+Recognising early
+-----------------
+Two threads. The voice thread cuts the sound and decides. The recognise thread runs every call to
+the speech model, one at a time, so model calls never overlap. 150 ms into a pause the segmenter
+hands on the sound so far, and the recognise thread starts on it while the voice thread goes on
+listening. When the pause completes, that early result is used if it is for the same sound:
+
+- same stretch of speech, and no voiced frame since (`Piece.serial` and `Piece.spoken`);
+- the final sound starts with exactly the early sound, and what was added is no louder than it, so
+  Whisper's volume step (`louder`) treats both the same. Whisper fills any sound up to 30 seconds
+  with silence, so a little more quiet at the end does not change the words;
+- the same hints.
+
+Anything else is thrown away and recognised again. If the user goes on talking, the early try only
+costs time on the recognise thread. It calls nothing the user can see: no `accept`, no orders, no
+"hearing" text. Only `on_speech` (reading the screen early) may run for it, which is harmless.
+
+At most one early try per pause, none while the last one is still running, and none at all while
+the last recognition took more than SLOWEST_MS. A thrown-away try can hold up the next real
+recognition. The next piece can end at the earliest about 600 ms later (some speech, then a full
+pause), so a try under about 600 ms never holds anything up. Up to 1 s, the rare hold-up is under
+0.4 s, against a saving of up to 0.3 s on every order. Beyond that a slow processor would lose more
+than it gains.
+
+A shorter pause
+---------------
+When the early result is a complete order that the engine can carry out as it is (`patience` is
+0), the piece ends after SHORT_MS of quiet instead of 450 ms. "Stop" ends as soon as it is known.
+
+Why 300 ms: in fluent speech the gaps inside a phrase, including the silent closure before a "t"
+or "k", are mostly under 200 ms. So 300 ms of quiet after a complete order means the speaker has
+stopped, or is hesitating. Not for dictation, which waits longer anyway, and not when the piece goes
+on a sentence that is held.
+
+Why "stop" may be faster: stopping by mistake is cheap, and stopping late is not.
+
+The risk that is left: a hesitation of 300 to 450 ms after an order that is complete by itself,
+such as "press save ... as" or "scroll down ... to the bottom". The first part then runs before
+the rest is heard. The rest still arrives, and `goes_on` in control joins "as ..." or "to ..." to
+the last order, but the first action has already happened. With 450 ms the same is true of longer
+hesitations, so this only widens a risk that was there before.
 """
 
 from __future__ import annotations
@@ -18,6 +60,8 @@ import re
 import threading
 import time
 from collections.abc import Callable
+from concurrent.futures import Future, ThreadPoolExecutor
+from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
@@ -26,12 +70,26 @@ from ..core.fastpath import is_stop
 from .attention import is_chatter
 from .base import SAMPLE_RATE, Transcriber, VoiceError
 from .endings import unfinished
-from .segmenter import Segmenter
+from .segmenter import Piece, Segmenter
 
 LONGEST = 25.0  # seconds. Whisper hears 30 at a time
+SHORT_MS = 300  # the pause after a complete, known order. See the header
+SLOWEST_MS = 1000.0  # no early tries while recognition is slower than this
 
 log = logging.getLogger("groundjump")
 _FLUSH, _DROP = "flush", "drop"
+
+
+@dataclass(eq=False)
+class _Early:
+    """One early try, tied to the sound and hints it was made from."""
+
+    piece: Piece
+    hints: list[str]
+    result: Future[tuple[bool, str]]
+    told: bool = False  # on_speech has run for it
+    order: str | None = None
+    previewed: bool = False
 
 
 class Listener:
@@ -45,15 +103,18 @@ class Listener:
         *,
         hints: Callable[[], list[str]] = list,
         accept: Callable[[str], str | None] = lambda text: text,
+        preview: Callable[[str], str | None] = lambda text: text,
         on_speech: Callable[[], None] = lambda: None,
         patience: Callable[[str], float] = lambda order: 0.0,
         starts_over: Callable[[str], bool] = lambda text: False,
         on_waiting: Callable[[str], None] = lambda order: None,
         device: int | None = None,
+        early: bool = True,
     ) -> None:
+        """`preview` is `accept` without side effects. It may be asked about words that are thrown away."""
         self.transcriber = transcriber
         self._on_order, self._on_state, self._hints = on_order, on_state, hints
-        self._accept, self._on_speech = accept, on_speech
+        self._accept, self._preview, self._on_speech = accept, preview, on_speech
         self._patience, self._starts_over, self._on_waiting = patience, starts_over, on_waiting
         self._held: np.ndarray | None = None  # the sound of a sentence that may go on
         self._order = ""  # what it says so far
@@ -64,7 +125,10 @@ class Listener:
         self.receiving = False  # has any sound arrived since the microphone was opened?
         self.heard_at = 0.0  # when sound last came in. An open microphone also sends silence
         self._sound: queue.Queue[np.ndarray | str | None] = queue.Queue()
-        self._segmenter = Segmenter()
+        self._segmenter = Segmenter(early_ms=150 if early else 0)
+        self._early: _Early | None = None
+        self.last_ms = 0.0  # how long the last recognition took
+        self._worker = ThreadPoolExecutor(1, thread_name_prefix="recognise")
         self._thread = threading.Thread(target=self._run, name="voice", daemon=True)
 
     def start(self) -> None:
@@ -112,6 +176,7 @@ class Listener:
         self._sound.put(None)
         if self._thread.is_alive():
             self._thread.join(2)
+        self._worker.shutdown(wait=False, cancel_futures=True)
 
     def feed(self, audio: np.ndarray) -> None:
         """Sound in, from the microphone callback or from a test."""
@@ -144,20 +209,34 @@ class Listener:
     def _run(self) -> None:
         while (item := self._sound.get()) is not None:
             if isinstance(item, str):
-                tail = self._segmenter.flush()
+                tail = self._segmenter.end()
                 pieces = [] if tail is None or item == _DROP else [tail]
+                if item == _DROP:
+                    self._early = None
             else:
-                pieces = self._segmenter.feed(item)
+                pieces = self._segmenter.cut(item)
+            finals = []
             for piece in pieces:
+                if not piece.final:
+                    self._try_early(piece)
+                    continue
+                finals.append(piece)
                 try:
                     self._recognise(piece)
                 except Exception:  # one bad piece must not end listening
+                    log.exception("speech recognition failed")
+            if not finals and not isinstance(item, str):
+                try:
+                    if (sooner := self._hurry()) is not None:
+                        finals.append(sooner)
+                        self._recognise(sooner)
+                except Exception:
                     log.exception("speech recognition failed")
             if self._held is None:
                 continue
             if isinstance(item, str):
                 self._let_go(item != _DROP)  # the key was released, or the microphone turned off
-            elif not pieces:
+            elif not finals:
                 self._wait -= len(item) / SAMPLE_RATE
                 if self._wait <= 0 and not self._segmenter.hearing:
                     self._let_go()
@@ -168,12 +247,100 @@ class Listener:
         if give:
             self._on_order(order, self._took)
 
-    def _recognise(self, piece: np.ndarray) -> None:
+    # ------------------------------------------------------------ recognise thread
+
+    def _is_speech(self, sound: np.ndarray) -> bool:
+        return self.transcriber.is_speech(sound)
+
+    def _transcribe(self, sound: np.ndarray, hints: list[str]) -> str:
         started = time.perf_counter()
-        if not self.transcriber.is_speech(piece):
+        try:
+            return self.transcriber.transcribe(sound, hints)
+        finally:
+            self.last_ms = (time.perf_counter() - started) * 1000
+
+    def _hear(self, sound: np.ndarray, hints: list[str]) -> tuple[bool, str]:
+        if not self._is_speech(sound):
+            return False, ""
+        return True, self._transcribe(sound, hints)
+
+    # ----------------------------------------------------------------- early tries
+
+    def _try_early(self, piece: Piece) -> None:
+        if self._early is not None and not self._early.result.done():
+            return  # one job at a time, so tries never pile up
+        if self.last_ms > SLOWEST_MS:
+            self._early = None
             return
-        self._on_speech()
-        text = self.transcriber.transcribe(piece, self._hints())
+        hints = self._hints()
+        self._early = _Early(piece, hints, self._worker.submit(self._hear, piece.sound, hints))
+
+    def _ready(self, early: _Early) -> tuple[bool, str] | None:
+        try:
+            return early.result.result()
+        except Exception:  # recognised again when the pause completes
+            log.info("early speech recognition failed", exc_info=True)
+            return None
+
+    def _hurry(self) -> Piece | None:
+        """End the pause sooner when the early result is a complete, known order. Never shows anything."""
+        early = self._early
+        if early is None or not early.result.done() or not self._segmenter.still(early.piece):
+            return None
+        heard = self._ready(early)
+        if heard is None or not heard[0]:
+            return None
+        if not early.told:
+            early.told = True
+            self._on_speech()
+        if not early.previewed:
+            early.previewed = True
+            early.order = self._preview(heard[1]) if re.search(r"\w", heard[1]) else None
+        order = early.order
+        if not order:
+            return None
+        if is_stop(order):
+            need = 0
+        elif self._held is None and self._patience(order) <= 0:
+            need = SHORT_MS
+        else:
+            return None
+        return self._segmenter.cut_now() if self._segmenter.quiet_ms >= need else None
+
+    def _take_early(self, piece: Piece) -> tuple[bool, str, bool] | None:
+        """(is speech, text, on_speech ran) from the early try, if it was made from this very sound."""
+        early, self._early = self._early, None
+        if early is None or early.piece.serial != piece.serial or early.piece.spoken != piece.spoken:
+            return None
+        before, sound = early.piece.sound, piece.sound
+        if len(sound) < len(before) or not np.array_equal(sound[: len(before)], before):
+            return None
+        added = sound[len(before) :]
+        if len(added) and float(np.abs(added).max()) > float(np.abs(before).max(initial=0)):
+            return None
+        if early.hints != self._hints():
+            return None
+        heard = self._ready(early)  # may still have to wait for the end of it
+        return None if heard is None else (*heard, early.told)
+
+    # --------------------------------------------------------------------- pieces
+
+    def _recognise(self, piece: Piece) -> None:
+        # Starts when the pause has ended, so the trace shows only what the user really waited for.
+        started = time.perf_counter()
+        sound = piece.sound
+        early = self._take_early(piece)
+        if early is not None:
+            speech, text, told = early
+            if not speech:
+                return
+            if not told:
+                self._on_speech()
+        else:
+            if not self._worker.submit(self._is_speech, sound).result():
+                return
+            self._on_speech()
+            text = self._worker.submit(self._transcribe, sound, self._hints()).result()
         if not re.search(r"\w", text):
             return
         if self._held is not None and is_chatter(text):
@@ -182,8 +349,8 @@ class Listener:
             self._let_go(give=not is_stop(text) and not unfinished(self._order))
         before = self._order
         if self._held is not None:
-            piece = np.concatenate([self._held, piece])
-            whole = self.transcriber.transcribe(piece, self._hints())
+            sound = np.concatenate([self._held, sound])
+            whole = self._worker.submit(self._transcribe, sound, self._hints()).result()
             order = self._accept(whole) if re.search(r"\w", whole) else None
             order = order or f"{before.rstrip(' .,!?…-')} {text}"  # the name was lost, so keep what was heard
         else:
@@ -192,9 +359,9 @@ class Listener:
         if not order or not re.search(r"\w", order):
             return
         self._wait = self._patience(order)
-        if self._wait <= 0 or len(piece) > LONGEST * SAMPLE_RATE:
+        if self._wait <= 0 or len(sound) > LONGEST * SAMPLE_RATE:
             self._held, self._order = None, ""
             self._on_order(order, self._took)
             return
-        self._held, self._order = piece, order
+        self._held, self._order = sound, order
         self._on_waiting(order)

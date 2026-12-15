@@ -58,6 +58,7 @@ class VoiceControl:
             # Only the name is safe: written out for noise, it opens the short window and orders nothing.
             hints=(lambda: [self.attention.name] if transcriber.knows_names else []) if self.open_mic else engine.screen_names,
             accept=self._accept if self.open_mic else lambda text: text,
+            preview=self._preview if self.open_mic else lambda text: text,
             # Reading the window now saves time later: recognition takes longer than reading.
             on_speech=(lambda: soon(engine.prewarm)) if self.open_mic else lambda: None,
             patience=self._patience,
@@ -200,6 +201,12 @@ class VoiceControl:
             self.attention.wake()
         waiting = self.engine.waiting_for
         return self.attention.order(text, confirming=waiting == "confirm", asking=waiting == "question")
+
+    def _preview(self, text: str) -> str | None:
+        """Voice thread. What `_accept` would give, without waking anything: for an early guess."""
+        waiting = self.engine.waiting_for
+        awake = self._spoken and self.engine.busy
+        return self.attention.peek(text, confirming=waiting == "confirm", asking=waiting == "question", awake=awake)
 
     def _starts_over(self, text: str) -> bool:
         """After half a sentence: "Groundjump, ..." or "no, open Notepad" is a new order, not the rest of it."""

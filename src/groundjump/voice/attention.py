@@ -103,26 +103,36 @@ class Attention:
     def order(self, text: str, *, confirming: bool = False, asking: bool = False) -> str | None:
         """The order in `text`, or None. `confirming` means a yes or no is being waited for, and
         `asking` an answer of any kind."""
+        order, then = self._judge(text, confirming, asking, awake=False)
+        if then in {"wake", "call"}:
+            self.wake()
+        if then == "call":
+            self._on_wake()
+        elif then == "ignored":
+            self._on_ignored(text)
+        return order
+
+    def peek(self, text: str, *, confirming: bool = False, asking: bool = False, awake: bool = False) -> str | None:
+        """What `order` would give now, with no side effects: for words that may be thrown away.
+        `awake`: count the window as open, as `order` would after a `wake`."""
+        return self._judge(text, confirming, asking, awake=awake)[0]
+
+    def _judge(self, text: str, confirming: bool, asking: bool, *, awake: bool) -> tuple[str | None, str]:
+        """(order, what to do then): "" nothing, "wake", "call" (wake and say so) or "ignored"."""
         if is_stop(text):  # always counts, because stopping by mistake is cheap
-            return text
+            return text, ""
         named = addressed(text, self.name)
         if named is None:
             named = called_last(text, self.name)
         answer = (confirming or asking) and (is_yes(named or text) or is_no(named or text))
         if named is not None:
-            self.wake()
             if not named or (is_chatter(named) and not answer and not only_an_opening(named)):
-                self._on_wake()
-                return None
-            return named
+                return None, "call"
+            return named, "wake"
         if is_chatter(text) and not answer:
-            return None
-        if self._clock() > self._until or (confirming and not (is_yes(text) or is_no(text))):
-            self._on_ignored(text)
-            return None
+            return None, ""
+        if (self._clock() > self._until and not awake) or (confirming and not (is_yes(text) or is_no(text))):
+            return None, "ignored"
         if only_a_misheard_name(text, self.name):
-            self.wake()
-            self._on_wake()
-            return None
-        self.wake()
-        return text
+            return None, "call"
+        return text, "wake"
