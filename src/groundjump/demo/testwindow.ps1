@@ -9,7 +9,7 @@ public class QuietForm : Form { public bool Quiet; protected override bool ShowW
 [System.Windows.Forms.Application]::EnableVisualStyles()
 $state = [ordered]@{ ready = $false; to = ''; subject = ''; body = ''; password = ''; urgent = $false; folder = ''; sent = @(); deleted = 0; moves = @(); move_ms = @(); games = 0; scroll = 0; keys = ''
   target = ''; last_target = ''; targets_total = 0; targets_hit = 0; targets_wrong = 0; target_ms = @()
-  next_presses = 0; next_ms = @(); next_wrong = 0; next_done = $false }
+  next_presses = 0; next_ms = @(); next_wrong = 0 }
 function Save { $tmp = "$StateFile.tmp"; $state | ConvertTo-Json -Depth 4 | Set-Content -Encoding utf8 $tmp; Move-Item -Force $tmp $StateFile }
 $f = New-Object QuietForm
 $f.Quiet = [bool]$Background
@@ -90,13 +90,13 @@ $script:nseed = [int64]7
 function Move-Next { $script:nseed = (1103515245 * $script:nseed + 12345) % 2147483648; $nextBtn.SetBounds(360 + [int](($script:nseed -shr 16) % 170), 300 + [int](($script:nseed -shr 4) % 140), 110, 32) }
 $startNext = Add Button 'Start next' 16 380 130 32 'Start next'
 $startNext.Add_Click({
-  $script:mode = 'next'; $state.next_presses = 0; $state.next_ms = @(); $state.next_wrong = 0; $state.next_done = $false
+  $script:mode = 'next'; $state.next_presses = 0; $state.next_ms = @(); $state.next_wrong = 0
   $nextBtn.Text = 'Next'; $nextBtn.AccessibleName = 'Next'; Move-Next; $count.Text = '0'; $status.Text = 'Next: press it'; Save
 })
 $nextBtn = Add Button 'Next' 360 300 110 32 'Next'
 $nextBtn.Add_Click({
-  if ($script:mode -ne 'next' -or $state.next_done) { return }
-  if ($this.AccessibleName -eq 'Finish') { $state.next_ms += [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds(); $state.next_done = $true; $status.Text = 'Finished'; Save; return }
+  if ($script:mode -ne 'next') { return }
+  if ($this.AccessibleName -eq 'Finish') { $state.next_wrong += 1; $status.Text = 'Wrong: Finish is where to stop'; Save; return }
   $state.next_ms += [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds(); $state.next_presses += 1
   if ($state.next_presses -ge 20) { $this.Text = 'Finish'; $this.AccessibleName = 'Finish' } else { Move-Next }
   $count.Text = [string]$state.next_presses; $status.Text = "Next pressed $($state.next_presses) times"; Save

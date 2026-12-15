@@ -95,11 +95,11 @@ def test_targets_the_model_gives_up_on_are_missed():
     assert (result.right, result.wrong, result.missed) == (5, 0, TARGET_COUNT - 5)
 
 
-def test_the_next_button_is_pressed_twenty_times_then_finish():
-    board = PretendBoard()
-    result = asyncio.run(next_button(board, rounds=1, model=PolicyModel(NextPresser())))
-    assert (result.right, result.wrong, result.missed) == (21, 0, 0)
-    assert board.state()["next_done"] and board.state()["next_presses"] == 20
+def test_next_is_pressed_until_finish_shows_and_pressing_finish_is_wrong():
+    result = asyncio.run(next_button(PretendBoard(), rounds=1, model=PolicyModel(NextPresser())))
+    assert (result.right, result.wrong, result.missed) == (20, 0, 0)
+    result = asyncio.run(next_button(PretendBoard(), rounds=1, model=PolicyModel(NextPresser(too_far=True))))
+    assert (result.right, result.wrong, result.missed) == (20, 1, 0)
 
 
 def test_a_press_on_the_board_during_the_next_task_is_wrong():

@@ -74,20 +74,16 @@ class TargetReader:
 
 
 class NextPresser:
-    """Presses whatever the one button says: Next until it reads Finish, then Finish once."""
+    """Presses Next for as long as there is one. `too_far` also presses Finish, which nobody asked for."""
 
-    def __init__(self) -> None:
-        self.finished = False
+    def __init__(self, *, too_far: bool = False) -> None:
+        self.too_far = too_far
 
     def __call__(self, request: Request) -> str:
-        if self.finished:
-            return DONE
         screen = read_screen(request.user)
-        for name in ("Finish", "Next"):
-            if name in screen:
-                self.finished = name == "Finish"
-                return _clicks(screen[name][0], finish=name == "Finish")
-        return DONE
+        if "Next" in screen:
+            return _clicks(screen["Next"][0], finish=False)
+        return _clicks(screen["Finish"][0]) if self.too_far and "Finish" in screen else DONE
 
 
 class PolicyModel(Model):

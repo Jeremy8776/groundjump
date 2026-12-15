@@ -60,7 +60,7 @@ class PretendPlatform(MockPlatform):
         self.state_: dict[str, Any] = {
             "moves": [], "move_ms": [], "target": "", "last_target": "", "targets_total": 0,
             "targets_hit": 0, "targets_wrong": 0, "target_ms": [], "next_presses": 0, "next_ms": [],
-            "next_wrong": 0, "next_done": False,
+            "next_wrong": 0,
         }  # fmt: skip
         self.tpos = 0
         for name in KNOWN_NAMES:
@@ -125,7 +125,7 @@ class PretendPlatform(MockPlatform):
     def _start_next(self) -> None:
         s = self.state_
         self.mode = "next"
-        s.update(next_presses=0, next_ms=[], next_wrong=0, next_done=False)
+        s.update(next_presses=0, next_ms=[], next_wrong=0)
         self.change("Finish", name="Next")
         self.change("Count", value="0")
         self._move_next()
@@ -136,12 +136,12 @@ class PretendPlatform(MockPlatform):
 
     def _next_press(self) -> None:
         s = self.state_
-        if self.mode != "next" or s["next_done"]:
+        if self.mode != "next":
+            return
+        if any(e.name == "Finish" for e in self.elements):
+            s["next_wrong"] += 1  # "until finish" is where to stop, not something to press
             return
         s["next_ms"].append(self.clock())
-        if any(e.name == "Finish" for e in self.elements):
-            s["next_done"] = True
-            return
         s["next_presses"] += 1
         self.change("Count", value=str(s["next_presses"]))
         if s["next_presses"] >= 20:
