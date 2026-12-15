@@ -254,7 +254,7 @@ class Engine:
             self.last_trace = task.trace
             self.trace_log.write(task.trace)
             if task.goals:
-                self._earlier.append(f"{clip(task.goals[-1], 300)!r} ({state}: {clip(text, 300)})")
+                self._earlier.append(f"{_as_listed(task.goals[-1])} ({state}: {clip(text, 300)})")
                 self._unfinished = (task, self._earlier[-1]) if state != "done" else None
             self.task = None
             self.events.emit("clear")
@@ -371,6 +371,12 @@ class Engine:
                 task.want_picture = picture
                 look = await self.settler.retry(task, look, stale)
 
+    def _others(self, task: Task) -> list[str]:
+        """Older orders, which the model must not do again. Without those given again now in the same words: to be told
+        both "do this" and "never do this again" makes a model go in circles."""
+        again = tuple(f"{_as_listed(goal)} (" for goal in task.goals)
+        return [line for line in self._earlier if not line.startswith(again)]
+
     async def _turn(self, task: Task, look: Look) -> Outcome:
         """One model reply. Its actions run while the rest of the reply is still being written."""
         assert self.model
@@ -378,7 +384,7 @@ class Engine:
         task.trace.used("model")
         self.events.status("thinking", task.goals[-1], yours=True)
         reading.report(task, snap)
-        request = await build(task, snap, self.model.caps, self._system(self.model), self.worker, self.shown, list(self._earlier))
+        request = await build(task, snap, self.model.caps, self._system(self.model), self.worker, self.shown, self._others(task))
         task.trace.step(f"turn{'+picture' if request.picture else ''}")
         task.trace.requested()
         warm = self.model.caps.paid or time.monotonic() - self._answered_at < self.config.warm_for_s
@@ -493,3 +499,7 @@ class Engine:
     async def _snapshot(self, task: Task) -> Snapshot:
         with task.trace.span("snapshot"):
             return await self.worker.run(self.platform.snapshot)
+
+
+def _as_listed(goal: str) -> str:
+    return repr(clip(goal, 300))

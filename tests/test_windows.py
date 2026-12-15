@@ -240,10 +240,16 @@ def test_a_drawing_finds_the_blank_part_of_a_window(platform):
     points = [(area.x + area.w * i // 6, area.y + area.h * j // 6) for i in range(1, 6) for j in range(1, 6)]
     shown = sum(win32.root(at(w.POINT(*p)) or 0) == platform.pin for p in points)
     assert shown == len(points), f"another window covers the test window: {shown} of {len(points)} points show it"
+
+    def words(e) -> Rect:
+        """A label's box can be far wider than its words (Status: 600 px for "Ready"), and the rest of it is free."""
+        wide = min(e.rect.w, 14 * len(e.name)) if e.role == "text" else e.rect.w
+        return Rect(e.rect.x, e.rect.y, wide, e.rect.h)
+
     under = [
         (e.role, e.name, e.rect)
         for e in snap.elements
-        if place and e.rect and e.rect.shared(place) and e.role in {"button", "edit", "text", "checkbox"}
+        if place and e.rect and words(e).shared(place) and e.role in {"button", "edit", "text", "checkbox"}
     ]
     assert not under, f"{place} covers {under}"
 

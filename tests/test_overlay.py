@@ -166,6 +166,13 @@ def _left_out(hwnd):
     return affinity.value == 0x11
 
 
+def _named(hwnd):
+    name, kind = ctypes.create_unicode_buffer(100), ctypes.create_unicode_buffer(100)
+    ctypes.windll.user32.GetWindowTextW(wintypes.HWND(hwnd), name, 100)
+    ctypes.windll.user32.GetClassNameW(wintypes.HWND(hwnd), kind, 100)
+    return kind.value, name.value, _rect(hwnd)
+
+
 def _windows_of(pids):
     user32, found = ctypes.windll.user32, []
 
@@ -309,6 +316,7 @@ def test_the_bubble_is_beside_the_cursor_on_every_screen_and_never_in_the_way(mo
     monkeypatch.setattr(native, "cursor", lambda: native.Cursor(*cursor, True, False))
     monkeypatch.setattr(Overlay, "_read", lambda self: None)
     before = native.front()
+    others = set(_windows_of(me))  # still open from an earlier test in this run
     overlay = Overlay()
     try:
         overlay.root.update()
@@ -326,8 +334,8 @@ def test_the_bubble_is_beside_the_cursor_on_every_screen_and_never_in_the_way(mo
                 assert inside(words, screen) == words and not overlap(words, (*cursor, 1, 1))
                 off = body[0] + body[2] / 2 - cursor[0], body[1] + body[3] / 2 - cursor[1]
                 assert 30 * overlay.scale <= (off[0] ** 2 + off[1] ** 2) ** 0.5 <= 60 * overlay.scale
-                ours = _windows_of(me)
-                assert len(ours) == 4  # highlights, words, droplet, pointer
+                ours = [hwnd for hwnd in _windows_of(me) if hwnd not in others]
+                assert len(ours) == 4, [_named(hwnd) for hwnd in ours]  # highlights, words, droplet, pointer
                 for left, top, width, height in (words, body):
                     point = wintypes.POINT(left + width // 2, top + height // 2)
                     assert user32.WindowFromPoint(point) not in ours
@@ -336,7 +344,7 @@ def test_the_bubble_is_beside_the_cursor_on_every_screen_and_never_in_the_way(mo
         overlay.handle({"type": "hide"})
         overlay.handle({"type": "clear"})
         _film(overlay, 2.5, lambda: len(_windows_of(me)) == 2)
-        assert len(_windows_of(me)) == 2  # the droplet stays, the rest is gone
+        assert len([hwnd for hwnd in _windows_of(me) if hwnd not in others]) == 2  # the droplet stays, the rest is gone
     finally:
         overlay.root.destroy()
 

@@ -472,3 +472,12 @@ async def test_warm_up_survives_the_cut_that_its_own_limit_causes():
     async with Rig() as rig:
         rig.model.stream = one_token
         await rig.engine.warm_up()
+
+
+async def test_the_same_order_given_again_is_not_listed_as_one_to_leave_alone():
+    async with Rig(['{"do":"done"}'] * 3) as rig:
+        for order in ("tidy the list", "sort the names", "tidy the list"):
+            await rig.order(order)
+        _, second, third = (r.user for r in rig.model.requests)
+        assert "'tidy the list' (done" in second
+        assert "'tidy the list' (done" not in third and "'sort the names' (done" in third
