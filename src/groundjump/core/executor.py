@@ -13,7 +13,7 @@ from dataclasses import replace
 
 from ..commands.base import CommandError, CommandRegistry
 from ..platform.base import Platform, PlatformError, Shot
-from . import aim, reflex, safety
+from . import aim, quiet, reflex, safety
 from .actions import PASSIVE, Action
 from .cancel import Cancelled
 from .drawing import within
@@ -143,6 +143,9 @@ class Executor(OnScreen, Switching):
                 return task.trouble(f"{action.short()} -> not done: you cannot point at pictures. Use ids from the list, or say that you cannot go on")
             if action.do == "click_at" and task.painted == task.painted_seen:
                 action = await self.closer(task, action)
+        if action.do in quiet.HANDS:
+            with task.trace.span("quiet"):
+                await self.worker.run(quiet.wait, self.platform, task.heard_at, task.action_token)
         with task.trace.span("check"):
             found = await self.worker.run(self._look_up, task, action, snap)
         by_sight = action.do == "paint" or action.x is not None

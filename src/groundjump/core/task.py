@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import secrets
+import time
 from collections import deque
 from dataclasses import dataclass, field
 from enum import Enum, auto
@@ -48,6 +49,7 @@ class Task:
     closing: str = ""
     stopped_by: str = ""  # why, when it was not a plain stop
     surface: str = ""  # where a drawing has to go, see surface.py. "" when that does not matter
+    heard_at: float = field(default_factory=time.monotonic)  # when the user last told us something
     by_sight: bool = False  # this turn worked on what only a picture shows
     painted: int = 0  # lines drawn inside an app
     painted_seen: int = 0  # how many of them are in the picture

@@ -144,7 +144,8 @@ class Platform(ABC):
 
     def changed(self, seconds: float, cancel: CancelToken) -> bool | None:
         """Wait for a sign of change in the target window since `watch()`. True as soon as there is one, False
-        when `seconds` went by without, and None at once when this backend cannot tell."""
+        when `seconds` went by without, and None at once when this backend cannot tell. Once `cancel` is
+        cancelled it ends at once: with False, or by raising Cancelled."""
         return None
 
     # -- acting
@@ -196,6 +197,11 @@ class Platform(ABC):
     def pointer(self) -> tuple[int, int, int] | None:
         """x, y, and a counter that changes whenever this backend moves the mouse itself. None when
         that is not known. The one method that any thread may call."""
+        return None
+
+    def last_input(self) -> float | None:
+        """When the user last pressed a key or a mouse button, as time.monotonic(). Moving the mouse and what
+        this backend sends itself do not count. None when that is not known."""
         return None
 
     def hotkeys(self) -> Hotkeys | None:

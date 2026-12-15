@@ -76,6 +76,11 @@ _SHORTCUTS = {
 }  # fmt: skip
 _MODIFIERS = {"control": "ctrl", "ctrl": "ctrl", "alt": "alt", "shift": "shift", "command": "cmd", "option": "alt"}
 
+_RESUME = re.compile(
+    r"(?:continue|carry on|go on|keep going|resume|finish (?:it|that|the job|the task))"
+    r"(?: (?:with (?:it|that)|from there|where you (?:left off|stopped|were)))?"
+)
+
 
 def clean(text: str) -> str:
     text = " ".join(text.strip().split()) if "\n" not in text else text.strip()
@@ -85,6 +90,11 @@ def clean(text: str) -> str:
 
 def is_stop(text: str) -> bool:
     return bool(_STOP.fullmatch(normalise_words(text)))
+
+
+def is_resume(text: str) -> bool:
+    """Go on with the order that was stopped. Nothing else may be in it: "continue shopping" is a button."""
+    return bool(_RESUME.fullmatch(normalise_words(clean(text))))
 
 
 def is_yes(text: str) -> bool:

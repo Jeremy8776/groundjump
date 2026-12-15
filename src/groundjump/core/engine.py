@@ -96,6 +96,7 @@ class Engine:
         self._runner: asyncio.Task[None] | None = None
         self._waiting: _Waiting | None = None
         self._earlier: deque[str] = deque(maxlen=3)
+        self._unfinished: tuple[Task, str] | None = None  # the last order that did not get done, and its line in `_earlier`
         self._loop: asyncio.AbstractEventLoop | None = None
         self._warm: asyncio.Future[Snapshot] | None = None
         self._answered_at = float("-inf")  # when the model last finished a reply
@@ -174,8 +175,19 @@ class Engine:
             self._release(None)
             return
         self.task = Task(trace or Trace())
-        self.task.inbox.append(text)
+        if not (self._unfinished and fastpath.is_resume(text) and self._resume(self.task, *self._unfinished)):
+            self.task.inbox.append(text)
         self._runner = asyncio.get_running_loop().create_task(self._run(self.task))
+
+    def _resume(self, task: Task, old: Task, line: str) -> bool:
+        """"Continue": the same orders again, and the model is told what ran before. Permissions are asked for anew."""
+        self._unfinished = None
+        if line in self._earlier:
+            self._earlier.remove(line)  # which lists what must not be done again
+        task.goals, task.surface, task.approved = list(old.goals), old.surface, set(old.approved)
+        task.history = [*old.history, "- then it was stopped, perhaps in the middle of a step. Now the user says: continue. "
+                        "Look at the screen, skip what is already done and go on from there"]  # fmt: skip
+        return True
 
     def decide(self, yes: bool) -> None:
         """A yes or no from the approve and deny keys."""
@@ -217,6 +229,8 @@ class Engine:
                 return await self._waiting.future
         finally:
             self._waiting = None
+            if self.task:
+                self.task.heard_at = time.monotonic()
             self.events.emit("answered")
 
     # ----------------------------------------------------------------- task
@@ -241,6 +255,7 @@ class Engine:
             self.trace_log.write(task.trace)
             if task.goals:
                 self._earlier.append(f"{clip(task.goals[-1], 300)!r} ({state}: {clip(text, 300)})")
+                self._unfinished = (task, self._earlier[-1]) if state != "done" else None
             self.task = None
             self.events.emit("clear")
             self.events.emit("finished", ok=state == "done", state=state, text=text, timing=task.trace.line())
@@ -445,6 +460,8 @@ class Engine:
 
     def knows(self, text: str) -> bool:
         """Whether this is a simple order that can be carried out as it is. Any thread may ask."""
+        if self._unfinished and not self.busy and fastpath.is_resume(text):
+            return True
         snap = self._seen() or Snapshot(None)
         return fastpath.plan(text, snap, self.platform.shortcuts, self.platform.has_app) is not None
 

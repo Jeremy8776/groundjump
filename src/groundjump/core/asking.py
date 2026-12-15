@@ -9,7 +9,7 @@ import asyncio
 
 from ..models.base import ModelCaps, Request
 from ..platform.base import Platform
-from . import fastpath
+from . import fastpath, private
 from .drawing import PAPER, height
 from .elements import Snapshot
 from .eyes import HINT
@@ -59,13 +59,20 @@ async def build(
         notes.append(hint)
     if names := spoken_names(fastpath.normalise_words(task.goals[-1]), snap.screens, snap.screen):
         notes.append(names)
+    screen, history = snap.render(), task.history
+    if caps.paid:  # it leaves this computer
+        order = " ".join(task.goals)
+        screen = private.hide(screen, order)
+        history, earlier = ([private.hide(line, order) for line in lines] for lines in (history, earlier))
+        if any(private.HIDDEN in text for text in (screen, *history, *earlier)):
+            notes.append(private.NOTE)
     return Request(
         system=system,
         user=user_prompt(
             goals=task.goals,
             earlier=earlier,
-            history=task.history,
-            screen=snap.render(),
+            history=history,
+            screen=screen,
             marker=task.marker,
             notes=notes,
         ),

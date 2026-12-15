@@ -38,6 +38,7 @@ class MockPlatform(Platform):
         self.key_delay = 0.0  # seconds per typed character
         self.on_click: dict[str, Callable[[], None]] = {}
         self.under_pointer: Element | None = None
+        self.user_input: float | None = None  # when the pretend user last pressed something
 
     def add(self, element: Element) -> None:
         number = len(self.elements) + 1
@@ -69,6 +70,9 @@ class MockPlatform(Platform):
 
     def focused(self) -> Element | None:
         return next((e for e in self.elements if e.focused), None)
+
+    def last_input(self) -> float | None:
+        return self.user_input
 
     def element_at(self, x: int, y: int) -> Element | None:
         return self.under_pointer
