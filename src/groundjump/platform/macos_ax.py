@@ -49,6 +49,7 @@ CLIPS = frozenset({"AXScrollArea"})  # what lies outside one of these is scrolle
 UNCLIPPED = frozenset({"AXMenu"})  # an open menu may stand outside its window
 MAX_PARENTS = 12  # how far up a hit test may be from the element meant
 SUCCESS = 0
+CANNOT_COMPLETE = -25204  # kAXErrorCannotComplete: the app did not answer in time
 
 
 @dataclass(frozen=True)
@@ -59,15 +60,17 @@ class Frameworks:
     quartz: Any
     appkit: Any
     cf: Any  # CoreFoundation
+    callback_for: Any  # objc.callbackFor: a function that macOS keeps has to be wrapped with it
 
 
 def load() -> Frameworks:
     import AppKit
     import ApplicationServices
     import CoreFoundation
+    import objc
     import Quartz
 
-    return Frameworks(ApplicationServices, Quartz, AppKit, CoreFoundation)
+    return Frameworks(ApplicationServices, Quartz, AppKit, CoreFoundation, objc.callbackFor)
 
 
 @dataclass(frozen=True)

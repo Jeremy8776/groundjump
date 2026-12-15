@@ -44,6 +44,7 @@ class Node:
     settable: frozenset[str] = frozenset()
     parent: Node | None = None
     pressed: int = 0
+    opens_dialog: bool = False  # the press arrives, but the app does not answer it in time
 
     def add(self, *kids: Node) -> Node:
         for kid in kids:
@@ -58,6 +59,16 @@ def node(pid: int, role: str, rect: tuple[int, int, int, int] | None = None, **a
         found.attrs["AXPosition"] = AXValue(POINT, NS(x=float(rect[0]), y=float(rect[1])))
         found.attrs["AXSize"] = AXValue(SIZE, NS(width=float(rect[2]), height=float(rect[3])))
     return found
+
+
+def callback_for(function: Any) -> Any:
+    """objc.callbackFor: marks a plain function. Setting the attribute on a bound method fails, as it does there."""
+
+    def wrap(callback: Any) -> Any:
+        callback.pyobjc_closure = object()
+        return callback
+
+    return wrap
 
 
 def _out(argument: Any) -> None:
@@ -166,6 +177,8 @@ class Desktop:
             if name not in element.actions:
                 return ACTION_UNSUPPORTED
             element.pressed += 1
+            if element.opens_dialog:
+                return CANNOT  # it arrived, but the app answers only once the dialog is closed
             if name == "AXRaise":
                 d.front = element.pid
             return 0
@@ -204,6 +217,8 @@ class Desktop:
 
         def AXObserverCreate(pid, callback, out):
             _out(out)
+            if not hasattr(callback, "pyobjc_closure"):
+                raise TypeError("Callable argument is not a PyObjC closure")
             observer = NS(pid=pid, callback=callback, names=set(), pending=[])
             d.observers.append(observer)
             return 0, observer

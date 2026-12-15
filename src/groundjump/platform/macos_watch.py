@@ -27,7 +27,7 @@ READY = 0.25  # how long `changed` waits for the observer of a new app before it
 
 
 class Watcher:
-    def __init__(self, ax: Any, cf: Any) -> None:
+    def __init__(self, ax: Any, cf: Any, callback_for: Any) -> None:
         self.ax, self.cf = ax, cf
         self._want = 0  # the pid to observe
         self._have = -1  # the pid the thread has dealt with, and whether that worked
@@ -38,7 +38,14 @@ class Watcher:
         self._loop: Any = None
         self._closed = False
         self._thread: threading.Thread | None = None
-        self._callback = self._noticed  # PyObjC needs the callable kept alive while the observer lives
+
+        # PyObjC takes only a wrapped plain function here, because macOS keeps it ("callable_retained" in its
+        # metadata for AXObserverCreate). A bound method or a bare function is a TypeError.
+        @callback_for(ax.AXObserverCreate)
+        def noticed(observer: Any, element: Any, notification: Any, refcon: Any) -> None:
+            self._seen.set()
+
+        self._callback = noticed
 
     def watch(self, pid: int) -> None:
         with contextlib.suppress(Exception):  # must not raise: it only makes looking sooner possible
@@ -80,9 +87,6 @@ class Watcher:
 
     # ---------------------------------------------------- the watch thread
 
-    def _noticed(self, observer: Any, element: Any, notification: Any, refcon: Any) -> None:
-        self._seen.set()
-
     def _observe(self, pid: int) -> tuple[Any, Any]:
         """(observer, run loop source), or (None, None) when this app cannot be observed."""
         ax = self.ax
@@ -104,7 +108,10 @@ class Watcher:
             if want != self._have:
                 if source is not None:
                     cf.CFRunLoopRemoveSource(self._loop, source, mode)
-                observer, source = self._observe(want) if want else (None, None)
+                observer, source = None, None
+                if want:
+                    with contextlib.suppress(Exception):  # else the thread ends, and `changed` waits for it each time
+                        observer, source = self._observe(want)
                 if source is not None:
                     cf.CFRunLoopAddSource(self._loop, source, mode)
                 with self._ready:

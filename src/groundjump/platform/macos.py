@@ -25,7 +25,7 @@ from ..core.matching import normalise, score
 from ..core.screens import Screen
 from . import macos_windows as wins
 from .base import Hotkeys, Platform, PlatformCaps, PlatformError, Shot
-from .macos_ax import SUCCESS, WINDOW_ATTRIBUTES, Frameworks, Handle, Reader, load
+from .macos_ax import CANNOT_COMPLETE, SUCCESS, WINDOW_ATTRIBUTES, Frameworks, Handle, Reader, load
 from .macos_input import KEYCODES, Input
 from .macos_watch import Watcher
 
@@ -61,7 +61,7 @@ class MacPlatform(Platform):
         # on the system-wide element it is the timeout for every element of this process (AXUIElement.h)
         ax.AXUIElementSetMessagingTimeout(self.reader.system, TIMEOUT)
         self._input = Input(self.fw.quartz)
-        self.watcher = Watcher(ax, self.fw.cf)
+        self.watcher = Watcher(ax, self.fw.cf, self.fw.callback_for)
 
     def close(self) -> None:
         if hasattr(self, "watcher"):
@@ -240,7 +240,9 @@ class MacPlatform(Platform):
     # --------------------------------------------------------------- acting
 
     def _press(self, element: Element, action: str) -> bool:
-        return self.fw.ax.AXUIElementPerformAction(element.handle.ref, action) == SUCCESS
+        """False means that it was not delivered, so another way may be tried. An app that opens a dialog may not
+        answer before the dialog is closed: that press has arrived, and a click after it would be a second one."""
+        return self.fw.ax.AXUIElementPerformAction(element.handle.ref, action) in {SUCCESS, CANNOT_COMPLETE}
 
     def click(self, element: Element, how: str, cancel: CancelToken) -> None:
         cancel.check()

@@ -10,7 +10,7 @@ import threading
 import time
 
 import pytest
-from mac_fake import NULL, Desktop, Node, node
+from mac_fake import NULL, Desktop, Node, callback_for, node
 
 from groundjump.core.cancel import Cancelled, CancelToken
 from groundjump.core.elements import Rect, Window
@@ -52,7 +52,7 @@ def rig() -> tuple[Desktop, MacPlatform, dict[str, Node]]:
     d.window_entry(50, OTHER, "Mail", (0, 0, 500, 500))
     d.front = d.stale_front = PID
     d.display(1, (0, 0, 1440, 900), (0, 0, 1440, 875), 2880)
-    platform = MacPlatform(Frameworks(d.ax, d.quartz, d.appkit, d.cf))
+    platform = MacPlatform(Frameworks(d.ax, d.quartz, d.appkit, d.cf, callback_for))
     platform.start()
     return d, platform, {"send": send, "subject": subject, "first": first, "second": second, "shown": shown,
                          "half": half, "group": group}  # fmt: skip
@@ -214,7 +214,7 @@ def test_pointer_counts_our_own_moves() -> None:
 def test_host_terminal_is_the_front_window_at_start() -> None:
     d = Desktop()
     d.window_entry(9, 321, "Terminal", (0, 0, 800, 600))
-    platform = MacPlatform(Frameworks(d.ax, d.quartz, d.appkit, d.cf))
+    platform = MacPlatform(Frameworks(d.ax, d.quartz, d.appkit, d.cf, callback_for))
     platform.use_terminal_as_host()
     assert platform.host_pid == 321
 
@@ -244,3 +244,26 @@ def test_changed_is_none_when_no_observer_can_be_made() -> None:
     platform.watch()
     assert platform.changed(1, CancelToken()) is None
     platform.close()
+
+
+def test_a_failing_observer_does_not_end_the_watch_thread() -> None:
+    d, platform, _ = rig()
+
+    def refuse(pid, callback, out):
+        raise TypeError("Callable argument is not a PyObjC closure")
+
+    d.ax.AXObserverCreate = refuse
+    platform.snapshot()
+    platform.watch()
+    started = time.monotonic()
+    assert platform.changed(2, CancelToken()) is None and platform.changed(2, CancelToken()) is None
+    assert platform.watcher._thread.is_alive() and time.monotonic() - started < 0.5
+    platform.close()
+
+
+def test_a_press_that_opens_a_dialog_is_not_made_twice() -> None:
+    d, platform, parts = rig()
+    parts["send"].opens_dialog = True
+    d.on_top[(150, 125)] = parts["send"]  # a click by position would reach it
+    platform.click(platform.snapshot().by_id(1), "left", CancelToken())
+    assert parts["send"].pressed == 1 and d.posted == []
