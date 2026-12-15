@@ -76,6 +76,10 @@ class Executor(OnScreen, Switching):
         by_title = action.do == "window" and action.title
         if task.moved and action.do not in {"done", "say"} and not by_title:
             return Outcome.LOOK
+        if action.do == "read" and task.touched:
+            # The app has not answered the lines before this one yet, so this would read the old value
+            task.note(f"{action.short()} -> see the list below, it is newer")
+            return Outcome.LOOK
         try:
             if action.do in PASSIVE and action.do != "read":
                 return await self._passive(task, action, snap)

@@ -124,6 +124,9 @@ class PretendPlatform(MockPlatform):
 
     def _start_next(self) -> None:
         s = self.state_
+        if self.mode == "targets" and s["target"] != "Finished":
+            s["targets_wrong"] += 1
+            return
         self.mode = "next"
         s.update(next_presses=0, next_ms=[], next_wrong=0)
         self.change("Finish", name="Next")

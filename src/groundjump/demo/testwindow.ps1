@@ -90,6 +90,8 @@ $script:nseed = [int64]7
 function Move-Next { $script:nseed = (1103515245 * $script:nseed + 12345) % 2147483648; $nextBtn.SetBounds(360 + [int](($script:nseed -shr 16) % 170), 300 + [int](($script:nseed -shr 4) % 140), 110, 32) }
 $startNext = Add Button 'Start next' 16 380 130 32 'Start next'
 $startNext.Add_Click({
+  # in the middle of the targets it is one more wrong press, not the end of the game
+  if ($script:mode -eq 'targets' -and $state.target -ne 'Finished') { $state.targets_wrong += 1; $status.Text = 'Wrong: that is not a cell'; Save; return }
   $script:mode = 'next'; $state.next_presses = 0; $state.next_ms = @(); $state.next_wrong = 0
   $nextBtn.Text = 'Next'; $nextBtn.AccessibleName = 'Next'; $nextBtn.Visible = $true; Move-Next; $count.Text = '0'; $status.Text = 'Next: press it'; Save
 })

@@ -95,6 +95,14 @@ def test_targets_the_model_gives_up_on_are_missed():
     assert (result.right, result.wrong, result.missed) == (5, 0, TARGET_COUNT - 5)
 
 
+def test_start_next_in_the_middle_of_the_targets_is_one_wrong_press_and_not_the_end():
+    board = PretendBoard()
+    board.platform._start_targets()
+    board.platform._start_next()
+    board.platform._cell(board.state()["target"])
+    assert (board.state()["targets_wrong"], board.state()["targets_hit"], board.state()["next_wrong"]) == (1, 1, 0)
+
+
 def test_next_is_pressed_until_finish_shows_with_no_model():
     result = asyncio.run(next_button(PretendBoard(), rounds=1))
     assert (result.right, result.wrong, result.missed) == (20, 0, 0)
