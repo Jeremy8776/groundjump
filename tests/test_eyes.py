@@ -231,3 +231,20 @@ async def test_a_place_with_another_name_is_not_clicked():
     async with Rig([say(at(480, 300, "the top left square"), DONE)], platform=screen, caps=SEES, eyes=Eyes(**OFF)) as rig:
         await rig.order("hit the top left square")
         assert len(rig.model.requests) == 1
+
+
+async def test_a_window_that_is_still_opening_is_not_shown_to_the_model():
+    screen = Canvas((100, 100), (480, 240))
+    real, opening = screen.capture, [0, 1]
+
+    def capture():
+        if opening:
+            opening.pop()
+            if not opening:
+                screen.places.pop(0)
+        return real()
+
+    screen.capture = capture
+    async with Rig([say(at(480, 300), DONE)], platform=screen, caps=SEES, eyes=Eyes(**OFF)) as rig:
+        await rig.order("hit the dot")
+        assert len(rig.done) == 1 and len(rig.model.requests) == 1

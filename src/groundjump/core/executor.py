@@ -300,7 +300,8 @@ class Executor(OnScreen, Switching):
             platform.scroll(action.dir, action.amount, target, token)
         elif action.do == "read":
             text = platform.read_text(target)
-            known = ". The list already showed all of that, so do not read it again" if target and text == target.value else ""
+            listed = context.snapshot.by_id(action.id)  # as the model saw it, not as it is now
+            known = ". The list already showed all of that, so do not read it again" if listed and text == listed.value else ""
             return "data from the screen: " + quote(text, MAX_READ) + known
         elif action.do == "click_at":
             platform.click_at(*aim.to_screen(task, action.x, action.y, self.convention), action.how, token)

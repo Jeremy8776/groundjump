@@ -13,7 +13,7 @@ from . import fastpath, private
 from .drawing import PAPER, height
 from .elements import Snapshot
 from .eyes import HINT
-from .looking import after_click
+from .looking import after_click, steady
 from .picture import encode
 from .prompt import SURFACE_HINTS, user_prompt
 from .screens import spoken_names
@@ -37,7 +37,7 @@ async def build(
             if clicked:
                 shot, changed = await after_click(task, worker, *clicked)
             else:
-                shot = await worker.run(platform.capture)
+                shot = await steady(worker)
             task.picture = await asyncio.to_thread(encode, shot.image, caps)
         task.picture_rect, task.shot, task.painted_seen = shot.rect, shot, task.painted
         notes.append("A picture of the window is attached.")

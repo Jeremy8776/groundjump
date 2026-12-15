@@ -24,6 +24,7 @@ if TYPE_CHECKING:
     from .worker import Worker
 
 CHANGE_S, LIMIT_S, STEP_S = 0.6, 1.2, 0.04
+STEADY_S = 0.25
 AROUND = 400  # desktop pixels around the click that have to hold still
 
 
@@ -33,6 +34,20 @@ def moved_on(seen: Shot, now: Shot, point: tuple[int, int]) -> bool:
         return True
     patch = pointing.crop_around(point, seen.rect, pointing.PATCH_SIDE)
     return not pointing.unchanged(piece(seen.image, seen.rect, patch), piece(now.image, now.rect, patch))
+
+
+async def steady(worker: Worker) -> Shot:
+    """A picture of a window that holds still, or the last one after STEADY_S. A window that has just opened
+    still grows for a moment, and the place a model chose in that picture would then count as changed."""
+    started = time.monotonic()
+    shot = await worker.run(worker.platform.capture)
+    while time.monotonic() - started < STEADY_S:
+        await asyncio.sleep(STEP_S)
+        newer = await worker.run(worker.platform.capture)
+        if _same(shot, newer):
+            return newer
+        shot = newer
+    return shot
 
 
 async def after_click(task: Task, worker: Worker, before: Shot, point: tuple[int, int]) -> tuple[Shot, bool]:
