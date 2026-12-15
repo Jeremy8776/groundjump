@@ -165,6 +165,36 @@ class Snapshot:
         return f" (screen {self.screens.index(screen) + 1})" if screen else ""
 
 
+def twins(target: Element, elements: list[Element]) -> bool:
+    """Another element looks just like it: rows that each have a "Delete" button."""
+    return any(e.id != target.id and e.role == target.role and e.name == target.name for e in elements)
+
+
+def anchors(target: Element, elements: list[Element], count: int = 1) -> list[Element]:
+    """The nearest elements that only appear once: the row's own text, by default. A target with twins is
+    told apart by these: a list that reuses its rows keeps the button and changes the text beside it."""
+    if target.rect is None:
+        return []
+    seen: dict[tuple[str, str], int] = {}
+    for e in elements:
+        seen[e.role, e.name] = seen.get((e.role, e.name), 0) + 1
+    box = target.rect
+
+    def distance(e: Element) -> int:
+        r = e.rect
+        assert r is not None
+        across = max(r.x - (box.x + box.w), box.x - (r.x + r.w), 0)
+        down = max(r.y - (box.y + box.h), box.y - (r.y + r.h), 0)
+        return across + 10 * down  # the same row is much nearer than the next one
+
+    unique = [
+        e for e in elements
+        if e.id != target.id and e.name and e.rect and e.rect.area and seen[e.role, e.name] == 1
+        and not e.rect.contains(box)  # the list itself moves its contents when it scrolls
+    ]  # fmt: skip
+    return sorted(unique, key=distance)[:count]
+
+
 def clip(text: str, limit: int) -> str:
     return text if len(text) <= limit else text[: limit - 3] + "..."
 

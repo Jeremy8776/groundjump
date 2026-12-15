@@ -17,7 +17,7 @@ from . import aim, safety
 from .actions import PASSIVE, Action
 from .cancel import Cancelled
 from .drawing import within
-from .elements import Element, Rect, Snapshot, Window, quote
+from .elements import Element, Rect, Snapshot, Window, anchors, quote, twins
 from .events import Events
 from .onscreen import OnScreen
 from .shown import Shown
@@ -26,6 +26,7 @@ from .switch import MAX_READ, Switching
 from .task import Outcome, Task
 from .worker import Worker
 
+_NUDGE = 3  # pixels a neighbour may shift against the target, from rounding in a layout
 _KEYBOARD = frozenset({"type", "key"})
 # Doing one of these again on an unchanged screen is a model going round in circles.
 _REPEATABLE = frozenset({"click", "set", "type", "click_at", "scroll", "paint"})
@@ -197,6 +198,8 @@ class Executor(OnScreen, Switching):
             target = self.platform.refresh(known)
             if target is None or not target.same_target(known):
                 return "that element is gone or has changed"
+            if twins(known, snap.elements) and not self._same_place(known, target, snap):
+                return f"the list around {target.describe()} changed, so it may not be the one you meant any more"
             if action.do in {"click", "set"} and not target.enabled:
                 return f"element {action.id} is {target.describe()}, and it is disabled"
             if action.do == "set" and "set" not in target.actions:
@@ -214,6 +217,19 @@ class Executor(OnScreen, Switching):
             return f"a line would start on {button.describe()}, which is not part of the canvas"
         focused = self.platform.focused() if action.do in _KEYBOARD else None
         return safety.Context(snap, window, target, focused)
+
+    def _same_place(self, known: Element, live: Element, snap: Snapshot) -> bool:
+        """Worker thread. A target with twins still has the same neighbours, in the same places around it."""
+        for anchor in anchors(known, snap.elements):
+            now = self.platform.refresh(anchor)
+            if now is None or not now.same_target(anchor):
+                return False
+            if known.rect and live.rect and anchor.rect and now.rect:
+                before = (known.rect.x - anchor.rect.x, known.rect.y - anchor.rect.y)
+                after = (live.rect.x - now.rect.x, live.rect.y - now.rect.y)
+                if max(abs(before[0] - after[0]), abs(before[1] - after[1])) > _NUDGE:
+                    return False
+        return True
 
     def _canvas(self, task: Task, action: Action, snap: Snapshot, target: Element | None, window: Window | None) -> Rect | None:
         canvas = target.rect if target and action.id is not None else aim.marked(task, action, snap, None, self.coordinates)
@@ -279,8 +295,9 @@ class Executor(OnScreen, Switching):
 
 
 def _fingerprint(action: Action, target: Element | None) -> str:
-    """The action with the element's identity in place of its number, which can change."""
-    return f"{replace(action, id=None)}|{target.describe() if target else ''}"
+    """The action with the element's identity in place of its number, which can change. The place
+    tells twins apart: a second "Delete" button on the next row is not the same step again."""
+    return f"{replace(action, id=None)}|{target.describe() if target else ''}|{target.rect if target else ''}"
 
 
 def _caption(action: Action, target: Element | None) -> str:
