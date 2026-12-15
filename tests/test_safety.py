@@ -143,3 +143,8 @@ def test_commands_need_a_yes_unless_the_user_trusted_them():
     call = Action("call", tool="mail.send")
     assert check(call, ctx()).level == CONFIRM
     assert check(call, ctx(safe=True)).level == ALLOW
+
+
+def test_a_reflex_is_never_allowed_as_a_whole():
+    # reflex.py checks each press as a click on what is there then; the whole loop has no verdict of its own
+    assert check(Action("repeat", name="Next"), ctx(target=Element(1, "button", "Next", actions=B))).level == BLOCK
