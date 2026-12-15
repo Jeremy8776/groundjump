@@ -1,10 +1,12 @@
 """The executor lands every click on the thing the decision was made about, or on nothing."""
 
+import asyncio
 import threading
 from dataclasses import replace
 
 from helpers import Rig, say
 
+from groundjump.core import reading
 from groundjump.core.actions import Action
 from groundjump.core.elements import Element, Rect
 from groundjump.core.latency import Trace
@@ -82,5 +84,51 @@ async def test_a_value_is_not_read_before_the_app_has_answered_the_click_before_
         rig.engine.settler.change_ms = 500
         await rig.order("roll the dice and tell me what it shows")
         second, third = (r.user for r in rig.model.requests[1:])
-        assert "data from the screen" not in second and 'value="6"' in second
-        assert 'data from the screen: "6"' in third
+        assert second.count("data from the screen") == 1 and 'on edit "Dice" -> data from the screen: "6"' in second
+        assert third.count('data from the screen: "6"') == 2
+
+
+async def test_a_dropped_request_leaves_no_old_reading_behind():
+    platform = MockPlatform([field("Dice", value="1")])
+    task = Task(Trace())
+    task.touched, task.turns = True, 1
+    assert reading.later(task, Action("read", id=1), platform.snapshot())
+    task.turns = 2
+    for value in ("2", "3"):  # the screen changed again, so the turn starts again
+        platform.change("Dice", value=value)
+        reading.answer(task, platform.snapshot())
+    assert len(task.history) == 1 and 'data from the screen: "3"' in task.history[0]
+    task.turns = 3
+    reading.answer(task, platform.snapshot())
+    assert len(task.history) == 1
+
+
+# ------------------------------------------------------------ twice by mistake
+
+
+async def ordered(replies, platform=None):
+    async with Rig([*replies, say({"do": "done"})], platform=platform) as rig:
+        rig.engine.submit("send it")
+        while rig.engine.busy:
+            rig.engine.decide(True)
+            await asyncio.sleep(0.001)
+        return rig.done, len(rig.of("confirm")), rig.model.requests[-1].user
+
+
+async def test_a_model_that_forgets_that_it_sent_does_not_send_twice():
+    send = say({"do": "click", "id": 5})
+    sent, asked, history = await ordered([say({"do": "set", "id": 2, "text": "Hi"}, {"do": "click", "id": 5}), send])
+    assert sent == ["set Subject=Hi", "click Send"] and asked == 1 and "have just done exactly this" in history
+
+
+async def test_sending_twice_on_purpose_still_works_and_asks_each_time():
+    send = say({"do": "click", "id": 5})
+    sent, asked, _ = await ordered([say({"do": "set", "id": 2, "text": "Hi"}, {"do": "click", "id": 5}), send, send])
+    assert sent.count("click Send") == 2 and asked == 2
+
+
+async def test_deleting_one_row_after_the_other_is_not_held_up():
+    platform = MockPlatform([button("Delete", rect=Rect(0, 0, 50, 20)), *(Element(0, "listitem", f"Mail {n}") for n in range(3))])
+    platform.on_click["Delete"] = lambda: platform.elements.pop()
+    sent, asked, _ = await ordered([say({"do": "click", "id": 1})] * 3, platform)
+    assert sent == ["click Delete"] * 3 and asked == 3

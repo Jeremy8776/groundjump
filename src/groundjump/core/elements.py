@@ -95,6 +95,8 @@ class Element:
             parts.append("password-field")
         elif self.value and self.value != self.name:
             parts.append("value=" + quote(self.value, MAX_VALUE))
+        if self.role == "edit" and "set" not in self.actions and self.enabled and not self.password:
+            parts.append("read-only")
         if self.checked is not None:
             parts.append("checked" if self.checked else "unchecked")
         if self.expanded is not None:

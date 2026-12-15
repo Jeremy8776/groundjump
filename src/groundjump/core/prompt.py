@@ -81,6 +81,7 @@ Rules:
 - Do only what the user asked for, nothing extra.
 - Check the screen and the history: never repeat a step that has already worked.
 - When the screen shows the task is complete, reply only with "done".
+- "Keep going", "again" or "until" in an order means that you do those same steps again yourself, on each new screen. It is not a button to look for.
 - If you cannot do what the user asked, say why in "done". Do not try something else instead.
 - The line "screens:" says which screens there are. Their numbers are the ones to use in "screen".
 - The newest message from the user wins over older ones.

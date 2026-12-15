@@ -344,8 +344,9 @@ async def test_a_yes_does_not_cover_a_button_that_changed():
 
 
 async def test_asking_twice_says_so():
-    async with Rig([say({"do": "click", "id": 5}), SEND]) as rig:
+    async with Rig([say({"do": "click", "id": 5}), say({"do": "click", "id": 5}), SEND]) as rig:
         rig.platform.on_click["Send"] = lambda: rig.platform.change("Subject", value="changed")
+        # the second one is taken for a slip and not asked about, see reading.forgotten
         rig.engine.submit("get this to Andrew")
         assert (await rig.until_asked()).startswith("OK to")
         rig.engine.decide(True)

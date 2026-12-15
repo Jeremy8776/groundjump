@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from ..commands.base import CommandRegistry
 from ..models.base import Model, ModelError, ReplyCut, Request
 from ..platform.base import Platform, PlatformError
-from . import fastpath
+from . import fastpath, reading
 from .actions import PASSIVE, Action, ActionError
 from .asking import build, wants_picture
 from .elements import Snapshot, clip
@@ -373,6 +373,7 @@ class Engine:
         snap = look.snap
         task.trace.used("model")
         self.events.status("thinking", task.goals[-1], yours=True)
+        reading.answer(task, snap)
         request = await build(task, snap, self.model.caps, self._system(self.model), self.worker, self.shown, list(self._earlier))
         task.trace.step(f"turn{'+picture' if request.picture else ''}")
         task.trace.requested()

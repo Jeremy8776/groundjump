@@ -17,6 +17,7 @@ from .latency import Trace
 
 if TYPE_CHECKING:
     from ..platform.base import Shot
+    from .reading import Approved, Reading
 
 
 class Outcome(Enum):
@@ -52,6 +53,8 @@ class Task:
     heard_at: float = field(default_factory=time.monotonic)  # when the user last told us something
     touched: bool = False  # this turn did something that the screen may show
     by_sight: bool = False  # this turn worked on what only a picture shows
+    reading: Reading | None = None  # a read that the next turn answers, see reading.py
+    just_approved: Approved | None = None  # the last thing done, if the user had to say yes to it
     painted: int = 0  # lines drawn inside an app
     painted_seen: int = 0  # how many of them are in the picture
     tried: set[tuple[str, int]] = field(default_factory=set)  # (what was done, screen it was done on)
@@ -66,6 +69,7 @@ class Task:
         self.redirected.set()
 
     def ready_for_orders(self) -> None:
+        self.just_approved = None
         self.redirected.clear()
         self.action_token = CancelToken(self.stop_token)
 
