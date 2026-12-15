@@ -1,0 +1,28 @@
+"""Speech interfaces. Replace `Transcriber` to use a cloud service or another local model."""
+
+from __future__ import annotations
+
+from abc import ABC, abstractmethod
+
+import numpy as np
+
+SAMPLE_RATE = 16_000
+
+
+class VoiceError(RuntimeError):
+    pass
+
+
+class Transcriber(ABC):
+    name: str
+
+    @abstractmethod
+    def prepare(self) -> None:
+        """Load the model. Raise VoiceError with instructions when it is not installed."""
+
+    @abstractmethod
+    def transcribe(self, audio: np.ndarray, hints: list[str]) -> str:
+        """Mono float32 at 16 kHz -> text, or "" when nobody spoke.
+
+        `hints` are names on screen now. They may help recognition and are never orders.
+        """

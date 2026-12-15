@@ -1,0 +1,220 @@
+"""The fast, deterministic check that every action passes before it touches the computer.
+
+It never asks a model and never trusts one: decisions use what the operating system says is
+under the action (real name, role, window, focus), and the model's own label can only make a
+verdict stricter. `block` cannot be overridden. `confirm` needs a yes from the user.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+
+from . import safety_words as words
+from .actions import Action
+from .elements import Element, Snapshot, Window, clip
+
+ALLOW, CONFIRM, BLOCK = "allow", "confirm", "block"
+
+_EDITABLE = frozenset({"edit", "document", "combobox", "spinner"})
+_NEEDS_NAME = frozenset({"button", "link", "image", "custom", "menuitem", "splitbutton"})
+_VAGUE = frozenset({"pane", "window", "document", "custom", "group", "image"})
+_DIALOG_SIZE = 40
+_NAVIGATION = frozenset({"up", "down", "left", "right", "home", "end", "pageup", "pagedown", "tab", "esc"})
+
+
+@dataclass(frozen=True)
+class Verdict:
+    level: str = ALLOW
+    category: str = ""
+    reason: str = ""
+    grant: str = ""  # a yes may also cover later actions with the same grant key
+
+
+@dataclass(frozen=True)
+class Context:
+    snapshot: Snapshot
+    window: Window | None  # the window that will receive the action
+    target: Element | None = None  # live element being acted on (or found under x, y)
+    focused: Element | None = None  # live focused element, for typing and keys
+    tool_is_safe: bool = False  # the user marked this command as not needing a yes
+
+
+def check(action: Action, ctx: Context) -> Verdict:
+    do = action.do
+    if do in {"say", "ask", "done", "wait", "look", "label"}:
+        return Verdict()
+    if do == "call":
+        if ctx.tool_is_safe:
+            return Verdict()
+        return Verdict(CONFIRM, "command", f"run the command {clip(action.tool, 60)}")
+    if do in {"open", "focus_window"}:
+        return Verdict()
+
+    app = ctx.window.app.casefold() if ctx.window else ""
+    if ctx.window is None:
+        return Verdict(BLOCK, "no-window", "there is no target window")
+    if app in words.FORBIDDEN_APPS:
+        return Verdict(BLOCK, "system-prompt", "only you may answer a Windows security prompt")
+    if do == "read":
+        return _secret(ctx.target, "read") or Verdict()
+    if do == "scroll":
+        return Verdict()
+
+    verdict = _by_kind(action, ctx, app)
+    if verdict.level == ALLOW and app in words.GUARDED_APPS:
+        return Verdict(CONFIRM, "guarded-app", f"act inside {ctx.window.title or app}")
+    return verdict
+
+
+def _by_kind(action: Action, ctx: Context, app: str) -> Verdict:
+    if action.do == "click":
+        return _click(ctx.target, ctx)
+    if action.do in {"click_at", "drag"}:
+        return _point(action, ctx)
+    if action.do == "set":
+        return _write(action.text, ctx.target, ctx, app, pressed_enter=False)
+    if action.do == "type":
+        return _write(action.text, ctx.focused, ctx, app, pressed_enter="\n" in action.text)
+    if action.do == "key":
+        return _key(action.keys, ctx, app)
+    return Verdict(BLOCK, "unknown", f"no safety rule for {action.do}")
+
+
+# ------------------------------------------------------------------ pointer
+
+
+def _click(target: Element | None, ctx: Context) -> Verdict:
+    if target is None:
+        return Verdict(BLOCK, "missing", "the target is gone")
+    if not target.title and target.role in _NEEDS_NAME:
+        return Verdict(CONFIRM, "unnamed", f"press an {target.describe()} that does not say what it does")
+    if category := risky(target.title, target.role):
+        return Verdict(CONFIRM, category, f"press {target.describe()}")
+    if plain(target.title) in words.GENERIC_YES and (found := _dialog_risk(ctx.snapshot)):
+        return Verdict(CONFIRM, found[0], f'press {target.describe()} in a window that says "{clip(found[1], 80)}"')
+    return Verdict()
+
+
+def _point(action: Action, ctx: Context) -> Verdict:
+    """Clicks placed by sight. The label is the model's claim, so it may only add caution."""
+    if category := risky(action.label, "button"):
+        return Verdict(CONFIRM, category, f'press what looks like "{clip(action.label, 60)}"')
+    if action.do == "drag" and ctx.window and ctx.window.app.casefold() in {"explorer", "finder", "nautilus"}:
+        return Verdict(CONFIRM, "move-files", f'drag "{clip(action.label, 60)}"')
+    target = ctx.target
+    if target is None or (target.role in _VAGUE and not target.clickable):
+        title = ctx.window.title if ctx.window else ""
+        return Verdict(
+            CONFIRM,
+            "unverified",
+            f'click by sight in "{clip(title, 60)}", where I cannot read what is under the pointer',
+            grant=f"sight:{ctx.window.id if ctx.window else 0}",
+        )
+    return _click(target, ctx)
+
+
+# ----------------------------------------------------------------- keyboard
+
+
+def _write(text: str, field: Element | None, ctx: Context, app: str, *, pressed_enter: bool) -> Verdict:
+    if secret := _secret(field, "type into"):
+        return secret
+    if app in words.TERMINALS or _is_run_box(ctx.window):
+        for pattern, effect in words.CATASTROPHIC:
+            if pattern.search(text):
+                return Verdict(BLOCK, "catastrophic", f"that command would {effect}")
+        return Verdict(CONFIRM, "terminal", f'type "{clip(text.strip(), 200)}" into a terminal')
+    if field and words.PERSONAL_FIELD.search(plain(field.title)):
+        return Verdict(CONFIRM, "personal", f"fill in {field.describe()}")
+    # New lines are typed as Shift+Enter, which is safe in a document but can submit a form.
+    if pressed_enter and not (field and field.role == "document"):
+        return _enter(field, ctx, app)
+    return Verdict()
+
+
+def _key(keys: str, ctx: Context, app: str) -> Verdict:
+    parts = set(keys.casefold().replace(" ", "").split("+"))
+    if {"ctrl", "alt"} <= parts:
+        return Verdict(BLOCK, "reserved", "Ctrl+Alt shortcuts are reserved for you")
+    single = len(parts) == 1
+    if app in words.TERMINALS and not (single and parts <= _NAVIGATION):
+        return Verdict(CONFIRM, "terminal", f"press {keys} in a terminal")
+    if parts in ({"win", "r"}, {"win", "l"}, {"win", "x"}):
+        return Verdict(CONFIRM, "system", f"press {keys}")
+    if parts in ({"alt", "f4"}, {"ctrl", "q"}, {"cmd", "q"}):
+        return Verdict(CONFIRM, "close", f'close "{clip(ctx.window.title if ctx.window else "", 60)}"')
+    focused = ctx.focused
+    if parts & {"enter", "return"}:
+        if not single:
+            return Verdict(CONFIRM, "send", f"press {keys}, which often sends")
+        return _enter(focused, ctx, app)
+    if "space" in parts and focused and focused.role not in _EDITABLE:
+        return _click(focused, ctx)
+    if parts & {"delete", "backspace"} and not (focused and focused.role in _EDITABLE):
+        what = f" with {focused.describe()} selected" if focused else ""
+        return Verdict(CONFIRM, "delete", f"press {keys}{what}")
+    if len(parts) == 2 and "alt" in parts and "s" in parts:
+        return Verdict(CONFIRM, "send", f"press {keys}, which often sends")
+    if focused and focused.password and not (single and parts <= _NAVIGATION):
+        return Verdict(BLOCK, "password", "I do not type into password fields")
+    return Verdict()
+
+
+def _enter(focused: Element | None, ctx: Context, app: str) -> Verdict:
+    """Enter presses something without naming it, so look at what it could press."""
+    if focused and focused.role not in _EDITABLE:
+        return _click(focused, ctx)
+    if focused and words.SEARCH_FIELD.search(plain(focused.title)):
+        return Verdict()
+    if app in words.MESSENGERS:
+        return Verdict(CONFIRM, "send", "press Enter, which sends a message in this app")
+    if _is_run_box(ctx.window):
+        return Verdict(CONFIRM, "system", "run this command")
+    for element in ctx.snapshot.elements:
+        if element.enabled and element.role in {"button", "splitbutton"} and (found := risky(element.title, "button")):
+            return Verdict(CONFIRM, found, f"press Enter, which may press {element.describe()}")
+    return Verdict()
+
+
+# ------------------------------------------------------------------ helpers
+
+
+def plain(text: str) -> str:
+    return " ".join(re.sub(r"[^\w\s]", " ", text.casefold().replace("'", "").replace("’", "")).split())
+
+
+def risky(name: str, role: str) -> str:
+    """Category of danger in a control's name, or "". """
+    text = words.HARMLESS.sub(" ", plain(name))
+    if role == "link" and len(text.split()) > 6:
+        return ""  # a headline, not a command
+    if role in {"edit", "document", "combobox", "text", "tab"}:
+        return ""
+    for category, pattern in words.RISKY.items():
+        if pattern.search(text):
+            return category
+    return ""
+
+
+def _secret(field: Element | None, verb: str) -> Verdict | None:
+    if field is None:
+        return None
+    if field.password or (field.role in _EDITABLE and words.SECRET_FIELD.search(plain(field.title))):
+        return Verdict(BLOCK, "password", f"I do not {verb} password fields")
+    return None
+
+
+def _dialog_risk(snapshot: Snapshot) -> tuple[str, str] | None:
+    if len(snapshot.elements) > _DIALOG_SIZE:
+        return None
+    texts = [snapshot.window.title] if snapshot.window else []
+    texts += [e.name for e in snapshot.elements if e.role in {"text", "pane", "group", "window", "document"}]
+    for text in texts:
+        if category := risky(text, "button"):
+            return category, text
+    return None
+
+
+def _is_run_box(window: Window | None) -> bool:
+    return bool(window and window.app.casefold() == "explorer" and plain(window.title) == "run")

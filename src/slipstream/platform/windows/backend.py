@@ -1,0 +1,253 @@
+"""The Windows backend: joins UI Automation, SendInput, windows and the Start menu.
+
+Which window is the target? The one in front, unless that is Slipstream itself or the
+terminal it was started from, in which case the next app window behind it. With `pin`, only
+that window and other windows of the same process can ever be read or touched.
+"""
+
+from __future__ import annotations
+
+import os
+import sys
+import time
+from dataclasses import replace
+
+from ...core.cancel import CancelToken
+from ...core.elements import Element, Rect, Snapshot, Window
+from ..base import Hotkeys, Platform, PlatformCaps, PlatformError, Shot
+from . import keyboard, win32
+from .apps import StartMenu
+
+MAX_ELEMENTS = 250
+SHORTCUTS = {
+    "undo": "ctrl+z", "redo": "ctrl+y", "copy": "ctrl+c", "paste": "ctrl+v", "select_all": "ctrl+a", "save": "ctrl+s",
+    "back": "alt+left", "new_tab": "ctrl+t", "next_tab": "ctrl+tab",
+}  # fmt: skip
+
+
+class WindowsPlatform(Platform):
+    def __init__(self, *, pin: int = 0) -> None:
+        super().__init__(PlatformCaps("Windows", tested=True), SHORTCUTS)
+        self.pin = pin
+        self.own_pids = {os.getpid()}
+        self.host = 0  # the terminal window Slipstream was started from
+        self.menu = StartMenu()
+        self._esc_until = 0.0
+
+    def start(self) -> None:
+        win32.make_dpi_aware()
+        sys.coinit_flags = 0  # type: ignore[attr-defined]  # multithreaded COM, read by comtypes
+        import comtypes
+
+        comtypes.CoInitializeEx(comtypes.COINIT_MULTITHREADED)
+        from .uia import Uia
+
+        self.uia = Uia()
+        if not self.pin:
+            self.menu.load()
+
+    def close(self) -> None:
+        self.uia = None
+        import comtypes
+
+        comtypes.CoUninitialize()
+
+    def use_terminal_as_host(self) -> None:
+        """Call at startup, while the terminal the user typed the command in is still in front."""
+        self.host = win32.root(win32.foreground())
+
+    def hotkeys(self) -> Hotkeys:
+        from .hotkeys import WindowsHotkeys
+
+        return WindowsHotkeys(lambda: time.monotonic() < self._esc_until)
+
+    # -------------------------------------------------------------- windows
+
+    def _is_ours(self, hwnd: int) -> bool:
+        return hwnd == self.host or win32.pid_of(hwnd) in self.own_pids
+
+    def _target(self) -> int:
+        front = win32.root(win32.foreground())
+        if self.pin:
+            if not win32.user32.IsWindow(self.pin):
+                return 0
+            if front and win32.pid_of(front) == win32.pid_of(self.pin):
+                return front
+            return win32.user32.GetLastActivePopup(self.pin) or self.pin
+        if front and not self._is_ours(front) and win32.is_app_window(front):
+            return front
+        return next((h for h in win32.top_level() if win32.is_app_window(h) and not self._is_ours(h)), 0)
+
+    def current_window(self) -> Window | None:
+        hwnd = self._target()
+        return win32.describe(hwnd) if hwnd else None
+
+    def _windows(self) -> list[Window]:
+        if self.pin:
+            mine = win32.pid_of(self.pin)
+            handles = [h for h in win32.top_level() if win32.pid_of(h) == mine]
+        else:
+            handles = win32.top_level()
+        return [win32.describe(h) for h in handles if win32.is_app_window(h) and not self._is_ours(h)][:20]
+
+    def _popups(self, hwnd: int) -> list[int]:
+        """Open menus and drop-down lists live in windows of their own, in front of the main one."""
+        pid, found = win32.pid_of(hwnd), []
+        for other in win32.top_level():
+            if other == hwnd or len(found) == 3:
+                break
+            if win32.pid_of(other) != pid or not win32.user32.IsWindowVisible(other):
+                continue
+            if win32.class_of(other) == win32.MENU_CLASS or win32.owner(other) == hwnd:
+                found.append(other)
+        return found
+
+    def _bring_to_front(self) -> int:
+        """Keyboard and mouse input goes to whatever is in front, so make sure and check."""
+        hwnd = self._target()
+        if not hwnd:
+            raise PlatformError("there is no window to act on")
+        if win32.root(win32.foreground()) != win32.root(hwnd):
+            win32.bring_to_front(hwnd)
+            deadline = time.monotonic() + 0.5
+            while win32.root(win32.foreground()) != win32.root(hwnd):
+                if time.monotonic() > deadline:
+                    raise PlatformError("Windows did not let me bring that window to the front")
+                time.sleep(0.01)
+        if win32.is_elevated(win32.pid_of(hwnd)) and not win32.is_elevated():
+            raise PlatformError("that app runs as administrator, so Windows blocks my input to it")
+        return hwnd
+
+    def _guard(self, hwnd: int):
+        pid = win32.pid_of(hwnd)
+
+        def check() -> None:
+            if win32.pid_of(win32.foreground()) != pid:
+                raise PlatformError("another window came to the front, so I stopped")
+
+        return check
+
+    # -------------------------------------------------------------- looking
+
+    def snapshot(self) -> Snapshot:
+        hwnd = self._target()
+        if not hwnd:
+            return Snapshot(None, [], self._windows())
+        elements: list[Element] = []
+        truncated = False
+        for handle in [*self._popups(hwnd), hwnd]:
+            found, cut = self.uia.window_elements(handle, len(elements) + 1, MAX_ELEMENTS - len(elements))
+            elements += [replace(e, id=len(elements) + i) for i, e in enumerate(found, 1)]
+            truncated |= cut
+            if len(elements) >= MAX_ELEMENTS:
+                break
+        return Snapshot(win32.describe(hwnd), elements, self._windows(), truncated)
+
+    def refresh(self, element: Element) -> Element | None:
+        return self.uia.refresh(element)
+
+    def focused(self) -> Element | None:
+        pid = win32.pid_of(self._bring_to_front())
+        found = self.uia.focused()
+        return found[0] if found and found[1] == pid else None
+
+    def element_at(self, x: int, y: int) -> Element | None:
+        pid = win32.pid_of(self._bring_to_front())
+        found = self.uia.at_point(x, y)
+        return found[0] if found and found[1] == pid else None
+
+    def read_text(self, element: Element) -> str:
+        return self.uia.text(element)
+
+    def capture(self) -> Shot:
+        import mss
+        from PIL import Image
+
+        rect = win32.rect_of(self._bring_to_front())
+        if rect.area == 0:
+            raise PlatformError("the window is not visible")
+        with mss.mss() as screen:
+            raw = screen.grab({"left": rect.x, "top": rect.y, "width": rect.w, "height": rect.h})
+        return Shot(Image.frombytes("RGB", raw.size, raw.bgra, "raw", "BGRX"), rect)
+
+    # --------------------------------------------------------------- acting
+
+    def click(self, element: Element, how: str, cancel: CancelToken) -> None:
+        cancel.check()
+        if how == "left" and self.uia.press(element):
+            return
+        guard = self._guard(self._bring_to_front())
+        fresh = self.uia.refresh(element)  # the window may have moved when it came forward
+        if fresh is None or fresh.rect is None or fresh.rect.area == 0:
+            raise PlatformError("that element is not visible")
+        keyboard.click(*fresh.rect.center, how, cancel, guard)
+
+    def set_text(self, element: Element, text: str, cancel: CancelToken) -> None:
+        cancel.check()
+        self.uia.focus(element)
+        if self.uia.set_value(element, text):
+            return
+        guard = self._guard(self._bring_to_front())
+        self.uia.focus(element)
+        if not self.uia.is_focused(element):
+            raise PlatformError("that field would not take the focus")
+        keyboard.press("ctrl+a", 1, cancel, guard)
+        if text:
+            keyboard.type_text(text, cancel, guard)
+        else:
+            keyboard.press("delete", 1, cancel, guard)
+
+    def type_text(self, text: str, cancel: CancelToken) -> None:
+        keyboard.type_text(text, cancel, self._guard(self._bring_to_front()))
+
+    def press(self, keys: str, times: int, cancel: CancelToken) -> None:
+        guard = self._guard(self._bring_to_front())
+        if keys.casefold() in {"esc", "escape"}:
+            self._esc_until = time.monotonic() + 0.2
+        keyboard.press(keys, times, cancel, guard)
+
+    def scroll(self, direction: str, amount: int, element: Element | None, cancel: CancelToken) -> None:
+        cancel.check()
+        hwnd = self._target()
+        if self.uia.scroll(hwnd, element, direction, amount):
+            return
+        hwnd = self._bring_to_front()
+        rect: Rect = element.rect if element and element.rect else win32.rect_of(hwnd)
+        keyboard.wheel(*rect.center, direction, amount, cancel, self._guard(hwnd))
+
+    def click_at(self, x: int, y: int, how: str, cancel: CancelToken) -> None:
+        keyboard.click(x, y, how, cancel, self._guard(self._bring_to_front()))
+
+    def drag(self, x: int, y: int, to_x: int, to_y: int, cancel: CancelToken) -> None:
+        keyboard.drag(x, y, to_x, to_y, cancel, self._guard(self._bring_to_front()))
+
+    # ----------------------------------------------------------------- apps
+
+    def focus_window(self, window: Window) -> None:
+        if self.pin and win32.pid_of(window.id) != win32.pid_of(self.pin):
+            raise PlatformError("I am limited to one window in this session")
+        if not win32.user32.IsWindow(window.id) or not win32.bring_to_front(window.id):
+            raise PlatformError("Windows did not let me switch to that window")
+
+    def has_app(self, name: str) -> bool:
+        return not self.pin and self.menu.knows(name)
+
+    def open_app(self, name: str) -> None:
+        if self.pin:
+            raise PlatformError("I am limited to one window in this session")
+        app = self.menu.find(name)
+        if app is None:
+            raise PlatformError(f"there is no installed app called {name}")
+        before = set(win32.top_level())
+        front = win32.foreground()
+        self.menu.launch(app[1])
+        deadline = time.monotonic() + 8
+        while time.monotonic() < deadline:
+            now = win32.foreground()
+            if now != front and win32.is_app_window(now) and not self._is_ours(now):
+                return
+            new = [h for h in win32.top_level() if h not in before and win32.is_app_window(h) and not self._is_ours(h)]
+            if new and win32.bring_to_front(new[0]):
+                return
+            time.sleep(0.05)
+        raise PlatformError(f"{app[0]} did not open a window")

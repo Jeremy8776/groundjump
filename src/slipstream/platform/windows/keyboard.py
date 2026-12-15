@@ -1,0 +1,201 @@
+"""Keyboard and mouse input with SendInput.
+
+Every loop checks the cancel token and a `guard` before each small burst. The guard raises
+when the target window is no longer in front, so text can never spill into another app.
+Keys that were pressed are always released, also when cancelled.
+"""
+
+from __future__ import annotations
+
+import ctypes
+import time
+from collections.abc import Callable
+from ctypes import wintypes as w
+
+from ...core.cancel import CancelToken
+from ..base import PlatformError
+from .win32 import user32
+
+_ULONG_PTR = ctypes.c_size_t
+
+
+class _Mouse(ctypes.Structure):
+    _fields_ = [("dx", w.LONG), ("dy", w.LONG), ("data", w.DWORD), ("flags", w.DWORD), ("time", w.DWORD), ("extra", _ULONG_PTR)]
+
+
+class _Key(ctypes.Structure):
+    _fields_ = [("vk", w.WORD), ("scan", w.WORD), ("flags", w.DWORD), ("time", w.DWORD), ("extra", _ULONG_PTR)]
+
+
+class _Either(ctypes.Union):
+    _fields_ = [("mouse", _Mouse), ("key", _Key)]
+
+
+class _Input(ctypes.Structure):
+    _anonymous_ = ("either",)
+    _fields_ = [("type", w.DWORD), ("either", _Either)]
+
+
+user32.SendInput.argtypes = [w.UINT, ctypes.POINTER(_Input), ctypes.c_int]
+user32.SendInput.restype = w.UINT
+user32.GetAsyncKeyState.argtypes = [ctypes.c_int]
+user32.GetAsyncKeyState.restype = ctypes.c_short
+user32.VkKeyScanW.argtypes = [w.WCHAR]
+user32.VkKeyScanW.restype = ctypes.c_short
+
+_UP, _UNICODE, _EXTENDED = 0x2, 0x4, 0x1
+VK = {
+    "ctrl": 0x11, "control": 0x11, "alt": 0x12, "shift": 0x10, "win": 0x5B, "cmd": 0x5B, "meta": 0x5B,
+    "enter": 0x0D, "return": 0x0D, "esc": 0x1B, "escape": 0x1B, "tab": 0x09, "space": 0x20, "backspace": 0x08,
+    "delete": 0x2E, "del": 0x2E, "insert": 0x2D, "home": 0x24, "end": 0x23, "pageup": 0x21, "pagedown": 0x22,
+    "up": 0x26, "down": 0x28, "left": 0x25, "right": 0x27, "pause": 0x13, "capslock": 0x14, "menu": 0x5D,
+    **{f"f{n}": 0x6F + n for n in range(1, 25)},
+}  # fmt: skip
+MODIFIERS = {"ctrl", "control", "alt", "shift", "win", "cmd", "meta"}
+_EXTENDED_KEYS = {0x2E, 0x2D, 0x24, 0x23, 0x21, 0x22, 0x26, 0x28, 0x25, 0x27, 0x5B, 0x5D}
+_BURST = 12  # characters per SendInput call
+
+Guard = Callable[[], None]
+
+
+def parse_chord(keys: str) -> tuple[list[int], int]:
+    """"ctrl+shift+s" -> ([ctrl, shift], s). Raises on anything unknown."""
+    text = keys.casefold().replace(" ", "")
+    parts = ["+"] if text == "+" else [p or "+" for p in text.replace("++", "+plus").split("+")]
+    parts = ["+" if p == "plus" else p for p in parts]
+    *mods, last = parts
+    codes = []
+    for mod in mods:
+        if mod not in MODIFIERS:
+            raise PlatformError(f"I do not know the key {mod!r}")
+        codes.append(VK[mod])
+    if last in VK:
+        return codes, VK[last]
+    if len(last) == 1:
+        scan = user32.VkKeyScanW(last)
+        if scan != -1:
+            if scan >> 8 & 1 and VK["shift"] not in codes:
+                codes.append(VK["shift"])
+            return codes, scan & 0xFF
+    raise PlatformError(f"I do not know the key {last!r}")
+
+
+def is_down(vk: int) -> bool:
+    return bool(user32.GetAsyncKeyState(vk) & 0x8000)
+
+
+def wait_for_free_modifiers(cancel: CancelToken, seconds: float = 1.5) -> None:
+    """If the user still holds Ctrl (from the approve key, say), typed text becomes shortcuts."""
+    deadline = time.monotonic() + seconds
+    while any(is_down(vk) for vk in (0x10, 0x11, 0x12, 0x5B, 0x5C)):
+        if time.monotonic() > deadline:
+            raise PlatformError("a Ctrl, Alt, Shift or Windows key is being held down")
+        cancel.sleep(0.01)
+
+
+def type_text(text: str, cancel: CancelToken, guard: Guard) -> None:
+    wait_for_free_modifiers(cancel)
+    plain = ""
+    for char in text.replace("\r\n", "\n"):
+        if char in "\n\t":
+            _unicode(plain, cancel, guard)
+            plain = ""
+            press("shift+enter" if char == "\n" else "tab", 1, cancel, guard)
+        elif char >= " ":
+            plain += char
+    _unicode(plain, cancel, guard)
+
+
+def _unicode(text: str, cancel: CancelToken, guard: Guard) -> None:
+    for start in range(0, len(text), _BURST):
+        cancel.check()
+        guard()
+        units = text[start : start + _BURST].encode("utf-16-le")
+        events = []
+        for i in range(0, len(units), 2):
+            unit = int.from_bytes(units[i : i + 2], "little")
+            events += [_key(0, unit, _UNICODE), _key(0, unit, _UNICODE | _UP)]
+        _send(events)
+        cancel.sleep(0.004)  # some apps drop characters that arrive faster than they read
+
+
+def press(keys: str, times: int, cancel: CancelToken, guard: Guard) -> None:
+    mods, main = parse_chord(keys)
+    wait_for_free_modifiers(cancel)
+    for turn in range(times):
+        cancel.check()
+        guard()
+        try:
+            _send([_vk(code) for code in mods] + [_vk(main)])
+        finally:
+            _send([_vk(main, up=True)] + [_vk(code, up=True) for code in reversed(mods)])
+        if turn + 1 < times:
+            cancel.sleep(0.012)
+
+
+_BUTTONS = {"left": (0x2, 0x4), "right": (0x8, 0x10)}
+
+
+def click(x: int, y: int, how: str, cancel: CancelToken, guard: Guard) -> None:
+    cancel.check()
+    guard()
+    _move(x, y)
+    cancel.sleep(0.02)  # let hover effects happen, as they do for a person
+    guard()
+    down, up = _BUTTONS["right" if how == "right" else "left"]
+    for _ in range(2 if how == "double" else 1):
+        _send([_mouse(down), _mouse(up)])
+
+
+def drag(x: int, y: int, to_x: int, to_y: int, cancel: CancelToken, guard: Guard) -> None:
+    cancel.check()
+    guard()
+    _move(x, y)
+    cancel.sleep(0.03)
+    _send([_mouse(0x2)])
+    try:
+        for step in range(1, 21):
+            cancel.sleep(0.01)
+            _move(round(x + (to_x - x) * step / 20), round(y + (to_y - y) * step / 20))
+        cancel.sleep(0.03)
+    finally:
+        _send([_mouse(0x4)])
+
+
+def wheel(x: int, y: int, direction: str, amount: int, cancel: CancelToken, guard: Guard) -> None:
+    sideways = direction in {"left", "right"}
+    notches = 60 if direction in {"top", "bottom"} else amount
+    delta = 120 if direction in {"up", "top", "right"} else -120
+    guard()
+    _move(x, y)
+    for _ in range(notches):
+        cancel.check()
+        guard()
+        _send([_mouse(0x1000 if sideways else 0x800, delta)])
+        cancel.sleep(0.008)
+
+
+def _move(x: int, y: int) -> None:
+    if not user32.SetCursorPos(x, y):
+        raise PlatformError("Windows did not let me move the pointer")
+
+
+def _key(vk: int, scan: int, flags: int) -> _Input:
+    return _Input(type=1, key=_Key(vk, scan, flags, 0, 0))
+
+
+def _vk(code: int, up: bool = False) -> _Input:
+    flags = (_UP if up else 0) | (_EXTENDED if code in _EXTENDED_KEYS else 0)
+    return _key(code, user32.MapVirtualKeyW(code, 0), flags)
+
+
+def _mouse(flags: int, data: int = 0) -> _Input:
+    return _Input(type=0, mouse=_Mouse(0, 0, data & 0xFFFFFFFF, flags, 0, 0))
+
+
+def _send(events: list[_Input]) -> None:
+    if not events:
+        return
+    array = (_Input * len(events))(*events)
+    if user32.SendInput(len(events), array, ctypes.sizeof(_Input)) != len(events):
+        raise PlatformError("Windows blocked the input. Is a security prompt or the lock screen showing?")

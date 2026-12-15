@@ -1,0 +1,391 @@
+"""The engine: takes orders, runs the fast path or the model, and stays interruptible.
+
+Threading: everything here runs on the event loop except `stop()`, which any thread may call.
+`stop()` first sets a plain thread flag that platform code polls, so input ends at once even
+if the event loop is busy.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import logging
+import time
+from collections import deque
+from dataclasses import dataclass
+
+from ..commands.base import CommandRegistry
+from ..models.base import Model, ModelError, Request
+from ..platform.base import Platform, PlatformError
+from . import fastpath
+from .actions import Action, ActionError, ActionStream
+from .elements import Snapshot
+from .events import Events
+from .executor import Executor
+from .latency import Trace, TraceLog
+from .picture import encode
+from .prompt import system_prompt, user_prompt
+from .task import Outcome, Task
+from .worker import Worker
+
+log = logging.getLogger("slipstream")
+_END = object()
+WARM_SECONDS = 6.0  # how old an early look at the screen may be
+
+
+@dataclass
+class EngineConfig:
+    careful: bool = False  # show each step and look again after it
+    max_turns: int = 30
+    max_troubles: int = 4
+    settle_change_ms: int = 350  # how long to wait for a first sign of change
+    settle_limit_ms: int = 1500  # how long to wait for the screen to stop changing
+    settle_step_ms: int = 40
+
+
+@dataclass
+class _Waiting:
+    kind: str  # "confirm" or "question"
+    future: asyncio.Future[str | bool | None]
+
+
+class Engine:
+    def __init__(
+        self,
+        platform: Platform,
+        model: Model | None,
+        events: Events,
+        *,
+        commands: CommandRegistry | None = None,
+        config: EngineConfig | None = None,
+        trace_log: TraceLog | None = None,
+    ) -> None:
+        self.config = config or EngineConfig()
+        self.model = model
+        self.events = events
+        self.commands = commands or CommandRegistry()
+        self.worker = Worker(platform)
+        self.platform = platform
+        self.trace_log = trace_log or TraceLog(None)
+        self.executor = Executor(self.worker, events, self.commands, self._ask_user, careful=self.config.careful)
+        if model:
+            self.executor.coordinates = model.caps.coordinates
+        self.task: Task | None = None
+        self.last_trace: Trace | None = None
+        self._runner: asyncio.Task[None] | None = None
+        self._waiting: _Waiting | None = None
+        self._earlier: deque[str] = deque(maxlen=3)
+        self._loop: asyncio.AbstractEventLoop | None = None
+        self._warm: asyncio.Future[Snapshot] | None = None
+
+    # ------------------------------------------------------------ lifecycle
+
+    async def start(self) -> list[str]:
+        """Returns problems that do not stop Slipstream from working."""
+        self._loop = asyncio.get_running_loop()
+        await self.worker.start()
+        return await self.commands.start()
+
+    async def close(self) -> None:
+        self.stop()
+        await self.wait()
+        await self.commands.close()
+        if self.model:
+            await self.model.close()
+        await self.worker.close()
+
+    @property
+    def busy(self) -> bool:
+        return self.task is not None
+
+    @property
+    def waiting_for(self) -> str:
+        return self._waiting.kind if self._waiting else ""
+
+    async def wait(self) -> None:
+        """Until the current task ends."""
+        while self._runner and not self._runner.done():
+            await asyncio.wait({self._runner})
+
+    # ---------------------------------------------------------------- input
+
+    def submit(self, text: str, *, trace: Trace | None = None) -> None:
+        """One order from the user, typed or spoken. Never blocks."""
+        text = text.strip()
+        if not text:
+            return
+        if fastpath.is_stop(text):
+            self.stop()
+            return
+        if self._waiting and self._answer(text):
+            return
+        if self.task:
+            self.events.emit("steer", text=text)
+            self.task.redirect(text)
+            self._release(None)
+            return
+        self.task = Task(trace or Trace())
+        self.task.inbox.append(text)
+        self._runner = asyncio.get_running_loop().create_task(self._run(self.task))
+
+    def decide(self, yes: bool) -> None:
+        """A yes or no from the approve and deny keys."""
+        if self._waiting and self._waiting.kind == "confirm":
+            self._release(yes)
+
+    def stop(self) -> None:
+        """Stop everything now. Safe from any thread, and safe to call twice."""
+        task, runner, loop = self.task, self._runner, self._loop
+        if task is None or runner is None or loop is None:
+            return
+        task.stop_token.cancel()
+        with contextlib.suppress(RuntimeError):  # the loop has already closed
+            loop.call_soon_threadsafe(runner.cancel)
+
+    def _answer(self, text: str) -> bool:
+        assert self._waiting
+        if self._waiting.kind == "question":
+            self._release(text)
+            return True
+        if fastpath.is_yes(text) or fastpath.is_no(text):
+            self._release(fastpath.is_yes(text))
+            return True
+        return False  # anything else is a new instruction, so the pending action is dropped
+
+    def _release(self, value: str | bool | None) -> None:
+        if self._waiting and not self._waiting.future.done():
+            self._waiting.future.set_result(value)
+
+    async def _ask_user(self, kind: str, text: str) -> str | bool | None:
+        if self.task and self.task.inbox:
+            return None
+        self._waiting = _Waiting(kind, asyncio.get_running_loop().create_future())
+        self.events.status("confirm" if kind == "confirm" else "asking", text)
+        self.events.emit(kind, text=text)
+        try:
+            return await self._waiting.future
+        finally:
+            self._waiting = None
+            self.events.emit("answered")
+
+    # ----------------------------------------------------------------- task
+
+    async def _run(self, task: Task) -> None:
+        state, text = "idle", ""
+        try:
+            text = await self._work(task)
+        except asyncio.CancelledError:
+            state, text = "stopped", "Stopped."
+        except (ModelError, PlatformError) as exc:
+            state, text = "error", str(exc)
+        except Exception as exc:  # noqa: BLE001
+            log.exception("task failed")
+            state, text = "error", f"Something went wrong: {exc}"
+        finally:
+            task.trace.mark("finished")
+            self.last_trace = task.trace
+            self.trace_log.write(task.trace)
+            self._earlier.extend(task.goals[-1:])
+            self.task = None
+            self.events.emit("clear")
+            self.events.emit("finished", ok=state == "idle", state=state, text=text, timing=task.trace.line())
+            self.events.status(state, text)
+
+    async def _work(self, task: Task) -> str:
+        snap, early = await self._first_look(task)
+        while True:
+            while task.inbox:
+                task.ready_for_orders()
+                text = task.inbox.popleft()
+                known = len(task.goals)
+                outcome, snap = await self._order(task, text, snap)
+                if early and len(task.goals) > known:  # no match on the early look, so look properly
+                    early = False
+                    task.goals.pop()
+                    outcome, snap = await self._order(task, text, await self._snapshot(task))
+                if outcome is Outcome.DENIED and not task.inbox:
+                    return "OK, I left it."
+            if not task.goals:
+                return task.closing
+            if self.model is None:
+                raise ModelError("That order needs a model, and none is set up. Run: uv run slipstream doctor")
+            if task.turns >= self.config.max_turns:
+                raise ModelError(f"I gave up after {task.turns} steps without finishing.")
+            if task.troubles >= self.config.max_troubles:
+                raise ModelError("I got stuck, so I stopped. Last step: " + task.history[-1].lstrip("- "))
+            task.turns += 1
+            outcome = await self._turn(task, snap)
+            if outcome is Outcome.DENIED and not task.inbox:
+                return "OK, I left it."
+            if outcome is Outcome.DONE and not task.inbox:
+                return task.closing or "Done."
+            snap = await self._settle(task, snap)
+
+    async def _order(self, task: Task, text: str, snap: Snapshot) -> tuple[Outcome, Snapshot]:
+        """Try the fast path, step by step. Whatever it cannot do becomes a goal for the model."""
+        for index, step in enumerate(fastpath.split_steps(text)):
+            if index:
+                snap = await self._settle(task, snap)
+            with task.trace.span("fast_match"):
+                actions = fastpath.plan(step, snap, self.platform.shortcuts, self.platform.has_app)
+            if actions is None:
+                task.goals.append(text)
+                return Outcome.NEXT, snap
+            task.trace.used("fast")
+            for action in actions:
+                before = task.troubles
+                outcome = await self.executor.perform(task, action, snap)
+                if outcome is Outcome.DENIED or task.inbox:
+                    return outcome, snap
+                if task.troubles > before:  # it looked simple but did not work, so let the model look
+                    if self.model is None:
+                        raise PlatformError(task.history[-1].lstrip("- "))
+                    task.goals.append(text)
+                    return Outcome.NEXT, await self._settle(task, snap)
+        if task.goals:
+            task.note(f"the user also ordered {text!r} directly, and it is already done")
+            snap = await self._settle(task, snap)
+        return Outcome.NEXT, snap
+
+    async def _turn(self, task: Task, snap: Snapshot) -> Outcome:
+        """One model reply. Its actions run while the rest of the reply is still being written."""
+        assert self.model
+        task.trace.used("model")
+        self.events.status("thinking", task.goals[-1])
+        request = await self._request(task, snap)
+        queue: asyncio.Queue[object] = asyncio.Queue()
+        reader = asyncio.create_task(self._read(request, queue, task.trace))
+        acted = 0
+        try:
+            while True:
+                item = await self._next(queue, task)
+                if item is None:
+                    return Outcome.LOOK
+                if item is _END:
+                    break
+                if isinstance(item, Exception):
+                    if not isinstance(item, ActionError):
+                        raise item
+                    task.note(f"a line of your reply was not usable: {item}")
+                    continue
+                assert isinstance(item, Action)
+                acted += 1
+                outcome = await self.executor.perform(task, item, snap)
+                if outcome is not Outcome.NEXT:
+                    return outcome
+        finally:
+            reader.cancel()
+            await asyncio.gather(reader, return_exceptions=True)
+        if not acted:
+            return task.trouble('your reply had no action in it. Reply only with action lines, or {"do":"done"}')
+        return Outcome.LOOK
+
+    async def _next(self, queue: asyncio.Queue[object], task: Task) -> object | None:
+        """Next item from the model, or None as soon as the user says something new."""
+        if task.inbox:
+            return None
+        if not queue.empty():
+            return queue.get_nowait()
+        get = asyncio.ensure_future(queue.get())
+        redirected = asyncio.ensure_future(task.redirected.wait())
+        try:
+            await asyncio.wait({get, redirected}, return_when=asyncio.FIRST_COMPLETED)
+            return None if redirected.done() else get.result()
+        finally:
+            get.cancel()
+            redirected.cancel()
+
+    async def _read(self, request: Request, queue: asyncio.Queue[object], trace: Trace) -> None:
+        assert self.model
+        parser, started = ActionStream(), trace.now_ms()
+        first_text = first_action = False
+        try:
+            async with contextlib.aclosing(self.model.stream(request)) as chunks:
+                async for chunk in chunks:
+                    if not first_text:
+                        first_text = True
+                        trace.add("model_first_token", trace.now_ms() - started)
+                    for item in parser.feed(chunk):
+                        if not first_action:
+                            first_action = True
+                            trace.add("model_first_action", trace.now_ms() - started)
+                        queue.put_nowait(item)
+            queue.put_nowait(_END)
+        except Exception as exc:  # noqa: BLE001  (handed to the consumer, which raises it)
+            queue.put_nowait(exc)
+
+    async def _request(self, task: Task, snap: Snapshot) -> Request:
+        assert self.model
+        caps, notes = self.model.caps, []
+        task.picture = task.picture_rect = None
+        if (task.want_picture or snap.sparse) and caps.vision and self.platform.caps.capture and snap.window:
+            with task.trace.span("picture"):
+                shot = await self.worker.run(self.platform.capture)
+                task.picture = await asyncio.to_thread(encode, shot.image, caps)
+            task.picture_rect = shot.rect
+            notes.append("A picture of the window is attached.")
+        elif snap.sparse and not caps.vision:
+            notes.append("This window shows few elements, and you cannot see pictures. If you cannot go on, say so.")
+        task.want_picture = False
+        return Request(
+            system=system_prompt(caps, self.commands.specs(), self.platform.caps.name),
+            user=user_prompt(
+                goals=task.goals,
+                earlier=list(self._earlier),
+                history=task.history,
+                screen=snap.render(),
+                marker=task.marker,
+                notes=notes,
+            ),
+            picture=task.picture,
+        )
+
+    # --------------------------------------------------------------- screen
+
+    def prewarm(self) -> None:
+        """The talk key went down: read the screen while the user is still speaking.
+
+        Safe to act on, because every action reads its target again before it runs."""
+        if not self.busy:
+            self._warm = asyncio.ensure_future(self.worker.run(self.platform.snapshot))
+            self._warm.add_done_callback(lambda f: f.cancelled() or f.exception())
+
+    def screen_names(self) -> list[str]:
+        """Names on the prewarmed screen, to help speech recognition."""
+        if not (self._warm and self._warm.done()) or self._warm.cancelled() or self._warm.exception():
+            return []
+        return [e.name for e in self._warm.result().elements if e.clickable and 2 < len(e.name) < 30]
+
+    async def _first_look(self, task: Task) -> tuple[Snapshot, bool]:
+        """(snapshot, whether it was taken before the order came in)."""
+        warm, self._warm = self._warm, None
+        if warm:
+            with task.trace.span("snapshot_wait"):
+                try:
+                    snap = await warm
+                    if time.monotonic() - snap.taken_at < WARM_SECONDS:
+                        return snap, True
+                except PlatformError:
+                    pass
+        return await self._snapshot(task), False
+
+    async def _snapshot(self, task: Task) -> Snapshot:
+        with task.trace.span("snapshot"):
+            return await self.worker.run(self.platform.snapshot)
+
+    async def _settle(self, task: Task, before: Snapshot) -> Snapshot:
+        """Wait for the last action to show, then for the screen to hold still."""
+        cfg, old = self.config, before.signature()
+        with task.trace.span("settle"):
+            started = task.trace.now_ms()
+            snap = await self.worker.run(self.platform.snapshot)
+            while (waited := task.trace.now_ms() - started) < cfg.settle_limit_ms and not task.inbox:
+                if snap.signature() == old and waited >= cfg.settle_change_ms:
+                    break
+                await asyncio.sleep(cfg.settle_step_ms / 1000)
+                newer = await self.worker.run(self.platform.snapshot)
+                steady = newer.signature() == snap.signature() != old
+                snap = newer
+                if steady:
+                    break
+            return snap

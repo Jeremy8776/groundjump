@@ -1,0 +1,350 @@
+"""Windows UI Automation through COM: read the element tree, read one element, act on one.
+
+Speed comes from one idea: ask for everything in a single cross-process call (FindAll with a
+cache request and a server-side filter), then read the answers from local memory.
+
+Must be created and used on one thread. COM errors mean "the element or app went away" and
+surface as None or PlatformError, never as a crash.
+"""
+
+from __future__ import annotations
+
+import threading
+from collections.abc import Callable
+from ctypes.wintypes import POINT
+from typing import Any
+
+import comtypes
+import comtypes.client
+
+from ...core.elements import Element, Rect
+from ..base import PlatformError
+from . import classic
+
+comtypes.client.GetModule("UIAutomationCore.dll")
+from comtypes.gen import UIAutomationClient as U  # noqa: E402
+
+ROLES = {
+    50000: "button", 50002: "checkbox", 50003: "combobox", 50004: "edit", 50005: "link", 50006: "image",
+    50007: "listitem", 50008: "list", 50009: "menu", 50010: "menubar", 50011: "menuitem", 50012: "progress",
+    50013: "radiobutton", 50015: "slider", 50016: "spinner", 50017: "statusbar", 50018: "tablist", 50019: "tab",
+    50020: "text", 50022: "tooltip", 50023: "tree", 50024: "treeitem", 50025: "custom", 50026: "group",
+    50028: "grid", 50029: "dataitem", 50030: "document", 50031: "splitbutton", 50032: "window", 50033: "pane",
+    50035: "headeritem", 50036: "table",
+}  # fmt: skip
+_BY_NAME = {name: number for number, name in ROLES.items()}
+_STRUCTURE = {"pane", "group", "custom", "list", "menu", "menubar", "tablist", "tree", "grid", "table", "window", "image"}
+_PRESSABLE = {"button", "link", "menuitem", "splitbutton", "tab", "listitem", "treeitem", "checkbox", "radiobutton"}
+_TYPEABLE = {"edit", "document", "combobox", "spinner"}
+
+_TIMEOUT_MS = 2000
+_PRESS_WAIT = 0.25  # seconds; a press that opens a dialog may not return until it is closed
+_COM_ERRORS = (comtypes.COMError, OSError, ValueError)  # ValueError: a NULL pointer from comtypes
+
+_PROPERTIES = (
+    U.UIA_NamePropertyId, U.UIA_ControlTypePropertyId, U.UIA_BoundingRectanglePropertyId, U.UIA_IsEnabledPropertyId,
+    U.UIA_HasKeyboardFocusPropertyId, U.UIA_IsPasswordPropertyId, U.UIA_AutomationIdPropertyId,
+    U.UIA_HelpTextPropertyId, U.UIA_ProcessIdPropertyId, U.UIA_IsKeyboardFocusablePropertyId,
+    U.UIA_NativeWindowHandlePropertyId, U.UIA_ClassNamePropertyId, U.UIA_IsInvokePatternAvailablePropertyId, U.UIA_IsValuePatternAvailablePropertyId,
+    U.UIA_IsTogglePatternAvailablePropertyId, U.UIA_IsSelectionItemPatternAvailablePropertyId,
+    U.UIA_IsExpandCollapsePatternAvailablePropertyId, U.UIA_IsTextPatternAvailablePropertyId,
+    U.UIA_ValueValuePropertyId, U.UIA_ValueIsReadOnlyPropertyId, U.UIA_ToggleToggleStatePropertyId,
+    U.UIA_SelectionItemIsSelectedPropertyId, U.UIA_ExpandCollapseExpandCollapseStatePropertyId,
+)  # fmt: skip
+
+
+class Uia:
+    def __init__(self) -> None:
+        self.auto = comtypes.CoCreateInstance(U.CUIAutomation8._reg_clsid_, interface=U.IUIAutomation2)
+        self.auto.ConnectionTimeout = _TIMEOUT_MS
+        self.auto.TransactionTimeout = _TIMEOUT_MS
+        self.cache = self.auto.CreateCacheRequest()
+        for prop in _PROPERTIES:
+            self.cache.AddProperty(prop)
+        self._wanted = self._all(
+            self._is(U.UIA_IsOffscreenPropertyId, False),
+            self._is(U.UIA_IsControlElementPropertyId, True),
+            self._any(*(self._is(U.UIA_ControlTypePropertyId, n) for n in ROLES)),
+        )
+        self._scrollable = self._all(
+            self._is(U.UIA_IsOffscreenPropertyId, False), self._is(U.UIA_IsScrollPatternAvailablePropertyId, True)
+        )
+
+    # ----------------------------------------------------------- conditions
+
+    def _is(self, prop: int, value: Any) -> Any:
+        return self.auto.CreatePropertyCondition(prop, value)
+
+    def _all(self, *conditions: Any) -> Any:
+        result = conditions[0]
+        for condition in conditions[1:]:
+            result = self.auto.CreateAndCondition(result, condition)
+        return result
+
+    def _any(self, *conditions: Any) -> Any:
+        result = conditions[0]
+        for condition in conditions[1:]:
+            result = self.auto.CreateOrCondition(result, condition)
+        return result
+
+    # -------------------------------------------------------------- reading
+
+    def window_elements(self, hwnd: int, first_id: int, limit: int) -> tuple[list[Element], bool]:
+        """Visible elements in reading order, and whether the list was cut short."""
+        try:
+            root = self.auto.ElementFromHandle(hwnd)
+            found = root.FindAllBuildCache(U.TreeScope_Descendants, self._wanted, self.cache)
+            count = found.Length
+        except _COM_ERRORS:
+            return [], False
+        elements: list[Element] = []
+        last_name = ""
+        for index in range(min(count, limit * 4)):
+            try:
+                element = self._convert(found.GetElement(index), first_id + len(elements))
+            except _COM_ERRORS:
+                continue
+            if _is_noise(element, last_name):
+                continue
+            elements.append(element)
+            last_name = element.name
+        return _keep_useful(elements, limit, first_id), count > limit * 4 or len(elements) > limit
+
+    def refresh(self, element: Element) -> Element | None:
+        try:
+            return self._convert(element.handle.BuildUpdatedCache(self.cache), element.id)
+        except _COM_ERRORS:
+            return None
+
+    def focused(self) -> tuple[Element, int] | None:
+        try:
+            raw = self.auto.GetFocusedElementBuildCache(self.cache)
+            return self._convert(raw, -1), raw.CachedProcessId
+        except _COM_ERRORS:
+            return None
+
+    def at_point(self, x: int, y: int) -> tuple[Element, int] | None:
+        try:
+            raw = self.auto.ElementFromPointBuildCache(POINT(x, y), self.cache)
+            return self._convert(raw, -1), raw.CachedProcessId
+        except _COM_ERRORS:
+            return None
+
+    def _convert(self, raw: Any, element_id: int) -> Element:
+        get = raw.GetCachedPropertyValue
+        role = ROLES.get(raw.CachedControlType, "custom")
+        password = bool(raw.CachedIsPassword)
+        box = raw.CachedBoundingRectangle
+        actions: set[str] = set()
+        value, checked, expanded, selected = "", None, None, False
+        if get(U.UIA_IsInvokePatternAvailablePropertyId) or role in _PRESSABLE:
+            actions.add("click")
+        if get(U.UIA_IsTogglePatternAvailablePropertyId):
+            actions.add("toggle")
+            checked = get(U.UIA_ToggleToggleStatePropertyId) == 1
+        if get(U.UIA_IsSelectionItemPatternAvailablePropertyId):
+            actions.add("select")
+            selected = bool(get(U.UIA_SelectionItemIsSelectedPropertyId))
+        if get(U.UIA_IsExpandCollapsePatternAvailablePropertyId):
+            state = get(U.UIA_ExpandCollapseExpandCollapseStatePropertyId)
+            if state in (0, 1, 2):  # 3 means it is a leaf
+                actions.add("expand")
+                expanded = state != 0
+        if get(U.UIA_IsValuePatternAvailablePropertyId):
+            if not password:
+                value = str(get(U.UIA_ValueValuePropertyId) or "")
+            if role in _TYPEABLE and not get(U.UIA_ValueIsReadOnlyPropertyId):
+                actions.add("set")
+        elif role in {"edit", "document"} and raw.CachedIsKeyboardFocusable:
+            if get(U.UIA_IsTextPatternAvailablePropertyId):
+                actions.add("set")
+        return Element(
+            id=element_id,
+            role=role,
+            name=" ".join((raw.CachedName or "").split()),
+            value=value,
+            enabled=bool(raw.CachedIsEnabled),
+            focused=bool(raw.CachedHasKeyboardFocus),
+            password=password,
+            checked=checked,
+            selected=selected,
+            expanded=expanded,
+            rect=Rect(box.left, box.top, box.right - box.left, box.bottom - box.top),
+            actions=frozenset(actions),
+            hint=(raw.CachedHelpText or _readable(raw.CachedAutomationId or "")),
+            handle=raw,
+        )
+
+    def text(self, element: Element, limit: int = 20_000) -> str:
+        if element.password:
+            return ""
+        raw = element.handle
+        try:
+            if pattern := self._pattern(raw, U.UIA_ValuePatternId, U.IUIAutomationValuePattern):
+                if value := pattern.CurrentValue:
+                    return value[:limit]
+            if pattern := self._pattern(raw, U.UIA_TextPatternId, U.IUIAutomationTextPattern):
+                return pattern.DocumentRange.GetText(limit)
+            return raw.CurrentName or ""
+        except _COM_ERRORS as exc:
+            raise PlatformError("the element went away") from exc
+
+    # --------------------------------------------------------------- acting
+
+    @staticmethod
+    def _pattern(raw: Any, pattern_id: int, interface: Any) -> Any | None:
+        try:
+            return raw.GetCurrentPattern(pattern_id).QueryInterface(interface)
+        except _COM_ERRORS:
+            return None
+
+    def press(self, element: Element) -> bool:
+        """Press without the mouse. False means this element has no way to do that."""
+        raw = element.handle
+        if element.role in {"edit", "document"}:
+            return self.focus(element)
+        if classic.is_button(raw.CachedClassName, raw.CachedNativeWindowHandle):
+            return classic.press_button(raw.CachedNativeWindowHandle)
+        attempts = (
+            ("click", U.UIA_InvokePatternId, U.IUIAutomationInvokePattern, lambda p: p.Invoke()),
+            ("toggle", U.UIA_TogglePatternId, U.IUIAutomationTogglePattern, lambda p: p.Toggle()),
+            ("select", U.UIA_SelectionItemPatternId, U.IUIAutomationSelectionItemPattern, lambda p: p.Select()),
+            ("expand", U.UIA_ExpandCollapsePatternId, U.IUIAutomationExpandCollapsePattern, _flip),
+        )
+        for action, pattern_id, interface, call in attempts:
+            if action not in element.actions:
+                continue
+            pattern = self._pattern(raw, pattern_id, interface)
+            if pattern is None:
+                continue
+            _press_without_hanging(lambda call=call, pattern=pattern: call(pattern))
+            return True
+        return False
+
+    def focus(self, element: Element) -> bool:
+        try:
+            element.handle.SetFocus()
+            return True
+        except _COM_ERRORS:
+            return False
+
+    def is_focused(self, element: Element) -> bool:
+        try:
+            return bool(self.auto.CompareElements(self.auto.GetFocusedElement(), element.handle))
+        except _COM_ERRORS:
+            return False
+
+    def set_value(self, element: Element, text: str) -> bool:
+        """Replace the content directly, then read it back. False means: type it instead."""
+        raw = element.handle
+        pattern = self._pattern(raw, U.UIA_ValuePatternId, U.IUIAutomationValuePattern)
+        if pattern is None:
+            return False
+        try:
+            if classic.is_edit(raw.CachedClassName, raw.CachedNativeWindowHandle):
+                classic.replace_text(raw.CachedNativeWindowHandle, text)
+            else:
+                pattern.SetValue(text)
+            return _same_text(pattern.CurrentValue or "", text)
+        except _COM_ERRORS:
+            return False
+
+    def scroll(self, hwnd: int, element: Element | None, direction: str, amount: int) -> bool:
+        pattern = self._pattern(element.handle, U.UIA_ScrollPatternId, U.IUIAutomationScrollPattern) if element else None
+        if pattern is None:
+            pattern = self._largest_scroller(hwnd, vertical=direction not in {"left", "right"})
+        if pattern is None:
+            return False
+        nothing, back, forward = U.ScrollAmount_NoAmount, U.ScrollAmount_SmallDecrement, U.ScrollAmount_SmallIncrement
+        keep = -1.0
+        try:
+            if direction in {"top", "bottom"}:
+                pattern.SetScrollPercent(keep, 0.0 if direction == "top" else 100.0)
+                return True
+            step = back if direction in {"up", "left"} else forward
+            for _ in range(amount * 3):  # one wheel notch is three lines
+                if direction in {"up", "down"}:
+                    pattern.Scroll(nothing, step)
+                else:
+                    pattern.Scroll(step, nothing)
+            return True
+        except _COM_ERRORS:
+            return False
+
+    def _largest_scroller(self, hwnd: int, vertical: bool) -> Any | None:
+        try:
+            found = self.auto.ElementFromHandle(hwnd).FindAllBuildCache(
+                U.TreeScope_Subtree, self._scrollable, self.cache
+            )
+            candidates = [found.GetElement(i) for i in range(found.Length)]
+        except _COM_ERRORS:
+            return None
+        best, best_area = None, 0
+        for raw in candidates:
+            pattern = self._pattern(raw, U.UIA_ScrollPatternId, U.IUIAutomationScrollPattern)
+            try:
+                if pattern is None:
+                    continue
+                if not (pattern.CurrentVerticallyScrollable if vertical else pattern.CurrentHorizontallyScrollable):
+                    continue
+                box = raw.CachedBoundingRectangle
+            except _COM_ERRORS:
+                continue
+            area = (box.right - box.left) * (box.bottom - box.top)
+            if area > best_area:
+                best, best_area = pattern, area
+        return best
+
+
+def _press_without_hanging(call: Callable[[], None]) -> None:
+    """Run the press on a thread of its own. Some apps only return from it when the dialog it
+    opened is closed, and by then the press has long been delivered."""
+    errors: list[Exception] = []
+
+    def run() -> None:
+        comtypes.CoInitializeEx(comtypes.COINIT_MULTITHREADED)
+        try:
+            call()
+        except Exception as exc:  # noqa: BLE001  (reported below when it was quick enough)
+            errors.append(exc)
+        finally:
+            comtypes.CoUninitialize()
+
+    thread = threading.Thread(target=run, name="press", daemon=True)
+    thread.start()
+    thread.join(_PRESS_WAIT)
+    if errors and not thread.is_alive():
+        raise PlatformError("the app refused that press") from errors[0]
+
+
+def _flip(pattern: Any) -> None:
+    if pattern.CurrentExpandCollapseState == 0:
+        pattern.Expand()
+    else:
+        pattern.Collapse()
+
+
+def _readable(automation_id: str) -> str:
+    """Developer ids are a useful last resort ("btnSave"), but numbers and GUIDs are not."""
+    letters = sum(c.isalpha() for c in automation_id)
+    return automation_id if 3 <= len(automation_id) <= 40 and letters * 2 > len(automation_id) else ""
+
+
+def _same_text(left: str, right: str) -> bool:
+    return left.replace("\r\n", "\n").replace("\r", "\n").rstrip() == right.replace("\r\n", "\n").rstrip()
+
+
+def _is_noise(element: Element, last_name: str) -> bool:
+    if element.role in _STRUCTURE and not (element.name and element.actions):
+        return True
+    if element.role == "text" and (not element.name or element.name == last_name):
+        return True
+    return element.rect is not None and element.rect.area == 0
+
+
+def _keep_useful(elements: list[Element], limit: int, first_id: int) -> list[Element]:
+    """Over the limit, drop plain text before controls, and keep the original order and ids."""
+    if len(elements) <= limit:
+        return elements
+    ranked = sorted(elements, key=lambda e: (not (e.focused or "set" in e.actions), not e.clickable, e.id))
+    return sorted(ranked[:limit], key=lambda e: e.id)

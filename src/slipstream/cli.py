@@ -1,0 +1,152 @@
+"""Command line: run, demo, bench, doctor, inspect, key and voice-setup."""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import getpass
+import logging
+import sys
+from pathlib import Path
+
+from . import secrets
+from .config import Config, ConfigError, load
+from .models.base import ModelError
+from .platform.base import PlatformError
+
+
+def main(argv: list[str] | None = None) -> int:
+    for stream in (sys.stdout, sys.stdin):
+        stream.reconfigure(encoding="utf-8", errors="replace")  # type: ignore[union-attr]
+    logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(message)s")
+    logging.getLogger("comtypes").setLevel(logging.ERROR)
+    args = _parser().parse_args(argv)
+    try:
+        return args.run(args)
+    except (ConfigError, ModelError, PlatformError) as exc:
+        print(f"Slipstream cannot continue: {exc}", file=sys.stderr)
+        return 1
+    except KeyboardInterrupt:
+        return 130
+
+
+def _parser() -> argparse.ArgumentParser:
+    shared = argparse.ArgumentParser(add_help=False)
+    shared.add_argument("--model", help='"provider:model", for example ollama:gemma4 or anthropic:claude-haiku-5-5')
+    shared.add_argument("--base-url", help="address of an OpenAI-compatible server")
+    shared.add_argument("--effort", help="how hard the model thinks, if it supports that")
+    shared.add_argument("--pace", choices=["fast", "careful"], help="careful shows every step and pauses before it")
+    shared.add_argument("--listen", choices=["push", "open", "off"], help="push to talk, always listening, or no voice")
+    shared.add_argument("--no-overlay", action="store_true", help="show status only in the terminal")
+    shared.add_argument("--config", type=Path, help="path to a settings file")
+    shared.add_argument("--order", default="", help="carry out this one order, then leave")
+
+    parser = argparse.ArgumentParser(prog="slipstream", description=__doc__, parents=[shared])
+    parser.set_defaults(run=_run)
+    commands = parser.add_subparsers(title="commands")
+    demo = commands.add_parser("demo", parents=[shared], help="open the test window and work only in that")
+    demo.set_defaults(run=_demo)
+    bench = commands.add_parser("bench", help="measure speed in the test window")
+    bench.add_argument("--model", help="also measure this model, for example ollama:gemma4")
+    bench.add_argument("--runs", type=int, default=20)
+    bench.set_defaults(run=_bench)
+    doctor = commands.add_parser("doctor", help="check what works on this computer")
+    doctor.set_defaults(run=_doctor)
+    inspect = commands.add_parser("inspect", help="show what Slipstream can read in the window behind this one")
+    inspect.add_argument("--text", action="store_true", help="print the elements too, not only counts and timing")
+    inspect.set_defaults(run=_inspect)
+    key = commands.add_parser("key", help="store an API key in the OS credential store")
+    key.add_argument("provider", choices=sorted(secrets.ENV_NAMES))
+    key.add_argument("--delete", action="store_true")
+    key.set_defaults(run=_key)
+    voice = commands.add_parser("voice-setup", help="download a speech model")
+    voice.add_argument("--size", default="base", choices=["tiny", "base", "small", "medium", "large-v3-turbo"])
+    voice.set_defaults(run=_voice_setup)
+    return parser
+
+
+def _config(args: argparse.Namespace) -> Config:
+    config = load(args.config)
+    config.model = args.model or config.model
+    config.base_url = args.base_url or config.base_url
+    config.effort = args.effort or config.effort
+    config.pace = args.pace or config.pace
+    config.overlay = config.overlay and not args.no_overlay
+    if args.listen == "off" or args.order:
+        config.voice.enabled = False
+    elif args.listen:
+        config.voice.listen = args.listen
+    return config
+
+
+def _run(args: argparse.Namespace) -> int:
+    from .app import App
+    from .platform.factory import create_platform
+
+    platform = create_platform()
+    platform.use_terminal_as_host()  # type: ignore[attr-defined]
+    print("Slipstream")
+    return 0 if asyncio.run(App(_config(args), platform).run(args.order, interactive=not args.order)) else 1
+
+
+def _demo(args: argparse.Namespace) -> int:
+    _windows_only("The demo window")
+    from .app import App
+    from .demo.window import DemoWindow
+    from .platform.factory import create_platform
+
+    print("Slipstream demo: it can only see and touch the test window.")
+    print('Try: "press new game then press centre", or "write Andrew an email with a haiku and send it"')
+    with DemoWindow() as window:
+        platform = create_platform(pin=window.hwnd)
+        return 0 if asyncio.run(App(_config(args), platform).run(args.order, interactive=not args.order)) else 1
+
+
+def _bench(args: argparse.Namespace) -> int:
+    _windows_only("The benchmark")
+    from .demo.bench import run
+
+    return asyncio.run(run(args.model or "", args.runs))
+
+
+def _doctor(args: argparse.Namespace) -> int:
+    from .doctor import run
+
+    return asyncio.run(run())
+
+
+def _inspect(args: argparse.Namespace) -> int:
+    from .doctor import inspect
+
+    return inspect(show_text=args.text)
+
+
+def _key(args: argparse.Namespace) -> int:
+    if args.delete:
+        secrets.delete_key(args.provider)
+        print(f"Removed the {args.provider} key from the OS credential store.")
+        return 0
+    value = getpass.getpass(f"Paste the {args.provider} API key (it will not be shown): ").strip()
+    if not value:
+        print("Nothing was stored.")
+        return 1
+    secrets.store_key(args.provider, value)
+    print(f"Stored the {args.provider} key in the OS credential store.")
+    return 0
+
+
+def _voice_setup(args: argparse.Namespace) -> int:
+    from .voice.whisper import SIZES_MB, download
+
+    print(f"Downloading Whisper {args.size}, about {SIZES_MB[args.size]} MB, from huggingface.co ...")
+    print(f"Saved in {download(args.size)}")
+    return 0
+
+
+def _windows_only(what: str) -> None:
+    if sys.platform != "win32":
+        raise PlatformError(f"{what} only exists on Windows so far")
+
+
+if __name__ == "__main__":
+    sys.exit(main())

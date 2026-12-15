@@ -1,0 +1,60 @@
+"""State of one task: what the user asked, what has been done, and how to interrupt it."""
+
+from __future__ import annotations
+
+import asyncio
+import secrets
+from collections import deque
+from dataclasses import dataclass, field
+from enum import Enum, auto
+
+from ..models.base import Picture
+from .cancel import CancelToken
+from .elements import Rect
+from .latency import Trace
+
+
+class Outcome(Enum):
+    NEXT = auto()  # carry on with the next action
+    LOOK = auto()  # the screen changed or the action failed: observe before acting again
+    DONE = auto()  # the model says the task is complete
+    DENIED = auto()  # the user said no
+
+
+@dataclass
+class Task:
+    trace: Trace
+    goals: list[str] = field(default_factory=list)  # orders that need the model, oldest first
+    history: list[str] = field(default_factory=list)
+    inbox: deque[str] = field(default_factory=deque)  # new orders not looked at yet
+    grants: set[str] = field(default_factory=set)
+    marker: str = field(default_factory=lambda: secrets.token_hex(4))
+    stop_token: CancelToken = field(default_factory=CancelToken)
+    redirected: asyncio.Event = field(default_factory=asyncio.Event)
+    want_picture: bool = False
+    picture: Picture | None = None  # what the model is looking at in this turn
+    picture_rect: Rect | None = None
+    turns: int = 0
+    troubles: int = 0  # consecutive failures, blocked actions or empty replies
+    closing: str = ""
+
+    def __post_init__(self) -> None:
+        self.action_token = CancelToken(self.stop_token)
+
+    def redirect(self, text: str) -> None:
+        """The user said something new: interrupt thinking and typing, but not the task."""
+        self.inbox.append(text)
+        self.action_token.cancel()
+        self.redirected.set()
+
+    def ready_for_orders(self) -> None:
+        self.redirected.clear()
+        self.action_token = CancelToken(self.stop_token)
+
+    def note(self, text: str) -> None:
+        self.history.append("- " + text)
+
+    def trouble(self, text: str) -> Outcome:
+        self.troubles += 1
+        self.note(text)
+        return Outcome.LOOK

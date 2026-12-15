@@ -1,0 +1,179 @@
+"""Thin Win32 layer: windows, processes and focus. No policy lives here."""
+
+from __future__ import annotations
+
+import ctypes
+import os
+from ctypes import wintypes as w
+from functools import lru_cache
+
+from ...core.elements import Rect, Window
+
+user32 = ctypes.WinDLL("user32", use_last_error=True)
+kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
+dwmapi = ctypes.WinDLL("dwmapi")
+
+_ENUM = ctypes.WINFUNCTYPE(w.BOOL, w.HWND, w.LPARAM)
+user32.EnumWindows.argtypes = [_ENUM, w.LPARAM]
+user32.GetForegroundWindow.restype = w.HWND
+user32.GetWindow.restype = w.HWND
+user32.GetWindow.argtypes = [w.HWND, w.UINT]
+user32.GetAncestor.restype = w.HWND
+user32.GetAncestor.argtypes = [w.HWND, w.UINT]
+user32.GetLastActivePopup.restype = w.HWND
+user32.GetLastActivePopup.argtypes = [w.HWND]
+user32.GetWindowTextW.argtypes = [w.HWND, w.LPWSTR, ctypes.c_int]
+user32.GetClassNameW.argtypes = [w.HWND, w.LPWSTR, ctypes.c_int]
+user32.GetWindowThreadProcessId.argtypes = [w.HWND, ctypes.POINTER(w.DWORD)]
+user32.GetWindowRect.argtypes = [w.HWND, ctypes.POINTER(w.RECT)]
+user32.GetWindowLongW.argtypes = [w.HWND, ctypes.c_int]
+for _name in ("IsWindow", "IsWindowVisible", "IsIconic", "SetForegroundWindow", "BringWindowToTop"):
+    getattr(user32, _name).argtypes = [w.HWND]
+user32.ShowWindow.argtypes = [w.HWND, ctypes.c_int]
+user32.AttachThreadInput.argtypes = [w.DWORD, w.DWORD, w.BOOL]
+kernel32.OpenProcess.restype = w.HANDLE
+kernel32.OpenProcess.argtypes = [w.DWORD, w.BOOL, w.DWORD]
+kernel32.CloseHandle.argtypes = [w.HANDLE]
+kernel32.GetCurrentProcess.restype = w.HANDLE
+kernel32.QueryFullProcessImageNameW.argtypes = [w.HANDLE, w.DWORD, w.LPWSTR, ctypes.POINTER(w.DWORD)]
+advapi32.OpenProcessToken.argtypes = [w.HANDLE, w.DWORD, ctypes.POINTER(w.HANDLE)]
+advapi32.GetTokenInformation.argtypes = [w.HANDLE, ctypes.c_int, ctypes.c_void_p, w.DWORD, ctypes.POINTER(w.DWORD)]
+dwmapi.DwmGetWindowAttribute.argtypes = [w.HWND, w.DWORD, ctypes.c_void_p, w.DWORD]
+
+GA_ROOT, GA_ROOTOWNER, GW_OWNER = 2, 3, 4
+_EXSTYLE, _TOOLWINDOW, _NOACTIVATE = -20, 0x80, 0x08000000
+_FRAME_BOUNDS, _CLOAKED = 9, 14
+_SHELL_CLASSES = {"Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd"}
+_SHELLS = {"powershell", "pwsh", "cmd"}
+MENU_CLASS = "#32768"
+
+
+def make_dpi_aware() -> None:
+    """Without this, coordinates from UI Automation and the mouse disagree on scaled screens."""
+    user32.SetProcessDpiAwarenessContext.argtypes = [ctypes.c_void_p]
+    user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
+
+
+def foreground() -> int:
+    return user32.GetForegroundWindow() or 0
+
+
+def root(hwnd: int) -> int:
+    return user32.GetAncestor(hwnd, GA_ROOT) or hwnd
+
+
+def owner(hwnd: int) -> int:
+    return user32.GetWindow(hwnd, GW_OWNER) or 0
+
+
+def pid_of(hwnd: int) -> int:
+    pid = w.DWORD()
+    user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+    return pid.value
+
+
+def class_of(hwnd: int) -> str:
+    buffer = ctypes.create_unicode_buffer(256)
+    user32.GetClassNameW(hwnd, buffer, 256)
+    return buffer.value
+
+
+def title_of(hwnd: int) -> str:
+    buffer = ctypes.create_unicode_buffer(512)
+    user32.GetWindowTextW(hwnd, buffer, 512)
+    return buffer.value
+
+
+def rect_of(hwnd: int) -> Rect:
+    """The visible frame, cut to the desktop. Windows adds invisible borders otherwise."""
+    box = w.RECT()
+    if dwmapi.DwmGetWindowAttribute(hwnd, _FRAME_BOUNDS, ctypes.byref(box), ctypes.sizeof(box)) != 0:
+        user32.GetWindowRect(hwnd, ctypes.byref(box))
+    left, top, width, height = (user32.GetSystemMetrics(i) for i in (76, 77, 78, 79))
+    x, y = max(box.left, left), max(box.top, top)
+    return Rect(x, y, max(min(box.right, left + width) - x, 0), max(min(box.bottom, top + height) - y, 0))
+
+
+@lru_cache(maxsize=256)
+def app_of(pid: int) -> str:
+    handle = kernel32.OpenProcess(0x1000, False, pid)
+    if not handle:
+        return ""
+    try:
+        size = w.DWORD(1024)
+        buffer = ctypes.create_unicode_buffer(size.value)
+        if not kernel32.QueryFullProcessImageNameW(handle, 0, buffer, ctypes.byref(size)):
+            return ""
+        return os.path.splitext(os.path.basename(buffer.value))[0].lower()
+    finally:
+        kernel32.CloseHandle(handle)
+
+
+def is_elevated(pid: int | None = None) -> bool:
+    """True when a process runs as administrator, or when Windows will not even tell us."""
+    process = kernel32.GetCurrentProcess() if pid is None else kernel32.OpenProcess(0x1000, False, pid)
+    if not process:
+        return True
+    token = w.HANDLE()
+    try:
+        if not advapi32.OpenProcessToken(process, 0x0008, ctypes.byref(token)):
+            return True
+        elevated, size = w.DWORD(), w.DWORD()
+        advapi32.GetTokenInformation(token, 20, ctypes.byref(elevated), ctypes.sizeof(elevated), ctypes.byref(size))
+        return bool(elevated.value)
+    finally:
+        if token:
+            kernel32.CloseHandle(token)
+        if pid is not None:
+            kernel32.CloseHandle(process)
+
+
+def describe(hwnd: int) -> Window:
+    pid = pid_of(hwnd)
+    app = app_of(pid)
+    if app in _SHELLS and class_of(hwnd) != "ConsoleWindowClass":
+        app += "-window"  # a graphical window made by a script, not a place to type commands
+    return Window(hwnd, title_of(hwnd), app, pid, rect_of(hwnd))
+
+
+def is_app_window(hwnd: int) -> bool:
+    if not user32.IsWindowVisible(hwnd) or user32.IsIconic(hwnd):
+        return False
+    style = user32.GetWindowLongW(hwnd, _EXSTYLE)
+    if style & (_TOOLWINDOW | _NOACTIVATE) or class_of(hwnd) in _SHELL_CLASSES or not title_of(hwnd):
+        return False
+    cloaked = w.DWORD()
+    dwmapi.DwmGetWindowAttribute(hwnd, _CLOAKED, ctypes.byref(cloaked), ctypes.sizeof(cloaked))
+    return cloaked.value == 0
+
+
+def top_level() -> list[int]:
+    """All top-level windows, front to back."""
+    found: list[int] = []
+
+    @_ENUM
+    def visit(hwnd: int, _: int) -> bool:
+        found.append(hwnd)
+        return True
+
+    user32.EnumWindows(visit, 0)
+    return found
+
+
+def bring_to_front(hwnd: int) -> bool:
+    """Windows only lets the active app hand over focus, so borrow its input queue briefly."""
+    if user32.IsIconic(hwnd):
+        user32.ShowWindow(hwnd, 9)
+    if foreground() == hwnd:
+        return True
+    ours = kernel32.GetCurrentThreadId()
+    theirs = user32.GetWindowThreadProcessId(foreground(), None)
+    joined = bool(theirs) and theirs != ours and bool(user32.AttachThreadInput(ours, theirs, True))
+    try:
+        user32.BringWindowToTop(hwnd)
+        user32.SetForegroundWindow(hwnd)
+    finally:
+        if joined:
+            user32.AttachThreadInput(ours, theirs, False)
+    return root(foreground()) == root(hwnd)
