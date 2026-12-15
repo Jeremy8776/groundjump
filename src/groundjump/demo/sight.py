@@ -33,7 +33,7 @@ from PIL import Image
 from ..core import pointing
 from ..core.calibrate import ask_point, calibrate
 from ..core.elements import Element, Rect
-from ..core.picture import encode
+from ..core.picture import encode, zoom
 from ..core.prompt import system_prompt
 from ..models.base import ModelCaps
 from ..models.registry import create_model
@@ -62,9 +62,7 @@ def crop_side(window: Rect) -> int:
 
 
 def enlarged(scene: Scene, crop: Rect, caps: ModelCaps) -> Image.Image:
-    part = scene.image.crop((crop.x - AT[0], crop.y - AT[1], crop.x - AT[0] + crop.w, crop.y - AT[1] + crop.h))
-    factor = min(caps.max_image_edge, 768) / max(part.size)
-    return part.resize((round(part.width * factor), round(part.height * factor)), Image.Resampling.LANCZOS)
+    return zoom(scene.image, window_rect(scene), crop, min(caps.max_image_edge, 768))
 
 
 async def run(args: argparse.Namespace) -> dict[str, Any]:

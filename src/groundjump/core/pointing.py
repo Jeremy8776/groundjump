@@ -9,7 +9,9 @@ depends on which model it is.
 Invariants: pure functions, no model names, no I/O. A point always lands inside the rect it
 is mapped to, however wild the model's numbers. `snap` never chooses between two elements
 that are about equally close, and only ever returns a clickable element: the caller must still
-read that element again and run the safety check on it before pressing anything.
+read that element again and run the safety check on it before pressing anything. `unchanged`
+says no whenever it is unsure: a click by sight only goes ahead on a target that still looks
+as it did in the picture the model chose it from.
 """
 
 from __future__ import annotations
@@ -18,8 +20,12 @@ import math
 import statistics
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 from .elements import Element, Rect
+
+if TYPE_CHECKING:
+    from PIL.Image import Image
 
 UNITS = ("norm1000", "pixels", "norm1")
 
@@ -138,3 +144,26 @@ def crop_around(point: tuple[int, int], rect: Rect, side: int) -> Rect:
     x = min(max(point[0] - w // 2, rect.x), rect.x + rect.w - w)
     y = min(max(point[1] - h // 2, rect.y), rect.y + rect.h - h)
     return Rect(x, y, w, h)
+
+
+# ------------------------------------------------------------- still there?
+
+PATCH_SIDE = 32  # desktop pixels around the point that must look the same before a click
+
+
+def unchanged(before: Image, after: Image, *, step: int = 40, share: float = 0.04) -> bool:
+    """True when two pictures of the same small area still show the same thing.
+
+    A pixel counts as changed when any colour channel moved by more than `step` (of 255), which
+    ignores JPEG and antialiasing noise. The patch counts as the same while at most `share` of
+    its pixels changed: room for a blinking text cursor, not for a target that moved or was
+    replaced. A different size is never the same."""
+    if before.size != after.size or before.width * before.height == 0:
+        return False
+    old, new = before.convert("RGB").tobytes(), after.convert("RGB").tobytes()
+    changed = sum(
+        1
+        for i in range(0, len(old), 3)
+        if max(abs(old[i] - new[i]), abs(old[i + 1] - new[i + 1]), abs(old[i + 2] - new[i + 2])) > step
+    )
+    return changed <= share * (len(old) // 3)

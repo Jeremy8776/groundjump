@@ -91,3 +91,50 @@ def test_crop_stays_inside_the_window() -> None:
     crop = pointing.crop_around((2019, 1129), WINDOW, 256)
     assert WINDOW.contains(crop) and crop.w == 256
     assert pointing.crop_around((500, 500), Rect(0, 0, 100, 80), 256) == Rect(0, 0, 100, 80)
+
+
+def test_zoom_cuts_the_right_piece_and_enlarges_it() -> None:
+    from PIL import Image
+
+    from groundjump.core.picture import zoom
+
+    image = Image.new("RGB", (200, 100), "white")
+    image.putpixel((150, 50), (255, 0, 0))  # desktop (250, 100) when the picture shows Rect(100, 50, 200, 100)
+    piece = zoom(image, Rect(100, 50, 200, 100), Rect(240, 90, 20, 20), edge=200)
+    assert piece.size == (200, 200)
+    assert piece.getpixel((105, 105))[1] < 128  # the red dot, now in the middle and ten times larger
+
+
+def _patch(shift: int = 0, colour: str = "red", shape: str = "circle"):
+    from PIL import Image, ImageDraw
+
+    image = Image.new("RGB", (32, 32), (245, 245, 245))
+    draw = ImageDraw.Draw(image)
+    box = (8 + shift, 8, 24 + shift, 24)
+    (draw.ellipse if shape == "circle" else draw.rectangle)(box, fill=colour)
+    return image
+
+
+def test_unchanged_accepts_the_same_patch_and_small_noise() -> None:
+    import random
+
+    assert pointing.unchanged(_patch(), _patch())
+    blink = _patch()
+    for y in range(6, 26):
+        blink.putpixel((2, y), (0, 0, 0))  # a text cursor, one pixel wide
+    assert pointing.unchanged(_patch(), blink)
+    rng, noisy = random.Random(1), _patch()
+    for x in range(32):
+        for y in range(32):
+            r, g, b = noisy.getpixel((x, y))
+            d = rng.randint(-12, 12)  # antialiasing and JPEG noise
+            noisy.putpixel((x, y), (max(0, min(255, r + d)), max(0, min(255, g + d)), max(0, min(255, b + d))))
+    assert pointing.unchanged(_patch(), noisy)
+
+
+def test_unchanged_refuses_a_moved_or_different_target() -> None:
+    assert not pointing.unchanged(_patch(), _patch(shift=4))
+    assert not pointing.unchanged(_patch(), _patch(colour="blue"))
+    assert not pointing.unchanged(_patch(colour=(200, 60, 60)), _patch(colour=(60, 110, 110)))  # same brightness
+    assert not pointing.unchanged(_patch(), _patch(shape="square"))
+    assert not pointing.unchanged(_patch(), _patch().resize((30, 30)))

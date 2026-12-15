@@ -11,6 +11,8 @@ from ..models.base import ModelCaps, Picture
 if TYPE_CHECKING:
     from PIL.Image import Image
 
+    from .elements import Rect
+
 PATCH = 28  # pixels per visual token, per side
 QUALITY = 80  # JPEG quality
 
@@ -33,3 +35,19 @@ def encode(image: Image, caps: ModelCaps, quality: int = QUALITY) -> Picture:
     buffer = io.BytesIO()
     image.convert("RGB").save(buffer, "JPEG", quality=quality)
     return Picture(buffer.getvalue(), *size)
+
+
+def zoom(image: Image, shown: Rect, part: Rect, edge: int = 768) -> Image:
+    """The piece of `image`, a picture of the desktop area `shown`, that shows `part`, enlarged so
+    its long side is `edge` pixels. For a second look at small targets: the pointing benchmark
+    (demo/sight.py) found it lifts hits on 16 to 24 pixel icons from 5-43% to 76-86%."""
+    from PIL.Image import Resampling
+
+    sx, sy = image.width / max(shown.w, 1), image.height / max(shown.h, 1)
+    box = (
+        round((part.x - shown.x) * sx), round((part.y - shown.y) * sy),
+        round((part.x - shown.x + part.w) * sx), round((part.y - shown.y + part.h) * sy),
+    )  # fmt: skip
+    piece = image.crop(box)
+    factor = edge / max(piece.width, piece.height, 1)
+    return piece.resize((max(1, round(piece.width * factor)), max(1, round(piece.height * factor))), Resampling.LANCZOS)
