@@ -9,8 +9,11 @@ malformed object becomes an `ActionError`, never a guess.
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass, fields
+import re
+from dataclasses import dataclass, fields, replace
 from typing import Any
+
+from .arrange import PLACES
 
 # do -> (required fields, optional fields)
 SPECS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
@@ -21,7 +24,9 @@ SPECS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
     "scroll": (("dir",), ("id", "amount")),
     "read": (("id",), ()),
     "focus_window": (("title",), ()),
+    "window": (("to",), ("title",)),
     "open": (("app",), ()),
+    "browse": (("url",), ()),
     "look": ((), ()),
     "click_at": (("x", "y", "label"), ("how",)),
     "drag": (("x", "y", "to_x", "to_y", "label"), ()),
@@ -56,6 +61,8 @@ class Action:
     amount: int = 3
     title: str = ""
     app: str = ""
+    url: str = ""
+    to: str = ""
     label: str = ""
     x: float | None = None
     y: float | None = None
@@ -106,6 +113,11 @@ def parse_action(raw: Any) -> Action:
         raise ActionError(f"how must be one of {HOWS}")
     if do == "scroll" and action.dir not in DIRS:
         raise ActionError(f"dir must be one of {DIRS}")
+    if do == "window":
+        place = re.sub(r"[\s-]+", "_", action.to.strip().casefold()).replace("ize", "ise")
+        if place not in PLACES:
+            raise ActionError(f"to must be one of {PLACES}")
+        return replace(action, to=place)
     if do == "label" and action.id is None and (action.x is None or action.y is None):
         raise ActionError("label needs an id, or x and y")
     return action

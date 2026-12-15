@@ -22,7 +22,9 @@ Actions:
 {"do":"scroll","dir":"down","amount":3}  dir: up, down, left, right, top, bottom. Optional "id". End your reply after it
 {"do":"read","id":7}  get the full text of an element whose value is cut short. End your reply after it
 {"do":"focus_window","title":"..."}  switch to another open window
+{"do":"window","to":"left","title":"..."}  move a window. to: left, right, top, bottom, top_left, top_right, bottom_left, bottom_right, maximise, minimise, restore, next_screen. Without "title": the window in front
 {"do":"open","app":"Notepad"}  start an app
+{"do":"browse","url":"https://..."}  open a web page in the user's browser. Use it for websites instead of clicking through a browser
 {"do":"wait","ms":500}  only when something is loading
 {"do":"label","id":7,"text":"..."}  draw a note next to an element, when the user wants to be shown something
 {"do":"say","text":"..."}  tell the user something short
@@ -43,8 +45,9 @@ _COORDS = {
 _RULES = """\
 Rules:
 - Use element ids exactly as listed. Write several lines at once when you already know the steps.
-- End your reply when you need to see the new screen. You will be shown it and can continue.
-- If an action opens a new window, page or menu, end your reply after it: new ids are needed.
+- When your lines complete the order, write "done" as the last line of the same reply. Do not wait to check: if a line fails, you will be asked again.
+- Otherwise, end your reply when you need to see the new screen. You will be shown it and can continue.
+- If an action opens a new window, page or menu, end your reply after it, unless the order is then complete: new ids are needed.
 - Prefer "set" over clicking a field and typing.
 - Do only what the user asked for, nothing extra.
 - Check the screen and the history: never repeat a step that has already worked.

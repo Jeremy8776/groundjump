@@ -4,9 +4,9 @@ Slipstream starts the official `claude` command and never sees, reads or stores 
 Taking the subscription's token and calling the API with it is not allowed by Anthropic, and is
 deliberately not offered here. Docs checked 15/12/2026: code.claude.com/docs (headless, cli-reference).
 
-Starting the program takes seconds, so one is always started ahead with the instructions loaded.
-Each request uses one process and then ends it: requests share no conversation, and stopping a
-reply is ending its process.
+One process is started ahead and kept, because a kept connection answers about 0.4 seconds sooner.
+After each reply "/clear" empties its conversation, so requests know nothing of each other.
+Stopping a reply ends the process and starts a new one.
 """
 
 from __future__ import annotations
@@ -53,6 +53,7 @@ class ClaudeCode(Model):
         self._signed_in = False
         self._folder = tempfile.TemporaryDirectory(prefix="slipstream-claude-", ignore_cleanup_errors=True)
         self._spare: asyncio.subprocess.Process | None = None
+        self._tidying: asyncio.Future[None] | None = None
         self._spare_system = ""
 
     async def prepare(self) -> None:
@@ -80,6 +81,7 @@ class ClaudeCode(Model):
 
     async def expect(self, system: str) -> None:
         await self.prepare()
+        await self._tidied()
         if self._spare and self._spare.returncode is None and self._spare_system == system:
             return
         await _end(self._spare)
@@ -89,22 +91,37 @@ class ClaudeCode(Model):
         await self.expect(request.system)
         process, self._spare = self._spare, None
         assert process
-        replacement = asyncio.ensure_future(self._open(request.system))
+        finished = False
         try:
             try:
                 process.stdin.write(_message(request))
                 await process.stdin.drain()
-                async for text in _read(process):
-                    yield text
+                async with contextlib.aclosing(_read(process)) as reply:
+                    async for text in reply:
+                        yield text
+                finished = True
             except OSError as exc:
                 raise ModelError("Claude Code stopped unexpectedly") from exc
         finally:
-            await _end(process)
-            # Also runs when the user stops a task, and then the new process must not be lost.
-            with contextlib.suppress(ModelError):
-                self._spare = await asyncio.shield(replacement)
+            # A task of its own: nobody waits for it, and stopping an order cannot interrupt it.
+            self._tidying = asyncio.ensure_future(self._tidy(process, finished, request.system))
+
+    async def _tidy(self, process: asyncio.subprocess.Process, finished: bool, system: str) -> None:
+        """Make a process ready for the next request: this one if it is at rest, or a new one."""
+        if await _clear(process, finished):
+            self._spare = process
+            return
+        await _end(process)
+        with contextlib.suppress(ModelError):  # the next request will say what is wrong
+            self._spare = await self._open(system)
+
+    async def _tidied(self) -> None:
+        if self._tidying:
+            await asyncio.shield(self._tidying)
+            self._tidying = None
 
     async def close(self) -> None:
+        await self._tidied()
         await _end(self._spare)
         self._spare = None
         self._folder.cleanup()
@@ -117,7 +134,8 @@ class ClaudeCode(Model):
             "--include-partial-messages", "--model", self.model, "--effort", self.effort,
             "--system-prompt-file", str(instructions),
             # Claude may only write text here: no tools, and nothing from the user's own setup.
-            "--safe-mode", "--tools", "", "--strict-mcp-config", "--disable-slash-commands", "--no-session-persistence",
+            # Safe mode also turns off skills. "/clear" needs the built-in commands to stay on.
+            "--safe-mode", "--tools", "", "--strict-mcp-config", "--no-session-persistence",
         ])  # fmt: skip
 
     async def _start(self, arguments: list[str]) -> asyncio.subprocess.Process:
@@ -130,6 +148,31 @@ class ClaudeCode(Model):
             )  # fmt: skip
         except OSError as exc:
             raise ModelError(f"could not start Claude Code: {exc}") from exc
+
+
+async def _clear(process: asyncio.subprocess.Process, finished: bool) -> bool:
+    """Empty the conversation. False when that is not certain, and then the process must go.
+
+    The caller may have left in the middle of a reply. Usually only its last bytes are missing,
+    so wait a moment for them. A reply that goes on longer was stopped, and is ended.
+    """
+    cleared = False
+    try:
+        if not finished:
+            async with asyncio.timeout(0.5), contextlib.aclosing(_read(process)) as rest:
+                async for _ in rest:
+                    pass
+        async with asyncio.timeout(2):
+            process.stdin.write(_message(Request("", "/clear")))
+            await process.stdin.drain()
+            async for line in process.stdout:
+                data = json.loads(line)
+                cleared |= data.get("type") == "conversation_reset"
+                if data.get("type") == "result":
+                    return cleared
+    except (OSError, ValueError, TimeoutError, ModelError):
+        pass
+    return False
 
 
 def _message(request: Request) -> bytes:

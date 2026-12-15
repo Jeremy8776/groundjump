@@ -10,6 +10,7 @@ password field in an Element.
 
 from __future__ import annotations
 
+import webbrowser
 from abc import ABC, abstractmethod
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -139,6 +140,15 @@ class Platform(ABC):
 
     @abstractmethod
     def open_app(self, name: str) -> None: ...
+
+    def arrange_window(self, window: Window, place: str) -> None:
+        """`place` is one of core.arrange.PLACES."""
+        raise PlatformError(f"I cannot move windows on {self.caps.name} yet")
+
+    def open_url(self, url: str) -> None:
+        """`url` has passed web.address()."""
+        if not webbrowser.open(url):
+            raise PlatformError("I could not start a web browser")
 
     def has_app(self, name: str) -> bool:
         return False

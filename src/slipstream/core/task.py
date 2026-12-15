@@ -33,6 +33,7 @@ class Task:
     stop_token: CancelToken = field(default_factory=CancelToken)
     redirected: asyncio.Event = field(default_factory=asyncio.Event)
     want_picture: bool = False
+    moved: bool = False  # this reply already switched to another window, so its ids are old
     picture: Picture | None = None  # what the model is looking at in this turn
     picture_rect: Rect | None = None
     turns: int = 0

@@ -151,6 +151,8 @@ class VoiceControl:
         self._spoken = False
 
     def _accept(self, text: str) -> str | None:
+        if self._spoken and self.engine.busy:  # "no, the other one" while it works needs no name
+            self.attention.wake()
         return self.attention.order(text, confirming=self.engine.waiting_for == "confirm")
 
     def _say(self, text: str) -> None:

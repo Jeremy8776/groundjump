@@ -21,24 +21,21 @@ winget install astral-sh.uv
 Then, from this folder:
 
 ```powershell
-uv run slipstream demo
-```
-
-This opens a small test window. Slipstream can only see and touch that window, so it is a safe place to
-start. Type an order in the terminal, for example:
-
-- `press new game then press centre`
-- `write Andrew an email about lunch on Friday, his address is andrew@example.test, mark it urgent and send it`
-
-The second one needs a model. Slipstream asks before it presses Send. Answer `yes` or `no`.
-
-To use it on your real desktop:
-
-```powershell
 uv run slipstream
 ```
 
-It acts on the window behind the terminal. Type `quit` to leave.
+It works on your real desktop, in the window behind the terminal. Say or type an order, for example:
+
+- `open Gmail`, `open bbc.co.uk`, `open Notepad`
+- `put this on the left half`, `move Chrome to the other screen`, `minimise this`, `make it full width`
+- `scroll down`, `press Save`, `set subject to lunch`
+- `write Andrew an email about lunch on Friday and send it`
+
+Only the last one needs a model. The others are carried out at once. Slipstream asks before it presses Send. Answer
+`yes` or `no`. You can correct it while it works: "no, the other one". Type `quit` to leave.
+
+To try it without touching your own windows, use `uv run slipstream demo`. It opens a small test window, and Slipstream
+can see and touch only that.
 
 ### Voice
 
@@ -124,8 +121,7 @@ Advice:
 - **Local:** `gemma4:26b` (18 GB) works well on a 24 GB card. The smaller `gemma4` (9.6 GB) is fine for short
   tasks but loses track of longer ones. With it, expect to be asked to send the same thing twice.
 - **Hosted:** pick a small, fast model. Speed to the first word matters more here than depth.
-- **No model at all:** simple orders still work, such as "press Save", "scroll down", "set subject to lunch"
-  and "undo".
+- **No model at all:** simple orders still work, such as "open YouTube", "press Save", "scroll down" and "undo".
 
 Two options help: `--effort` sets how hard the model thinks, and `--pace careful` shows each step and looks
 at the screen again after it.
@@ -144,6 +140,8 @@ uv run slipstream model claude:haiku
 
 - Slipstream starts the official `claude` program and never sees your sign-in. It ignores any API key while doing this.
 - Use counts towards the same limits as the rest of your Claude plan.
+- One connection is kept open, and the conversation in it is emptied after each reply. In a few runs with `claude:haiku`,
+  an order needing one reply usually took 1.3 to 1.6 seconds. Now and then the service took about 5 seconds to begin.
 - Claude can only write text here. It gets no tools and none of your Claude Code settings, memory or servers.
 - If Claude Code is signed in with an API key instead, Slipstream refuses, because that is billed separately. `claude auth
   login` changes the sign-in for Claude Code everywhere on your computer, and `claude auth login --console` changes it back.
@@ -288,6 +286,8 @@ window is small. Large apps and web pages take longer to read.
 | Status, highlights and labels on screen | Tested, also with a second screen on the left | Never run | Never run. Labels and highlights mostly missing |
 | Command box | Opens. Typing into it not tested | Never run | Never run |
 | Clicking by sight, from a picture | Simulated only, never on a real window | Never run | Never run |
+| Open a website by name or address | Simulated only, never with a real browser | Written, never run | Written, never run |
+| Move, size and minimise windows | Tested with the test window. Moving to another screen not tested | Missing | Missing |
 | Limit it to one window, `demo`, `bench` | Works | Missing | Missing |
 
 On every system:
@@ -295,7 +295,7 @@ On every system:
 | Part | State |
 |---|---|
 | Ollama | Tested with real models |
-| Claude subscription | The real `claude` program was tested against a simulated service. Not yet with a real subscription |
+| Claude subscription | Tested with a real subscription and `claude:haiku`, on a simulated desktop. By hand on a real desktop |
 | OpenAI, Anthropic, Gemini, LM Studio, vLLM | Tested against a simulated server only, never the real service |
 | Speech recognition and the name | Tested with computer voices. By hand with one person and one headset, for the name only |
 | Choosing and opening a microphone | By hand on Windows with three real microphones. Two gave sound, one opened but stayed silent, and Slipstream warns about that |

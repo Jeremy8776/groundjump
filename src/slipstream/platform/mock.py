@@ -120,5 +120,11 @@ class MockPlatform(Platform):
             raise PlatformError(f"there is no app called {name}")
         self.done.append(f"open {name}")
 
+    def arrange_window(self, window: Window, place: str) -> None:
+        self.done.append(f"{place} {window.title}")
+
+    def open_url(self, url: str) -> None:
+        self.done.append(f"browse {url}")
+
     def has_app(self, name: str) -> bool:
         return name.casefold() == "notepad"

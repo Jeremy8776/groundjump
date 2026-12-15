@@ -205,6 +205,12 @@ async def test_speaking_muting_and_changing_the_microphone(no_hardware):
         await speak("scroll up")
         assert [e["text"] for e in heard] == ["scroll down", "scroll up"]
 
+        voice.attention._until = 0  # the ten seconds are over
+        assert voice._accept("no, the other one") is None
+        rig.engine.submit("write something long")  # no reply left, but it is busy for now
+        assert rig.engine.busy and voice._accept("no, the other one") == "no, the other one"
+        await rig.engine.wait()
+
         assert voice.command("mic 2") and not voice.command("mice are nice")
         await asyncio.sleep(0.1)
         assert opened == [None, 7] and saved == ["Webcam (B)"]

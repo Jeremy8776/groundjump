@@ -3,6 +3,7 @@
 import pytest
 
 from slipstream.core.actions import Action, ActionError, ActionStream, parse_action
+from slipstream.core.arrange import carried, find_window, placed
 from slipstream.core.elements import Element, Rect, Snapshot, Window, quote
 from slipstream.core.fastpath import clean, is_no, is_stop, is_yes, plan, split_steps
 from slipstream.core.matching import find
@@ -137,6 +138,17 @@ def fast(text):
         ("set subject to Lunch then dinner", Action("set", id=1, text="Lunch then dinner")),
         ("undo that", Action("key", keys="ctrl+z")),
         ("open notepad", Action("open", app="notepad")),
+        ("Can you open Gmail?", Action("browse", url="https://mail.google.com/")),
+        ("open bbc.co.uk", Action("browse", url="https://bbc.co.uk")),
+        ("start notepad", Action("open", app="notepad")),
+        ("run send", Action("click", id=2)),
+        ("minimise this", Action("window", to="minimise")),
+        ("Make it full width, please.", Action("window", to="maximise")),
+        ("put this on the right half", Action("window", to="right")),
+        ("move notes to the top left", Action("window", to="top_left", title="Notes - Draft")),
+        ("bring my notes to the other display", Action("window", to="next_screen", title="Notes - Draft")),
+        ("bring up my notes", Action("focus_window", title="Notes - Draft")),
+        ("move left", Action("key", keys="left")),
         ("switch to notes", Action("focus_window", title="Notes - Draft")),
         ("tick urgent", Action("say", text="Urgent is already on.")),
         ("untick urgent", Action("click", id=3)),
@@ -146,7 +158,7 @@ def test_simple_orders(text, expected):
     assert fast(text) == [expected]
 
 
-@pytest.mark.parametrize("text", ["write Andrew an email", "press the thing on the left", "copy", "", "send it to Bob"])
+@pytest.mark.parametrize("text", ["write Andrew an email", "play some music", "start sending it", "open the pod bay doors", "minimise the risk", "move the third paragraph to the top", "press the thing on the left", "copy", "", "send it to Bob"])
 def test_anything_else_is_for_the_model(text):
     assert fast(text) is None
 
@@ -160,6 +172,27 @@ def test_short_answers():
     assert is_stop("Stop!") and is_stop("Never mind.") and not is_stop("stop the music")
     assert is_yes("Yes, please.") and is_no("Don't") and not is_yes("yes but change the title")
     assert clean("OK, can you please press send now?") == "press send"
+
+
+def test_places_meet_without_gaps_and_stay_on_the_screen():
+    screen = Rect(-1081, 0, 1081, 1901)
+    left, right = placed(screen, "left"), placed(screen, "bottom_right")
+    assert left.x + left.w == right.x and right.x + right.w == 0 and right.y + right.h == 1901
+    moved = carried(Rect(1800, 900, 900, 600), Rect(0, 0, 2560, 1400), screen)
+    assert screen.contains(moved)
+
+
+def test_a_window_name_must_be_clear():
+    windows = [Window(1, "Plan - Word", "word"), Window(2, "Plan - Excel", "excel"), Window(3, "Inbox - Google Chrome", "chrome")]
+    assert find_window("google chrome", windows).id == 3 and find_window("plan", windows) is None
+    assert find_window("the word window", windows).id == 1 and find_window("my", windows) is None
+
+
+def test_place_names_from_a_model():
+    assert parse_action({"do": "window", "to": "Top-Left"}).to == "top_left"
+    assert parse_action({"do": "window", "to": "maximize"}).to == "maximise"
+    with pytest.raises(ActionError):
+        parse_action({"do": "window", "to": "behind"})
 
 
 def test_mock_helpers():

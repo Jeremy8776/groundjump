@@ -10,12 +10,13 @@ from __future__ import annotations
 import os
 import sys
 import time
+from collections.abc import Callable
 from dataclasses import replace
 
 from ...core.cancel import CancelToken
 from ...core.elements import Element, Rect, Snapshot, Window
 from ..base import Hotkeys, Platform, PlatformCaps, PlatformError, Shot
-from . import keyboard, win32
+from . import keyboard, layout, win32
 from .apps import StartMenu
 
 MAX_ELEMENTS = 250
@@ -89,7 +90,7 @@ class WindowsPlatform(Platform):
             handles = [h for h in win32.top_level() if win32.pid_of(h) == mine]
         else:
             handles = win32.top_level()
-        return [win32.describe(h) for h in handles if win32.is_app_window(h) and not self._is_ours(h)][:20]
+        return [win32.describe(h) for h in handles if win32.is_app_window(h, minimised=True) and not self._is_ours(h)][:20]
 
     def _popups(self, hwnd: int) -> list[int]:
         """Open menus and drop-down lists live in windows of their own, in front of the main one."""
@@ -248,6 +249,13 @@ class WindowsPlatform(Platform):
         if not win32.user32.IsWindow(window.id) or not win32.bring_to_front(window.id):
             raise PlatformError("Windows did not let me switch to that window")
 
+    def arrange_window(self, window: Window, place: str) -> None:
+        if self.pin and win32.pid_of(window.id) != win32.pid_of(self.pin):
+            raise PlatformError("I am limited to one window in this session")
+        if not win32.user32.IsWindow(window.id):
+            raise PlatformError("that window has gone")
+        layout.arrange(window.id, place)
+
     def has_app(self, name: str) -> bool:
         return not self.pin and self.menu.knows(name)
 
@@ -257,16 +265,31 @@ class WindowsPlatform(Platform):
         app = self.menu.find(name)
         if app is None:
             raise PlatformError(f"there is no installed app called {name}")
-        before = set(win32.top_level())
+        self._launch(lambda: self.menu.launch(app[1]), app[0])
+
+    def open_url(self, url: str) -> None:
+        if self.pin:
+            raise PlatformError("I am limited to one window in this session")
+        self._launch(lambda: os.startfile(url), "the browser")
+
+    def _launch(self, start: Callable[[], None], name: str) -> None:
+        """Start something and wait for its window. One that is open already only comes to the
+        front, or changes its title when Windows keeps it behind."""
+        before = {h: win32.describe(h).title for h in win32.top_level()}
         front = win32.foreground()
-        self.menu.launch(app[1])
+        try:
+            start()
+        except OSError as exc:
+            raise PlatformError(f"could not open {name}: {exc}") from exc
         deadline = time.monotonic() + 8
         while time.monotonic() < deadline:
             now = win32.foreground()
             if now != front and win32.is_app_window(now) and not self._is_ours(now):
                 return
-            new = [h for h in win32.top_level() if h not in before and win32.is_app_window(h) and not self._is_ours(h)]
+            if now and not self._is_ours(now) and win32.describe(now).title != before.get(now):
+                return
+            new = [h for h in win32.top_level() if win32.describe(h).title != before.get(h) and win32.is_app_window(h) and not self._is_ours(h)]
             if new and win32.bring_to_front(new[0]):
                 return
             time.sleep(0.05)
-        raise PlatformError(f"{app[0]} did not open a window")
+        raise PlatformError(f"{name} did not open a window")

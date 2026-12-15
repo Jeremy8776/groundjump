@@ -11,12 +11,14 @@ import pytest
 if sys.platform != "win32":
     pytest.skip("Windows only", allow_module_level=True)
 
+from slipstream.core.arrange import placed
 from slipstream.core.cancel import Cancelled, CancelToken
 from slipstream.core.engine import Engine
 from slipstream.core.events import Events
 from slipstream.demo.window import DemoWindow
 from slipstream.models.registry import create_model, pick_local_model
 from slipstream.platform.base import KeyBindings, KeyHandlers, PlatformError
+from slipstream.platform.windows import layout, win32
 from slipstream.platform.windows.backend import WindowsPlatform
 from slipstream.platform.windows.hotkeys import WindowsHotkeys
 from slipstream.platform.windows.keyboard import VK, parse_chord
@@ -171,3 +173,24 @@ async def _email_task(demo):
     sent = demo.wait_for(lambda s: s["sent"])["sent"]
     assert len(sent) == 1 and len(asked) == 1
     assert sent[0]["to"] == "andrew@example.test" and "lunch" in sent[0]["body"].casefold()
+
+
+@pytest.mark.desktop
+def test_moving_the_window(platform, demo):
+    window = platform.current_window()
+    before = win32.frame_of(demo.hwnd)
+    try:
+        for place in ("left", "bottom_right"):
+            platform.arrange_window(window, place)
+            time.sleep(0.2)
+            goal = placed(layout._work_area(layout.user32.MonitorFromWindow(demo.hwnd, 2)), place)
+            now = win32.frame_of(demo.hwnd)
+            assert abs(now.x - goal.x) <= 2 and abs(now.y - goal.y) <= 2 and abs(now.w - goal.w) <= 2
+        platform.arrange_window(window, "minimise")
+        assert layout.user32.IsIconic(demo.hwnd)
+        assert window.title in [w.title for w in platform._windows()]
+        platform.arrange_window(window, "restore")
+        assert not layout.user32.IsIconic(demo.hwnd)
+    finally:
+        layout._restore(demo.hwnd)
+        layout._move(demo.hwnd, before)

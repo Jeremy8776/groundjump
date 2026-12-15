@@ -10,8 +10,10 @@ import re
 from collections.abc import Callable
 
 from .actions import Action
+from .arrange import find_window, spoken_place
 from .elements import Snapshot
-from .matching import find, normalise
+from .matching import find
+from .web import named_site
 
 _POLITE = re.compile(
     r"^(?:(?:ok|okay|now|and|then|please|just|can you|could you|would you|slipstream|hey)[,\s]+)+", re.I
@@ -30,11 +32,12 @@ _ARROW = re.compile(rf"^(?:(?:press|go|move|arrow)\s+)?(?P<d>left|right|up|down)
 _SCROLL = re.compile(
     r"^(?:scroll|page)\s+(?:to\s+(?:the\s+)?)?(?P<d>up|down|left|right|top|bottom)(?P<more>\s+(?:a lot|more|a bit|a little))?$"
 )
-_PRESS = re.compile(r"^(?P<v>press|click|tap|hit|push|select|choose|open|check|tick|uncheck|untick|double click|right click)"
+_PRESS = re.compile(r"^(?P<v>press|click|tap|hit|push|select|choose|open|launch|start|run|play|check|tick|uncheck|untick|double click|right click)"
                     r"\s+(?:on\s+)?(?P<what>.+)$", re.I)  # fmt: skip
+_STARTS = {"open", "launch", "start", "run", "play"}
 _TYPE = re.compile(r"^(?:type|type in|dictate)[:\s]+(?P<text>.+)$", re.I | re.S)
 _SET = re.compile(r"^(?:set|change)\s+(?P<field>.+?)\s+to\s+(?P<text>.+)$", re.I | re.S)
-_FOCUS = re.compile(r"^(?:focus|go to|switch to|jump to)\s+(?P<what>.+)$", re.I)
+_FOCUS = re.compile(r"^(?:focus|go to|switch to|jump to|bring up|show me|show)\s+(?P<what>.+)$", re.I)
 
 _KEYS = {
     "enter": "enter", "return": "enter", "escape": "esc", "esc": "esc", "tab": "tab", "space": "space",
@@ -99,6 +102,8 @@ def plan(
     if match := _SCROLL.match(words):
         amount = {"a lot": 10, "a bit": 1, "a little": 1}.get((match["more"] or "").strip(), 4)
         return [Action("scroll", dir=match["d"], amount=amount)]
+    if found := spoken_place(words):
+        return _arrange(*found, snapshot)
     if words in _SHORTCUTS:
         return _whole_or_chord(words, snapshot, shortcuts)
     if match := _ARROW.match(words):
@@ -119,12 +124,17 @@ def _whole_or_chord(words: str, snapshot: Snapshot, shortcuts: dict[str, str]) -
 
 def _press(verb: str, what: str, snapshot: Snapshot, has_app: Callable[[str], bool]) -> list[Action] | None:
     element, quality = find(what, snapshot.elements)
-    chord = None if verb in {"open", "select", "choose"} else _chord(what)
+    chord = None if verb in {*_STARTS, "select", "choose"} else _chord(what)
     # A key name wins over a loose element match, but never over an exact one.
     if chord and quality < 0.97:
         return [Action("key", keys=chord)]
-    if verb == "open" and quality < 0.97 and has_app(what):
-        return [Action("open", app=what)]
+    if verb in _STARTS and quality < 0.97:
+        if has_app(what):
+            return [Action("open", app=what)]
+        if url := named_site(what):
+            return [Action("browse", url=url)]
+        if verb != "open":  # "start", "run" and "play" mean too many things for a loose match
+            return None
     if element is None:
         return None
     wanted = {"check": True, "tick": True, "uncheck": False, "untick": False}.get(verb)
@@ -135,12 +145,17 @@ def _press(verb: str, what: str, snapshot: Snapshot, has_app: Callable[[str], bo
 
 
 def _focus(what: str, snapshot: Snapshot) -> list[Action] | None:
-    spoken = normalise(what)
-    for window in snapshot.windows:
-        if spoken and spoken in {normalise(window.app), normalise(window.title)}:
-            return [Action("focus_window", title=window.title)]
+    if window := find_window(what, snapshot.windows):
+        return [Action("focus_window", title=window.title)]
     element, _ = find(what, snapshot.elements)
     return [Action("click", id=element.id)] if element else None
+
+
+def _arrange(place: str, what: str, snapshot: Snapshot) -> list[Action] | None:
+    if not what:
+        return [Action("window", to=place)] if snapshot.window else None
+    window = find_window(what, snapshot.windows)
+    return [Action("window", to=place, title=window.title)] if window else None
 
 
 def _chord(what: str) -> str | None:

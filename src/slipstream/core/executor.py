@@ -12,7 +12,7 @@ from dataclasses import replace
 
 from ..commands.base import CommandError, CommandRegistry
 from ..platform.base import Platform, PlatformError
-from . import safety
+from . import safety, web
 from .actions import PASSIVE, Action
 from .cancel import Cancelled
 from .elements import Element, Snapshot, Window, quote
@@ -47,6 +47,10 @@ class Executor:
         self.pause = 0.7
 
     async def perform(self, task: Task, action: Action, snap: Snapshot) -> Outcome:
+        # Windows are found by title, not by id, so several can be placed in one reply.
+        by_title = action.do == "window" and action.title
+        if task.moved and action.do not in {"done", "say"} and not by_title:
+            return Outcome.LOOK
         try:
             if action.do in PASSIVE and action.do != "read":
                 return await self._passive(task, action, snap)
@@ -106,7 +110,7 @@ class Executor:
     async def _active(self, task: Task, action: Action, snap: Snapshot) -> Outcome:
         if action.do == "call":
             return await self._call(task, action, snap)
-        if action.do in {"open", "focus_window"}:
+        if action.do in {"open", "browse", "window", "focus_window"}:
             return await self._switch(task, action, snap)
 
         with task.trace.span("check"):
@@ -214,10 +218,35 @@ class Executor:
 
     async def _switch(self, task: Task, action: Action, snap: Snapshot) -> Outcome:
         task.action_token.check()
-        if action.do == "open":
+        attempt = (action.short(), 0 if action.do in {"open", "browse"} else snap.signature())
+        if attempt in task.tried:
+            return task.trouble(f'{action.short()} -> not repeated: it already worked. Go on from the screen, or write {{"do":"done"}}')
+        if action.do == "browse":
+            verdict = safety.check(action, safety.Context(snap, snap.window))
+            if verdict.level == safety.BLOCK:
+                return task.trouble(f"{action.short()} -> blocked for safety: {verdict.reason}")
+            if verdict.level == safety.CONFIRM:
+                answer = await self._confirm(task, verdict, None)
+                if answer is None:
+                    return Outcome.LOOK
+                if not answer:
+                    task.note(f"{action.short()} -> the user said no")
+                    return Outcome.DENIED
+            url = web.address(action.url)
+            self.events.status("acting", f"Open {url}")
+            with task.trace.span("act"):
+                await self.worker.run(self.platform.open_url, url)
+        elif action.do == "open":
             self.events.status("acting", f"Open {action.app}")
             with task.trace.span("act"):
                 await self.worker.run(self.platform.open_app, action.app)
+        elif action.do == "window":
+            window = _pick_window(action.title, snap.windows) if action.title else snap.window
+            if window is None:
+                return task.trouble(f"{action.short()} -> no open window has that title")
+            self.events.status("acting", f"{window.title}: {action.to.replace('_', ' ')}")
+            with task.trace.span("act"):
+                await self.worker.run(self.platform.arrange_window, window, action.to)
         else:
             window = _pick_window(action.title, snap.windows)
             if window is None:
@@ -226,9 +255,12 @@ class Executor:
             with task.trace.span("act"):
                 await self.worker.run(self.platform.focus_window, window)
         task.trace.mark("first_action")
+        task.tried.add(attempt)
         task.troubles = 0
         task.note(f"{action.short()} -> ok")
-        return Outcome.LOOK
+        # The model has to see the new window before it can do more there, but it may finish.
+        task.moved = True
+        return Outcome.NEXT
 
     async def _call(self, task: Task, action: Action, snap: Snapshot) -> Outcome:
         found = self.commands.find(action.tool)

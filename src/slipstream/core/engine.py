@@ -232,6 +232,7 @@ class Engine:
             if task.troubles >= self.config.max_troubles:
                 raise ModelError("I got stuck, so I stopped. Last step: " + task.history[-1].lstrip("- "))
             task.turns += 1
+            task.moved = False
             tried = len(task.tried)
             outcome = await self._turn(task, snap)
             if outcome is Outcome.DENIED and not task.inbox:
@@ -260,6 +261,7 @@ class Engine:
                 task.goals.append(text)
                 return Outcome.NEXT, snap
             task.trace.used("fast")
+            task.moved = False
             for action in actions:
                 before = task.troubles
                 outcome = await self.executor.perform(task, action, snap)

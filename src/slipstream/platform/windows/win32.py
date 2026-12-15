@@ -85,14 +85,20 @@ def title_of(hwnd: int) -> str:
     return buffer.value
 
 
-def rect_of(hwnd: int) -> Rect:
-    """The visible frame, cut to the desktop. Windows adds invisible borders otherwise."""
+def frame_of(hwnd: int) -> Rect:
+    """The visible frame. Windows adds invisible borders otherwise."""
     box = w.RECT()
     if dwmapi.DwmGetWindowAttribute(hwnd, _FRAME_BOUNDS, ctypes.byref(box), ctypes.sizeof(box)) != 0:
         user32.GetWindowRect(hwnd, ctypes.byref(box))
+    return Rect(box.left, box.top, box.right - box.left, box.bottom - box.top)
+
+
+def rect_of(hwnd: int) -> Rect:
+    """The visible frame, cut to the desktop."""
+    box = frame_of(hwnd)
     left, top, width, height = (user32.GetSystemMetrics(i) for i in (76, 77, 78, 79))
-    x, y = max(box.left, left), max(box.top, top)
-    return Rect(x, y, max(min(box.right, left + width) - x, 0), max(min(box.bottom, top + height) - y, 0))
+    x, y = max(box.x, left), max(box.y, top)
+    return Rect(x, y, max(min(box.x + box.w, left + width) - x, 0), max(min(box.y + box.h, top + height) - y, 0))
 
 
 @lru_cache(maxsize=256)
@@ -137,8 +143,9 @@ def describe(hwnd: int) -> Window:
     return Window(hwnd, title_of(hwnd), app, pid, rect_of(hwnd))
 
 
-def is_app_window(hwnd: int) -> bool:
-    if not user32.IsWindowVisible(hwnd) or user32.IsIconic(hwnd):
+def is_app_window(hwnd: int, *, minimised: bool = False) -> bool:
+    """`minimised`: also count windows that are only on the taskbar."""
+    if not user32.IsWindowVisible(hwnd) or (user32.IsIconic(hwnd) and not minimised):
         return False
     style = user32.GetWindowLongW(hwnd, _EXSTYLE)
     if style & (_TOOLWINDOW | _NOACTIVATE) or class_of(hwnd) in _SHELL_CLASSES or not title_of(hwnd):

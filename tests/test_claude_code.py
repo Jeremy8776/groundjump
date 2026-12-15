@@ -20,26 +20,29 @@ if sys.argv[1] == "auth":
     sys.exit()
 args = sys.argv[1:]
 system = pathlib.Path(args[args.index("--system-prompt-file") + 1]).read_text(encoding="utf-8")
-line = sys.stdin.readline()
-if not line:
-    sys.exit()
-seen = {"args": args, "system": system, "message": json.loads(line), "pid": os.getpid(),
-        "keys": [k for k in os.environ if k.startswith("ANTHROPIC")]}
-with (here / "seen").open("a") as f:
-    f.write(json.dumps(seen) + "\n")
 def out(**data): print(json.dumps(data), flush=True)
 def text(t): out(type="stream_event", event={"type": "content_block_delta", "delta": {"type": "text_delta", "text": t}})
-out(type="system", subtype="init")
-if mode == "limit":
+for line in sys.stdin:
+  if json.loads(line)["message"]["content"][0].get("text") == "/clear":
+    if mode != "noclear":
+        out(type="conversation_reset")
+    out(type="result", subtype="success", is_error=False, result="")
+    continue
+  seen = {"args": args, "system": system, "message": json.loads(line), "pid": os.getpid(),
+        "keys": [k for k in os.environ if k.startswith("ANTHROPIC")]}
+  with (here / "seen").open("a") as f:
+    f.write(json.dumps(seen) + "\n")
+  out(type="system", subtype="init")
+  if mode == "limit":
     out(type="result", subtype="success", is_error=True, result="You have reached your limit")
     sys.exit()
-if mode == "dies":
+  if mode == "dies":
     sys.exit(1)
-text("a")
-if mode == "slow":
+  text("a")
+  if mode == "slow":
     time.sleep(30)
-text("b")
-out(type="result", subtype="success", is_error=False, result="ab")
+  text("b")
+  out(type="result", subtype="success", is_error=False, result="ab")
 """
 
 
@@ -60,26 +63,35 @@ async def collect(model, system="SYSTEM £"):
     return "".join([t async for t in model.stream(Request(system, "USER", Picture(b"jpeg", 10, 10)))])
 
 
-async def test_each_request_is_its_own_conversation_without_tools_or_keys(claude):
+async def test_the_process_is_kept_and_has_no_tools_or_keys(claude):
     model = claude()
     await model.expect("SYSTEM £")
     assert await collect(model) == "ab" and await collect(model) == "ab"
     assert await collect(model, "OTHER") == "ab"
     await model.close()
     first, second, third = claude.seen()
-    assert first["system"] == "SYSTEM £" and third["system"] == "OTHER" and first["pid"] != second["pid"]
+    assert first["system"] == "SYSTEM £" and third["system"] == "OTHER" and first["pid"] == second["pid"] != third["pid"]
     assert first["keys"] == []
     assert first["args"][first["args"].index("--tools") + 1] == "" and "--safe-mode" in first["args"]
     picture, text = first["message"]["message"]["content"]
     assert picture["source"]["media_type"] == "image/jpeg" and text["text"] == "USER"
 
 
+async def test_a_conversation_that_cannot_be_cleared_is_never_used_again(claude):
+    model = claude("noclear")
+    assert await collect(model) == "ab" and await collect(model) == "ab"
+    await model.close()
+    first, second = claude.seen()
+    assert first["pid"] != second["pid"]
+
+
 async def test_stopping_ends_the_process_and_the_next_order_works(claude):
     model = claude("slow")
     stream = model.stream(Request("S", "U"))
     assert await anext(stream) == "a"
-    async with asyncio.timeout(5):
+    async with asyncio.timeout(0.2):  # the user does not wait for the clean-up
         await stream.aclose()
+    await model._tidied()
     assert model._spare and model._spare.returncode is None
     await model.close()
     assert model._spare is None

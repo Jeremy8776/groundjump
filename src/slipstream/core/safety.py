@@ -11,6 +11,7 @@ import re
 from dataclasses import dataclass
 
 from . import safety_words as words
+from . import web
 from .actions import Action
 from .elements import Element, Snapshot, Window, clip
 
@@ -48,6 +49,12 @@ def check(action: Action, ctx: Context) -> Verdict:
         if ctx.tool_is_safe:
             return Verdict()
         return Verdict(CONFIRM, "command", f"run the command {clip(action.tool, 60)}")
+    if do == "browse":
+        if not web.address(action.url):
+            return Verdict(BLOCK, "address", "that is not a web address I may open")
+        if web.carries_data(action.url):
+            return Verdict(CONFIRM, "address", f"open {clip(action.url, 160)}")
+        return Verdict()
     if do in {"open", "focus_window"}:
         return Verdict()
 

@@ -62,6 +62,41 @@ async def test_waiting_for_nothing_is_stopped_soon():
         assert not end["ok"] and "stuck" in end["text"] and len(rig.model.requests) < 10
 
 
+async def test_a_web_page_is_opened_and_the_order_ends_in_the_same_reply():
+    reply = say({"do": "browse", "url": "https://maps.example/"}, {"do": "click", "id": 5}, {"do": "done"})
+    done = say({"do": "browse", "url": "https://maps.example/"}, {"do": "done", "text": "Opened."})
+    async with Rig([done]) as rig:
+        assert (await rig.order("show me the map"))["text"] == "Opened."
+        assert rig.done == ["browse https://maps.example/"] and len(rig.model.requests) == 1
+    async with Rig([reply, say({"do": "done"})]) as rig:  # ids from before the switch mean nothing now
+        await rig.order("show me the map")
+        assert rig.done == ["browse https://maps.example/"]
+
+
+async def test_several_windows_are_placed_in_one_reply():
+    reply = say(
+        {"do": "window", "to": "left"}, {"do": "window", "to": "right", "title": "Notes"},
+        {"do": "window", "to": "top"}, {"do": "done"},
+    )  # fmt: skip
+    async with Rig([reply, say({"do": "done"})]) as rig:
+        rig.platform.others = [Window(2, "Notes", "notes")]
+        await rig.order("put these two side by side")
+        assert rig.done == ["left Mail", "right Notes"]  # "the one in front" is unclear after a move
+
+
+async def test_opening_the_same_page_again_and_again_ends():
+    again = say({"do": "browse", "url": "https://maps.example/"})
+    async with Rig([again] * 30) as rig:
+        await rig.order("show me the map")
+        assert rig.done == ["browse https://maps.example/"] and len(rig.model.requests) < 8
+
+
+async def test_gmail_needs_no_model():
+    async with Rig([]) as rig:
+        await rig.order("Can you open Gmail?")
+        assert rig.done == ["browse https://mail.google.com/"] and rig.model.requests == []
+
+
 async def test_a_reply_without_actions_is_reported_then_given_up():
     async with Rig(["Sure, I can help with that."] * 10) as rig:
         assert not (await rig.order("make it heavy"))["ok"]

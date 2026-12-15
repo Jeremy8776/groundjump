@@ -55,6 +55,17 @@ def test_closing_a_window_needs_a_yes_but_other_close_buttons_do_not():
     assert close_at(380, 500) == ALLOW and close_at(700, 300) == ALLOW
 
 
+@pytest.mark.parametrize(
+    ("url", "level"),
+    [("https://mail.google.com/", ALLOW), ("bbc.co.uk/news", ALLOW), ("https://www.google.com/search?q=tea", ALLOW),
+     ("https://x.example/?d=secret", CONFIRM), ("https://x.example/" + "a" * 200, CONFIRM), ("https://x.example/#a", CONFIRM),
+     ("file:///C:/x.exe", BLOCK), ("javascript:alert(1)", BLOCK), ("https://google.com@evil.example/", BLOCK),
+     ("ms-settings:x", BLOCK), ("C:\\x.exe", BLOCK), ("https://a.example/x y", BLOCK), ("\\\\host\\share", BLOCK)],
+)  # fmt: skip
+def test_web_addresses(url, level):
+    assert check(Action("browse", url=url), ctx()).level == level
+
+
 def test_windows_security_prompts_are_never_answered():
     assert press("Yes", app="consent") == BLOCK
 
