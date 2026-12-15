@@ -289,7 +289,7 @@ class Engine:
             if task.troubles >= self.config.max_troubles:
                 raise ModelError("I got stuck, so I stopped. Last step: " + task.history[-1].lstrip("- "))
             task.turns += 1
-            task.reported = []
+            task.reported, task.fresh = [], []
             task.moved = task.by_sight = task.touched = False
             tried = len(task.tried)
             outcome, snap = await self._think(task, look)
@@ -313,6 +313,8 @@ class Engine:
                 task.idle = 0
             if steps > tried and snap.signature() == old and not task.by_sight:  # else the new picture shows it
                 task.note("after that, nothing in the list of elements changed")
+            if snap.signature() != old:
+                task.worked()
 
     async def _order(self, task: Task, text: str, snap: Snapshot) -> tuple[Outcome, Snapshot]:
         """Try the fast path, step by step. Whatever it cannot do becomes a goal for the model."""

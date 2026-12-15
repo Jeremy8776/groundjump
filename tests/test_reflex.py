@@ -351,11 +351,19 @@ async def test_a_target_that_never_reads_the_same_twice_is_given_up():
 
 
 async def test_the_effect_of_the_click_before_it_is_not_taken_for_that_of_the_first_press():
-    platform = MockPlatform([button("Go"), Element(0, "text", "Ready")])
-    platform.on_click["Go"] = lambda: platform.change("Ready", name="Gone")  # only the first time
+    platform = MockPlatform([button("Open"), Element(0, "text", "Ready"), button("Go")])
+    platform.on_click["Open"] = lambda: platform.change("Ready", name="Gone")
     async with Rig(['{"do":"click","id":1}\n{"do":"repeat","name":"Go","until":"Finished"}', '{"do":"done"}'], platform=platform) as rig:
         await rig.order("play the game")
-        assert rig.done == ["click Go"] * 2
+        assert rig.done == ["click Open", "click Go"]
+
+
+async def test_a_repeat_of_the_button_just_clicked_waits_until_the_model_has_seen_what_it_did():
+    click, repeats = '{"do":"click","id":3}', '{"do":"repeat","name":"Next","until":"Finish"}'
+    async with Rig([f"{click}\n{repeats}", repeats, '{"do":"done"}'], platform=wizard(pages=4)) as rig:
+        assert (await rig.order("get to the end of the setup"))["ok"]
+        second = rig.model.requests[1].user
+        assert "not started: you clicked that in this same reply" in second and rig.done == ["click Next"] * 3
 
 
 async def test_a_model_hands_over_a_reflex_and_reads_how_it_went():
@@ -376,3 +384,9 @@ async def test_plain_orders_for_several_presses_need_no_model():
         assert (await rig.order("keep pressing next until it says finish"))["ok"]
         assert (await rig.order("press back and cancel"))["ok"]
         assert rig.done == ["click Next"] * 4 + ["click Back", "click Cancel"] and rig.model.requests == []
+
+
+def test_the_end_may_be_written_the_way_the_history_shows_a_value():
+    until = 'edit "Target" = "Finished"'
+    assert reflex._shows(until, Snapshot(None, [Element(1, "edit", "Target", value="Finished")]))
+    assert not reflex._shows(until, Snapshot(None, [Element(1, "edit", "Target", value="Centre"), Element(2, "text", "Finished")]))

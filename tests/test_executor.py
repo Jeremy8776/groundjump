@@ -159,3 +159,13 @@ async def test_a_field_that_only_shows_something_says_so():
         first, second = (r.user for r in rig.model.requests)
         assert '2 edit "Dice" value="1" read-only' in first and first.count("read-only") == 1
         assert rig.done == [] and "is read-only: the app fills it in" in second
+
+
+async def test_the_same_step_on_a_screen_that_came_back_is_allowed_once():
+    platform = MockPlatform([button("Roll"), button("Back"), Element(0, "text", "start")])
+    platform.on_click["Roll"] = lambda: platform.change("start", name="rolled")
+    platform.on_click["Back"] = lambda: platform.change("rolled", name="start")
+    roll, reset = say({"do": "click", "id": 1}), say({"do": "click", "id": 2})
+    async with Rig([roll, reset, roll, reset, roll, say({"do": "done"})], platform=platform) as rig:
+        await rig.order("play the game")
+        assert rig.done == ["click Roll", "click Back"] * 2 and "already did exactly this" in rig.model.requests[-1].user

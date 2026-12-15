@@ -32,7 +32,7 @@ from .actions import Action
 from .cancel import Cancelled, CancelToken
 from .elements import Element, Snapshot, clip
 from .evidence import HOLD_S, Evidence, Key, Wait, key
-from .matching import ACCEPT, find, normalise, score
+from .matching import ACCEPT, find, normalise, score, written
 from .task import Outcome, Task
 
 if TYPE_CHECKING:
@@ -56,6 +56,9 @@ class _Press:
 
 
 async def repeat(ex: Executor, task: Task, action: Action, snap: Snapshot) -> Outcome:
+    if _just_clicked(task, action, snap):
+        task.note(f"{action.short()} -> not started: you clicked that in this same reply. See first what it did. Is it still the one to press?")
+        return Outcome.LOOK
     loop = _Loop(ex, task, action, snap)
     try:
         outcome = await loop.run()
@@ -64,6 +67,15 @@ async def repeat(ex: Executor, task: Task, action: Action, snap: Snapshot) -> Ou
     except PlatformError as exc:
         loop.why, loop.failed, outcome = f"failed: {exc}", True, Outcome.LOOK
     return loop.report(outcome)
+
+
+def _just_clicked(task: Task, action: Action, snap: Snapshot) -> bool:
+    """Small models write "click X, then repeat X" when each click decides what comes next, and the repeat then
+    presses the wrong thing. When X really is to be pressed again, this costs one turn. A count is taken at its word."""
+    if task.clicked_last is None or task.clicked_last[0] != task.turns or (action.times and not action.until):
+        return False
+    element, _ = find(action.name, snap.elements)
+    return element is not None and key(element) == key(task.clicked_last[1])
 
 
 class _Loop:
@@ -249,7 +261,10 @@ def _look(snap: Snapshot) -> int:
 
 def _shows(text: str, snap: Snapshot) -> bool:
     """Whether the words that end the loop are on the screen: as a name, or inside a text or value."""
-    wanted = normalise(text)
+    if (exact := written(text)) and exact[2] is not None:  # edit "Target" = "Finished"
+        role, name, value = exact
+        return any(e.role == role and e.name == name and e.value == value and not e.password for e in snap.elements)
+    wanted = normalise(exact[1] if exact else text)
     if not wanted:
         return False
     for e in snap.elements:
@@ -263,7 +278,8 @@ def _shows(text: str, snap: Snapshot) -> bool:
 
 def _tied(name: str, snap: Snapshot) -> bool:
     """More than one element answers to the name, which is why `find` gave none."""
-    wanted = normalise(name)
+    exact = written(name)
+    wanted = normalise(exact[1] if exact else name)
     return sum(1 for e in snap.elements if e.enabled and e.clickable and score(wanted, normalise(e.name)) >= ACCEPT) > 1
 
 

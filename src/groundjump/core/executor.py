@@ -204,11 +204,14 @@ class Executor(OnScreen, Switching):
             result = await self.worker.run(self._act, task, action, context, timeout=120)
         task.trace.mark("first_action")
         task.tried.add(attempt)
+        task.fresh.append(attempt)
         confirmed = verdict.level == safety.CONFIRM
         task.just_approved = reading.Approved(what, task.turns, reading.frame(snap)) if confirmed else None
         task.painted += action.do == "paint"
         if action.do == "click_at" and self._before and spot:
             task.clicked = self._before, spot
+        if action.do == "click" and target:
+            task.clicked_last = task.turns, target
         if action.do in {"click", "click_at"}:  # shown once it has really happened
             self.events.pointer(spot, action.how)
         elif action.do == "drag":
