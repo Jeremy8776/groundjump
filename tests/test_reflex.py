@@ -331,10 +331,11 @@ async def test_presses_per_minute(snapshot_s, tells, at_least):
     """Without a sign from the backend it takes a second look to know that the screen holds still."""
     platform = wizard(pages=21, platform=Slow(snapshot_s, tells))
     started = time.perf_counter()
-    await run(platform, repeat(name="Next", until="Finish"))
+    _, task, _ = await run(platform, repeat(name="Next", until="Finish"))
     rate = presses(platform, "Next") / (time.perf_counter() - started) * 60
     print(f"\nsnapshot {snapshot_s * 1000:.0f} ms, tells {tells}: {rate:.0f} presses per minute")
-    assert presses(platform, "Next") == 20 and rate >= at_least
+    assert presses(platform, "Next") == 20, task.history  # which says why it stopped
+    assert rate >= at_least
 
 
 async def test_a_target_that_never_reads_the_same_twice_is_given_up():
