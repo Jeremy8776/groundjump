@@ -36,7 +36,7 @@ SPECS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
     "open": (("app",), ()),
     "browse": (("url",), ()),
     "look": ((), ()),
-    "click_at": (("x", "y", "label"), ("how",)),
+    "click_at": (("x", "y"), ("label", "how")),  # without a label: see executor._look_up
     "drag": (("x", "y", "to_x", "to_y", "label"), ()),
     "label": (("text",), ("id", "x", "y")),
     "mark": ((), ("shape", "id", "x", "y", "to_x", "to_y")),
@@ -190,8 +190,7 @@ def parse_actions(raw: Any) -> list[Action]:
 
 
 def _plain(raw: dict[str, Any]) -> dict[str, Any]:
-    """The spelling of the prompt for two others that local models often use. A missing label stays an error,
-    because the safety check needs to know what the model thinks it is clicking."""
+    """The spelling of the prompt for two others that local models often use."""
     if "do" not in raw and len(raw) == 1:
         ((verb, body),) = raw.items()
         if verb in SPECS and isinstance(body, dict):

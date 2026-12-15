@@ -39,7 +39,10 @@ log = logging.getLogger("groundjump")
 T = TypeVar("T")
 VERSION = 1  # raise it when the calibration changes, so that every model is asked again
 SECOND_S = 10.0  # a slower second look is not worth waiting for
-HINT = "Nothing in this window is in the list, so point at things in the picture with click_at."
+HINT = (
+    "Nothing in this window is in the list, so there are no ids. Point at things in the picture: "
+    '{"do":"click_at","x":10,"y":20,"label":"what is there"}'
+)
 CLOSER = (
     "This picture is only a small part of the window, enlarged, around the place you chose. "
     "Click the same thing again, in this picture."
@@ -101,7 +104,7 @@ class Eyes:
             piece = await asyncio.to_thread(lambda: encode(zoom(shot.image, rect, crop, edge), model.caps))
             try:
                 async with asyncio.timeout(SECOND_S):
-                    order = f"click {action.label}"
+                    order = f"click {action.label}" if action.label else task.goals[-1]
                     found = await _unless(task.redirected, ask_point(model, system, order, piece, [HINT, CLOSER]))
             except (ModelError, TimeoutError) as exc:
                 log.info("no second look: %s", type(exc).__name__)

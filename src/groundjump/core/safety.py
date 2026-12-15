@@ -116,6 +116,11 @@ def _closes_window(target: Element, window: Window | None) -> bool:
     return right - x < 3 * max(target.rect.w, 24) and y - top < 2 * max(target.rect.h, 24)
 
 
+def readable(target: Element | None) -> bool:
+    """Whether the operating system says what is under the pointer."""
+    return target is not None and (target.role not in _VAGUE or target.clickable)
+
+
 def _point(action: Action, ctx: Context) -> Verdict:
     """Clicks placed by sight. The label is the model's claim, so it may only add caution."""
     if category := risky(action.label, "button"):
@@ -123,7 +128,7 @@ def _point(action: Action, ctx: Context) -> Verdict:
     if action.do == "drag" and ctx.window and ctx.window.app.casefold() in {"explorer", "finder", "nautilus"}:
         return Verdict(CONFIRM, "move-files", f'drag "{clip(action.label, 60)}"')
     target = ctx.target
-    if target is None or (target.role in _VAGUE and not target.clickable):
+    if not readable(target):
         title = ctx.window.title if ctx.window else ""
         return Verdict(
             CONFIRM,

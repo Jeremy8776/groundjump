@@ -240,6 +240,9 @@ class Executor(OnScreen, Switching):
                 if moved_on(task.shot, self._before, point):
                     return "that place looks different now from your picture"
             target = self.platform.element_at(*point)
+            if action.do == "click_at" and not action.label and not safety.readable(target):
+                # then the model's own words are all that the safety check has to go on
+                return 'nobody can tell what is there. Write it again, and say in "label" what it is'
         if action.do == "paint" and (button := self._button_in_the_way(task, action, snap, target, window)):
             return f"a line would start on {button.describe()}, which is not part of the canvas"
         focused = self.platform.focused() if action.do in _KEYBOARD else None

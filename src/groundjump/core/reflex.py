@@ -37,6 +37,7 @@ if TYPE_CHECKING:
     from .executor import Executor
 
 MAX_PRESSES = 50
+FIRST_S = 0.6  # for the first press: the model saw the button, or the line before opens its page
 QUIET_S = 4.0  # without anything to press, or without any effect of the last press
 POLL_S = 0.02  # between looks, when the platform cannot say that something changed
 STILL_S = 0.03  # without a further change, the screen holds still
@@ -98,11 +99,12 @@ class _Loop:
             stuck = bool(element and last and not self.counted and last.key == _key(element) and not last.changed)
             if element is None or stuck:
                 since = last.at if stuck and last else quiet_since
-                if time.monotonic() - since > QUIET_S:
+                patience = QUIET_S if last or _loading(snap) else FIRST_S
+                if time.monotonic() - since > patience:
                     what = "pressing it did not bring anything new" if stuck else f'nothing called "{clip(action.name, 60)}" to press'
-                    self.why = f"{what} for {QUIET_S:g} s"
+                    self.why = f"{what} for {patience:g} s"
                     return Outcome.LOOK
-                await self._next_look(snap, since + QUIET_S, last)
+                await self._next_look(snap, since + patience, last)
                 continue
             outcome = await self._press(element)
             if isinstance(outcome, Outcome):

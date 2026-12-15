@@ -42,7 +42,7 @@ WARM_SECONDS = 6.0  # how old an early look at the screen may be
 @dataclass
 class EngineConfig:
     careful: bool = False  # show each step and look again after it
-    max_turns: int = 30
+    max_turns: int = 60  # work that has to be seen before each click takes one per click
     max_troubles: int = 4
     first_text_s: float = 180  # a local model may still have to load
     warm_text_s: float = 45  # one that has just answered, or an online one, has no such excuse
@@ -289,7 +289,7 @@ class Engine:
             if task.troubles >= self.config.max_troubles:
                 raise ModelError("I got stuck, so I stopped. Last step: " + task.history[-1].lstrip("- "))
             task.turns += 1
-            task.moved = task.by_sight = False
+            task.moved = task.by_sight = task.touched = False
             tried = len(task.tried)
             outcome, snap = await self._think(task, look)
             if outcome is Outcome.DENIED and not task.inbox:
@@ -298,7 +298,10 @@ class Engine:
                 return task.closing or "Done."
             steps, old = len(task.tried), snap.signature()
             # a paid model is never asked on a screen that may still change: a dropped request costs money
-            look = await self.settler.look(task, snap, speculate=not self.model.caps.paid)
+            if task.touched:
+                look = await self.settler.look(task, snap, speculate=not self.model.caps.paid)
+            else:  # it only read or looked, so there is nothing to wait for
+                look = Look(await self._snapshot(task))
             snap = look.snap
             if steps == tried and snap.signature() == old:
                 task.idle += 1  # it only waited, looked or talked, and nothing happened
@@ -339,6 +342,7 @@ class Engine:
 
     async def _perform(self, task: Task, action: Action, snap: Snapshot) -> Outcome:
         if touches := action.do not in PASSIVE:
+            task.touched = True
             await self.settler.watch()  # from here on, a change on screen is a sign that this action shows
         outcome = await self.executor.perform(task, action, snap)
         if touches:
@@ -376,7 +380,7 @@ class Engine:
         first = min(self.config.warm_text_s, self.config.first_text_s) if warm else self.config.first_text_s
         reply = Reply(self.model, request, task.trace, first, self.config.next_text_s)
         reader = asyncio.create_task(reply.read())
-        acted = 0
+        acted, unusable = 0, False
         try:
             while True:
                 item = await self._next(reply, task)
@@ -395,8 +399,11 @@ class Engine:
                         raise item
                     task.trace.step("unusable")
                     task.note(f"a line of your reply was not usable: {item}")
+                    unusable = True
                     continue
                 assert isinstance(item, Action)
+                if item.do == "done" and unusable:
+                    return Outcome.LOOK  # it believes that the lost line was carried out
                 acted += 1
                 outcome = await self._perform(task, item, snap)
                 if outcome is not Outcome.NEXT:

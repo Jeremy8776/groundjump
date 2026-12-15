@@ -50,6 +50,7 @@ class Task:
     stopped_by: str = ""  # why, when it was not a plain stop
     surface: str = ""  # where a drawing has to go, see surface.py. "" when that does not matter
     heard_at: float = field(default_factory=time.monotonic)  # when the user last told us something
+    touched: bool = False  # this turn did something that the screen may show
     by_sight: bool = False  # this turn worked on what only a picture shows
     painted: int = 0  # lines drawn inside an app
     painted_seen: int = 0  # how many of them are in the picture

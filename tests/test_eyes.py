@@ -185,7 +185,8 @@ def test_other_spellings_of_a_click_by_sight():
     assert parse_action({"do": "click", "x": 10, "y": 20, "name": "Play"}) == wanted
     assert parse_action({"do": "click", "id": 3, "x": 10, "y": 20}) == Action("click", id=3)
     assert parse_action({"click": {"id": 3}}) == Action("click", id=3)
-    for bad in ({"do": "click", "x": 10, "y": 20}, {"click_at": 5}, {"x": 1}, {"do": "click", "x": 10}):
+    assert parse_action({"do": "click", "x": 10, "y": 20}) == Action("click_at", x=10, y=20)
+    for bad in ({"click_at": 5}, {"x": 1}, {"do": "click", "x": 10}):
         with pytest.raises(ActionError):
             parse_action(bad)
 
@@ -197,3 +198,22 @@ def test_the_window_edges_survive_the_way_there_and_back():
     for convention in CANDIDATES:
         for point in ((-200, 40), (2359, 1439), (1001, 333)):
             assert to_desktop(*from_desktop(point, (960, 525), rect, convention), (960, 525), rect, convention) == point
+
+
+async def test_a_click_without_a_label_counts_only_where_the_target_can_be_read():
+    nameless = {"do": "click_at", "x": 480, "y": 300}
+    for readable in (True, False):
+        screen = Canvas((480, 240))
+        if not readable:
+            screen.under_pointer = None
+        async with Rig([say(nameless, DONE), say(DONE)], platform=screen, caps=SEES, eyes=Eyes(**OFF)) as rig:
+            await rig.order("hit the dot")
+            assert bool(rig.done) is readable and rig.of("confirm") == []
+            if not readable:
+                assert 'in "label" what it is' in rig.model.requests[1].user
+
+
+async def test_done_after_a_lost_line_is_not_believed():
+    async with Rig([say({"do": "click"}, DONE), say({"do": "click", "id": 7}, DONE)]) as rig:
+        assert (await rig.order("make it bold, whatever it takes"))["ok"]
+        assert rig.done == ["click Bold"] and len(rig.model.requests) == 2

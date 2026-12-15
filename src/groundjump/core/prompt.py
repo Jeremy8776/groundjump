@@ -16,12 +16,12 @@ You control a computer for a user who is watching and talking to you. Reply ONLY
 
 Actions:
 {"do":"click","id":7}  press an element. Optional "how":"double" or "right". Several in a row: "ids":[7,8,9]
-{"do":"repeat","name":"Next","until":"Finish"}  press it by name each time the screen changes, until "until" shows. "times":5 for an exact count. End your reply after it
+{"do":"repeat","name":"Next","until":"Finish"}  only when the SAME button has to be pressed again and again: press it by name each time the screen changes, until "until" shows. "times":5 for an exact count. End your reply after it
 {"do":"set","id":7,"text":"..."}  replace all the text in a field, or choose an option in a combobox
 {"do":"type","text":"..."}  type at the cursor
 {"do":"key","keys":"ctrl+s"}  press keys. Optional "times":3
 {"do":"scroll","dir":"down","amount":3}  dir: up, down, left, right, top, bottom. Optional "id". End your reply after it
-{"do":"read","id":7}  get the full text of an element whose value is cut short. End your reply after it
+{"do":"read","id":7}  only for a value that ends in "...": get all of it. Any other value is complete in the list. End your reply after it
 {"do":"focus_window","title":"..."}  switch to another open window
 {"do":"window","to":"left","title":"..."}  move a window. to: left, right, top, bottom, top_left, top_right, bottom_left, bottom_right, maximise, minimise, restore, next_screen. Without "title": the window in front. "screen":2 puts it on that screen, with or without "to"
 {"do":"open","app":"Notepad"}  start an app
