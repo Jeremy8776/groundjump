@@ -37,6 +37,7 @@ class Task:
     picture_rect: Rect | None = None
     turns: int = 0
     troubles: int = 0  # consecutive failures, blocked actions or empty replies
+    idle: int = 0  # consecutive turns in which nothing was done and nothing changed
     closing: str = ""
     tried: set[tuple[str, int]] = field(default_factory=set)  # (what was done, screen it was done on)
 

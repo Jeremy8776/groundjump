@@ -49,6 +49,7 @@ Rules:
 - Do only what the user asked for, nothing extra.
 - Check the screen and the history: never repeat a step that has already worked.
 - When the screen shows the task is complete, reply only with "done".
+- If you cannot do what the user asked, say why in "done". Do not try something else instead.
 - The newest message from the user wins over older ones.
 - The user is asked automatically before anything is sent, paid or deleted. Do not ask yourself, just write the action.
 - Passwords are typed by the user, never by you.
@@ -56,7 +57,7 @@ Rules:
 """
 
 
-def system_prompt(caps: ModelCaps, commands: list[CommandSpec], os_name: str) -> str:
+def system_prompt(caps: ModelCaps, commands: list[CommandSpec], os_name: str, notes: str = "") -> str:
     parts = [_CORE]
     if caps.vision:
         parts += [_VISION, _COORDS[caps.coordinates]]
@@ -65,6 +66,8 @@ def system_prompt(caps: ModelCaps, commands: list[CommandSpec], os_name: str) ->
         parts += [f"  {c.name}: {c.summary} args: {c.args}\n" for c in commands]
     parts.append(_RULES)
     parts.append(f"The computer runs {os_name}.\n")
+    if notes:
+        parts.append(notes + "\n")
     return "".join(parts)
 
 

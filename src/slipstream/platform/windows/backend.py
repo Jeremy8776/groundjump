@@ -27,7 +27,8 @@ SHORTCUTS = {
 
 class WindowsPlatform(Platform):
     def __init__(self, *, pin: int = 0) -> None:
-        super().__init__(PlatformCaps("Windows", tested=True), SHORTCUTS)
+        limit = "You can only use this one window. Opening apps, websites or other windows is impossible: if the order needs that, say so in \"done\"."
+        super().__init__(PlatformCaps("Windows", tested=True, notes=limit if pin else ""), SHORTCUTS)
         self.pin = pin
         self.own_pids = {os.getpid()}
         self.host = 0  # the terminal window Slipstream was started from

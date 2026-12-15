@@ -52,6 +52,13 @@ def addressed(text: str, name: str) -> str | None:
     return None if end is None else text[end:].lstrip(" ,.:;!?-").strip()
 
 
+def only_a_misheard_name(text: str, name: str) -> bool:
+    """ "TipStream" on its own. Looser than `addressed`, so it may only prevent an order, never give one."""
+    heard, target = _skeleton(text), _skeleton(name)
+    close = SequenceMatcher(None, heard, target).ratio() > 0.7 and abs(len(heard) - len(target)) < 2
+    return len(target) > 4 and len(text.split()) < 3 and close
+
+
 class Attention:
     def __init__(
         self,
@@ -85,6 +92,10 @@ class Attention:
             return None
         if self._clock() > self._until or (confirming and not (is_yes(text) or is_no(text))):
             self._on_ignored(text)
+            return None
+        if only_a_misheard_name(text, self.name):
+            self.wake()
+            self._on_wake()
             return None
         self.wake()
         return text

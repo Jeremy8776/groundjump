@@ -55,5 +55,8 @@ class Model(ABC):
     async def prepare(self) -> None:
         """Optional: detect capabilities and load the model so the first order is not slow."""
 
+    async def expect(self, system: str) -> None:
+        """Optional: these instructions come with the next request, so get ready. Costs nothing."""
+
     async def close(self) -> None:
         """Release connections."""

@@ -67,6 +67,15 @@ def test_the_user_can_see_what_happened():
     assert ignored == ["press send"] and woke == [1]
 
 
+def test_a_misheard_name_is_not_an_order():
+    woke = []
+    attention = Attention("slipstream", Clock(), on_wake=lambda: woke.append(1))
+    assert attention.order("TipStream") is None and woke == []  # not awake, so it means nothing
+    attention.order("Slipstream")
+    assert attention.order("TipStream") is None and woke == [1, 1]
+    assert attention.order("press Bold") == "press Bold" and attention.order("scroll down") == "scroll down"
+
+
 def test_a_quiet_microphone_is_heard():
     cutter, sound = Segmenter(), np.concatenate([quiet(4), tone(0.6) * 0.02, quiet(0.6)])
     assert len(cutter.feed(sound)) == 1
@@ -132,6 +141,7 @@ def test_picking_a_microphone(tmp_path):
 
 def test_listening_is_open_unless_push_is_chosen(monkeypatch):
     monkeypatch.setattr("slipstream.cli.remembered", lambda: "Webcam (B)")
+    monkeypatch.setattr("slipstream.cli.model_choice.remembered", lambda: "")
     monkeypatch.setattr("slipstream.cli.load", lambda path: Config())
     read = lambda *args: _config(_parser().parse_args(args)).voice  # noqa: E731
     assert (read().listen, read().microphone) == ("open", "Webcam (B)")

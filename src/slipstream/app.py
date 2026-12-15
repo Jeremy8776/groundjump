@@ -143,7 +143,7 @@ class App:
             print("  note: no model. Simple orders work. Choose a model with --model, see the README.")
             return None
         model = create_model(spec, base_url=config.base_url, vision=config.vision, effort=config.effort)
-        where = "paid service, screen text is sent to it" if model.caps.paid else "local or your own server"
+        where = "online service, screen text is sent to it" if model.caps.paid else "local or your own server"
         print(f"  model: {model.name} ({where})")
         return model
 

@@ -91,9 +91,20 @@ def _click(target: Element | None, ctx: Context) -> Verdict:
         return Verdict(CONFIRM, "unnamed", f"press an {target.describe()} that does not say what it does")
     if category := risky(target.title, target.role):
         return Verdict(CONFIRM, category, f"press {target.describe()}")
+    if _closes_window(target, ctx.window):
+        return Verdict(CONFIRM, "close", f'close "{clip(ctx.window.title if ctx.window else "", 60)}"')
     if plain(target.title) in words.GENERIC_YES and (found := _dialog_risk(ctx.snapshot)):
         return Verdict(CONFIRM, found[0], f'press {target.describe()} in a window that says "{clip(found[1], 80)}"')
     return Verdict()
+
+
+def _closes_window(target: Element, window: Window | None) -> bool:
+    """The X in the top right corner. A "Close" button anywhere else is ordinary."""
+    if plain(target.title) != "close" or not (target.rect and window and window.rect):
+        return False
+    x, y = target.rect.center
+    right, top = window.rect.x + window.rect.w, window.rect.y
+    return right - x < 3 * max(target.rect.w, 24) and y - top < 2 * max(target.rect.h, 24)
 
 
 def _point(action: Action, ctx: Context) -> Verdict:

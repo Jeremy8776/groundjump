@@ -9,7 +9,7 @@ from .base import Model, ModelError
 from .ollama import Ollama, choose, gpu_bytes, list_models
 from .openai_compat import PRESETS, OpenAICompatible
 
-PROVIDERS = ("ollama", *PRESETS, "anthropic", "gemini")
+PROVIDERS = ("ollama", *PRESETS, "claude", "anthropic", "gemini")
 
 
 def create_model(spec: str, *, base_url: str = "", vision: bool | None = None, effort: str = "") -> Model:
@@ -19,6 +19,10 @@ def create_model(spec: str, *, base_url: str = "", vision: bool | None = None, e
     if provider not in PROVIDERS:
         raise ModelError(f"unknown provider {provider!r}. Use one of: {', '.join(PROVIDERS)}")
 
+    if provider == "claude":
+        from . import claude_code
+
+        return claude_code.ClaudeCode(model or claude_code.DEFAULT_MODEL, effort=effort or "low")
     if provider == "anthropic":
         from .anthropic_sdk import DEFAULT_MODEL, Claude
 

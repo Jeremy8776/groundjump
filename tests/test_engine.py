@@ -55,6 +55,13 @@ async def test_a_model_going_in_circles_is_stopped():
         assert rig.done == ["click Bold"]
 
 
+async def test_waiting_for_nothing_is_stopped_soon():
+    """Once the test window was closed and the model waited for it 25 times."""
+    async with Rig([say({"do": "wait", "ms": 1})] * 30) as rig:
+        end = await rig.order("play some music")
+        assert not end["ok"] and "stuck" in end["text"] and len(rig.model.requests) < 10
+
+
 async def test_a_reply_without_actions_is_reported_then_given_up():
     async with Rig(["Sure, I can help with that."] * 10) as rig:
         assert not (await rig.order("make it heavy"))["ok"]

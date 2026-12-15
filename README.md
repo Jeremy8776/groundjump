@@ -99,12 +99,14 @@ If the stop key is already used by another program, Slipstream does not start.
 
 ## Choose a model
 
-With no setting, Slipstream uses the largest suitable Ollama model that fits your graphics card. It never
-chooses a paid service by itself, even when a key is set.
-
 ```powershell
-uv run slipstream --model anthropic:claude-haiku-5-5
+uv run slipstream model
 ```
+
+This lists what you can connect to on this computer and remembers the one you pick. You can also name one directly, for
+example `uv run slipstream model claude:haiku`, or use `--model` for a single run. Without a choice, Slipstream uses the
+largest suitable Ollama model that fits your graphics card. It never chooses an online service by itself, even when a
+key is set.
 
 | Provider | Example | Key |
 |---|---|---|
@@ -112,8 +114,9 @@ uv run slipstream --model anthropic:claude-haiku-5-5
 | LM Studio, local | `lmstudio:my-model` | none |
 | vLLM, local | `vllm:my-model` | none |
 | Any OpenAI-compatible server | `custom:my-model` with `--base-url` | optional |
+| Claude, with your subscription | `claude:haiku`, `claude:sonnet`, `claude:opus` | none, see below |
 | OpenAI | `openai:gpt-6-luna` | needed |
-| Anthropic | `anthropic:claude-haiku-5-5` | needed |
+| Anthropic, with an API key | `anthropic:claude-haiku-5-5` | needed |
 | Gemini | `gemini:gemini-3.5-flash-lite` | needed |
 
 Advice:
@@ -126,6 +129,26 @@ Advice:
 
 Two options help: `--effort` sets how hard the model thinks, and `--pace careful` shows each step and looks
 at the screen again after it.
+
+### Your Claude subscription
+
+Install [Claude Code](https://claude.com/claude-code), then sign in with your Claude account and pick the model:
+
+```powershell
+claude auth login
+```
+
+```powershell
+uv run slipstream model claude:haiku
+```
+
+- Slipstream starts the official `claude` program and never sees your sign-in. It ignores any API key while doing this.
+- Use counts towards the same limits as the rest of your Claude plan.
+- Claude can only write text here. It gets no tools and none of your Claude Code settings, memory or servers.
+- If Claude Code is signed in with an API key instead, Slipstream refuses, because that is billed separately. `claude auth
+  login` changes the sign-in for Claude Code everywhere on your computer, and `claude auth login --console` changes it back.
+- **This is for your own use on your own computer.** Anthropic does not allow products for other people to offer Claude
+  subscription sign-in without its approval. If you give Slipstream to others, remove this provider or ask Anthropic first.
 
 ### API keys
 
@@ -143,7 +166,7 @@ Slipstream never prints keys, logs them or writes them to a file.
 Every action passes a check just before it runs. The check is plain code. It does not ask a model, and it
 uses what the operating system says is under the action, not what the model claims.
 
-**It asks you first** before it sends, posts, pays, deletes, installs, accepts terms or signs out. It also asks
+**It asks you first** before it sends, posts, pays, deletes, installs, accepts terms, signs out or closes a window. It also asks
 before typing into a terminal, filling in bank or identity details, acting in a password manager, pressing a button that has no name,
 and clicking by sight where it cannot read what is under the pointer.
 
@@ -272,6 +295,7 @@ On every system:
 | Part | State |
 |---|---|
 | Ollama | Tested with real models |
+| Claude subscription | The real `claude` program was tested against a simulated service. Not yet with a real subscription |
 | OpenAI, Anthropic, Gemini, LM Studio, vLLM | Tested against a simulated server only, never the real service |
 | Speech recognition and the name | Tested with computer voices. By hand with one person and one headset, for the name only |
 | Choosing and opening a microphone | By hand on Windows with three real microphones. Two gave sound, one opened but stayed silent, and Slipstream warns about that |

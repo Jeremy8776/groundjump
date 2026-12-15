@@ -30,6 +30,7 @@ from .worker import Worker
 
 log = logging.getLogger("slipstream")
 _END = object()
+IDLE_TURNS = 3  # in a row. Enough for something slow to load
 WARM_SECONDS = 6.0  # how old an early look at the screen may be
 
 
@@ -94,9 +95,10 @@ class Engine:
             return
         await self.model.prepare()
         self.executor.coordinates = self.model.caps.coordinates
+        system = self._system(self.model)
+        await self.model.expect(system)
         if self.model.caps.paid:
             return
-        system = system_prompt(self.model.caps, self.commands.specs(), self.platform.caps.name)
         async with contextlib.aclosing(self.model.stream(Request(system, "The user said: wait", max_tokens=1))) as out:
             async for _ in out:
                 pass
@@ -238,6 +240,12 @@ class Engine:
                 return task.closing or "Done."
             steps, old = len(task.tried), snap.signature()
             snap = await self._settle(task, snap)
+            if steps == tried and snap.signature() == old:
+                task.idle += 1  # it only waited, looked or talked, and nothing happened
+                if task.idle > IDLE_TURNS:
+                    task.trouble("nothing has changed for a while. Do a step, or say why not and finish")
+            else:
+                task.idle = 0
             if steps > tried and snap.signature() == old:
                 task.note("after that, nothing in the list of elements changed")
 
@@ -334,6 +342,9 @@ class Engine:
         except Exception as exc:  # noqa: BLE001  (handed to the consumer, which raises it)
             queue.put_nowait(exc)
 
+    def _system(self, model: Model) -> str:
+        return system_prompt(model.caps, self.commands.specs(), self.platform.caps.name, self.platform.caps.notes)
+
     async def _request(self, task: Task, snap: Snapshot) -> Request:
         assert self.model
         caps, notes = self.model.caps, []
@@ -348,7 +359,7 @@ class Engine:
             notes.append("This window shows few elements, and you cannot see pictures. If you cannot go on, say so.")
         task.want_picture = False
         return Request(
-            system=system_prompt(caps, self.commands.specs(), self.platform.caps.name),
+            system=self._system(self.model),
             user=user_prompt(
                 goals=task.goals,
                 earlier=list(self._earlier),

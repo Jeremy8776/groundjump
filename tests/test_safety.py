@@ -3,7 +3,7 @@
 import pytest
 
 from slipstream.core.actions import Action
-from slipstream.core.elements import Element, Snapshot, Window
+from slipstream.core.elements import Element, Rect, Snapshot, Window
 from slipstream.core.safety import ALLOW, BLOCK, CONFIRM, Context, check
 
 B = frozenset({"click"})
@@ -43,6 +43,16 @@ def test_ok_takes_its_meaning_from_the_dialog():
     text = Element(2, "text", "Permanently delete 4 files?")
     assert press("OK", screen=[text]) == CONFIRM
     assert press("OK", screen=[Element(2, "text", "Saved")]) == ALLOW
+
+
+def test_closing_a_window_needs_a_yes_but_other_close_buttons_do_not():
+    def close_at(x, y):
+        target = Element(1, "button", "Close", actions=B, rect=Rect(x, y, 46, 32))
+        window = Window(1, "Letter", "mail", rect=Rect(0, 0, 800, 600))
+        return check(CLICK, Context(Snapshot(window, []), window, target)).level
+
+    assert close_at(754, 0) == CONFIRM
+    assert close_at(380, 500) == ALLOW and close_at(700, 300) == ALLOW
 
 
 def test_windows_security_prompts_are_never_answered():

@@ -1,4 +1,4 @@
-"""Command line: run, demo, bench, doctor, inspect, key, mic and voice-setup."""
+"""Command line: run, demo, bench, doctor, inspect, key, model, mic and voice-setup."""
 
 from __future__ import annotations
 
@@ -11,6 +11,7 @@ from pathlib import Path
 
 from . import secrets
 from .config import Config, ConfigError, load
+from .models import choice as model_choice
 from .models.base import ModelError
 from .platform.base import Platform, PlatformError
 from .voice.base import VoiceError
@@ -34,7 +35,7 @@ def main(argv: list[str] | None = None) -> int:
 
 def _parser() -> argparse.ArgumentParser:
     shared = argparse.ArgumentParser(add_help=False)
-    shared.add_argument("--model", help='"provider:model", for example ollama:gemma4 or anthropic:claude-haiku-5-5')
+    shared.add_argument("--model", help='"provider:model", for example ollama:gemma4 or claude:haiku')
     shared.add_argument("--base-url", help="address of an OpenAI-compatible server")
     shared.add_argument("--effort", help="how hard the model thinks, if it supports that")
     shared.add_argument("--pace", choices=["fast", "careful"], help="careful shows every step and pauses before it")
@@ -62,6 +63,9 @@ def _parser() -> argparse.ArgumentParser:
     key.add_argument("provider", choices=sorted(secrets.ENV_NAMES))
     key.add_argument("--delete", action="store_true")
     key.set_defaults(run=_key)
+    model = commands.add_parser("model", help="choose the model, for example your Claude subscription")
+    model.add_argument("choice", nargs="?", default="", help="a number, provider:model, or 'default'")
+    model.set_defaults(run=_model)
     mic = commands.add_parser("mic", help="choose the microphone")
     mic.add_argument("choice", nargs="*", help="a number, part of the name, 'default', or 'test'")
     mic.set_defaults(run=_mic)
@@ -73,7 +77,7 @@ def _parser() -> argparse.ArgumentParser:
 
 def _config(args: argparse.Namespace) -> Config:
     config = load(args.config)
-    config.model = args.model or config.model
+    config.model = args.model or model_choice.remembered() or config.model
     config.base_url = args.base_url or config.base_url
     config.effort = args.effort or config.effort
     config.pace = args.pace or config.pace
@@ -147,6 +151,35 @@ def _key(args: argparse.Namespace) -> int:
     secrets.store_key(args.provider, value)
     print(f"Stored the {args.provider} key in the OS credential store.")
     return 0
+
+
+def _model(args: argparse.Namespace) -> int:
+    found, choice = asyncio.run(model_choice.offers()), args.choice
+    if not choice:
+        print(model_choice.listing(found, model_choice.remembered()))
+        try:
+            choice = input("Number, or Enter to keep it: ").strip()
+        except EOFError:  # not started from a terminal
+            print()
+        if not choice:
+            return 0
+    spec = "" if choice.casefold() == "default" else model_choice.pick(choice, found)
+    if spec:
+        asyncio.run(_check_model(spec))
+    model_choice.remember(spec)
+    print(f"Model: {spec or 'the default'}")
+    return 0
+
+
+async def _check_model(spec: str) -> None:
+    """Is it installed and signed in? Asks the model nothing, so it costs nothing."""
+    from .models.registry import create_model
+
+    model = create_model(spec, base_url="http://localhost" if spec.startswith("custom") else "")
+    try:
+        await model.prepare()
+    finally:
+        await model.close()
 
 
 def _mic(args: argparse.Namespace) -> int:
