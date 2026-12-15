@@ -205,7 +205,7 @@ class LinuxPlatform(Platform):
         rect = self._bring_to_front().rect
         if rect is None or rect.area == 0:
             raise PlatformError("the window is not visible")
-        with mss.mss() as screen:
+        with mss.MSS() as screen:
             raw = screen.grab({"left": rect.x, "top": rect.y, "width": rect.w, "height": rect.h})
         return Shot(Image.frombytes("RGB", raw.size, raw.bgra, "raw", "BGRX"), rect)
 

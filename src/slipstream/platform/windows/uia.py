@@ -98,12 +98,15 @@ class Uia:
 
     def window_elements(self, hwnd: int, first_id: int, limit: int) -> tuple[list[Element], bool]:
         """Visible elements in reading order, and whether the list was cut short."""
-        try:
-            root = self.auto.ElementFromHandle(hwnd)
-            found = root.FindAllBuildCache(U.TreeScope_Descendants, self._wanted, self.cache)
-            count = found.Length
-        except _COM_ERRORS:
-            return [], False
+        for attempt in (1, 2):  # an app that was busy for a moment must not look empty
+            try:
+                root = self.auto.ElementFromHandle(hwnd)
+                found = root.FindAllBuildCache(U.TreeScope_Descendants, self._wanted, self.cache)
+                count = found.Length
+                break
+            except _COM_ERRORS:
+                if attempt == 2:
+                    return [], False
         elements: list[Element] = []
         last_name = ""
         for index in range(min(count, limit * 4)):

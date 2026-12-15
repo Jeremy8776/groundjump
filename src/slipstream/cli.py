@@ -12,12 +12,12 @@ from pathlib import Path
 from . import secrets
 from .config import Config, ConfigError, load
 from .models.base import ModelError
-from .platform.base import PlatformError
+from .platform.base import Platform, PlatformError
 
 
 def main(argv: list[str] | None = None) -> int:
-    for stream in (sys.stdout, sys.stdin):
-        stream.reconfigure(encoding="utf-8", errors="replace")  # type: ignore[union-attr]
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace", line_buffering=True)  # type: ignore[union-attr]
+    sys.stdin.reconfigure(encoding="utf-8", errors="replace")  # type: ignore[union-attr]
     logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(message)s")
     logging.getLogger("comtypes").setLevel(logging.ERROR)
     args = _parser().parse_args(argv)
@@ -79,19 +79,25 @@ def _config(args: argparse.Namespace) -> Config:
     return config
 
 
-def _run(args: argparse.Namespace) -> int:
+def _serve(args: argparse.Namespace, platform: Platform) -> int:
+    """The exit code only says how it went when there was a single --order."""
     from .app import App
+
+    worked = asyncio.run(App(_config(args), platform).run(args.order, interactive=not args.order))
+    return 0 if worked or not args.order else 1
+
+
+def _run(args: argparse.Namespace) -> int:
     from .platform.factory import create_platform
 
     platform = create_platform()
     platform.use_terminal_as_host()  # type: ignore[attr-defined]
     print("Slipstream")
-    return 0 if asyncio.run(App(_config(args), platform).run(args.order, interactive=not args.order)) else 1
+    return _serve(args, platform)
 
 
 def _demo(args: argparse.Namespace) -> int:
     _windows_only("The demo window")
-    from .app import App
     from .demo.window import DemoWindow
     from .platform.factory import create_platform
 
@@ -99,7 +105,7 @@ def _demo(args: argparse.Namespace) -> int:
     print('Try: "press new game then press centre", or "write Andrew an email with a haiku and send it"')
     with DemoWindow() as window:
         platform = create_platform(pin=window.hwnd)
-        return 0 if asyncio.run(App(_config(args), platform).run(args.order, interactive=not args.order)) else 1
+        return _serve(args, platform)
 
 
 def _bench(args: argparse.Namespace) -> int:

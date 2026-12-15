@@ -48,7 +48,7 @@ class Shot:
 class KeyBindings:
     talk: str = "f9"
     stop: str = "ctrl+alt+backspace"
-    command_bar: str = "ctrl+alt+space"
+    command_bar: str = "ctrl+alt+enter"
     approve: str = "ctrl+alt+y"
     deny: str = "ctrl+alt+n"
 
