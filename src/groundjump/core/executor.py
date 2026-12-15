@@ -13,7 +13,7 @@ from dataclasses import replace
 
 from ..commands.base import CommandError, CommandRegistry
 from ..platform.base import Platform, PlatformError
-from . import aim, safety
+from . import aim, reflex, safety
 from .actions import PASSIVE, Action
 from .cancel import Cancelled
 from .drawing import within
@@ -120,6 +120,8 @@ class Executor(OnScreen, Switching):
     async def _active(self, task: Task, action: Action, snap: Snapshot) -> Outcome:
         if action.do == "call":
             return await self._call(task, action, snap)
+        if action.do == "repeat":
+            return await reflex.repeat(self, task, action, snap)
         if action.do in {"open", "browse", "window", "focus_window"}:
             return await self._switch(task, action, snap)
         if action.do == "paint" and not await self._right_surface(task, action, APP, snap):

@@ -1,0 +1,234 @@
+"""Reflexes: many presses from one action, each one read, checked and seen to work."""
+
+import threading
+import time
+
+import pytest
+from helpers import Rig
+
+from groundjump.core import reflex
+from groundjump.core.actions import Action, ActionError, parse_action
+from groundjump.core.elements import Element, Snapshot, Window
+from groundjump.core.latency import Trace
+from groundjump.core.task import Outcome, Task
+from groundjump.platform.mock import MockPlatform, button
+
+
+@pytest.fixture(autouse=True)
+def short_patience(monkeypatch):
+    monkeypatch.setattr(reflex, "QUIET_S", 0.15)
+
+
+def wizard(pages: int = 4, platform: MockPlatform | None = None) -> MockPlatform:
+    """Next goes to the next page, and on the last page it says Finish."""
+    p = platform or MockPlatform([])
+    p.window = Window(1, "Setup", "setup", rect=p.window.rect)
+    for element in (Element(0, "text", "Page 1"), button("Back"), button("Next"), button("Cancel")):
+        p.add(element)
+    page = [1]
+
+    def next_page() -> None:
+        page[0] += 1
+        p.change(f"Page {page[0] - 1}", name=f"Page {page[0]}")
+        if page[0] == pages:
+            p.change("Next", name="Finish")
+
+    p.on_click["Next"] = next_page
+    return p
+
+
+async def run(platform: MockPlatform, action: Action, answers=None, task=None):
+    async with Rig(platform=platform) as rig:
+        executor = rig.engine.executor
+        asked: list[str] = []
+
+        async def ask(kind: str, text: str):
+            asked.append(text)
+            return answers.pop(0) if answers else True
+
+        executor.ask = ask
+        task = task or Task(Trace())
+        outcome = await executor.perform(task, action, platform.snapshot())
+        return outcome, task, asked
+
+
+def repeat(**fields) -> Action:
+    """As a model writes it."""
+    return parse_action({"do": "repeat", **fields})
+
+
+def presses(platform: MockPlatform, name: str) -> int:
+    return platform.done.count(f"click {name}")
+
+
+# ------------------------------------------------------------------ the words
+
+
+def test_a_repeat_is_parsed_and_shown_back_without_its_defaults():
+    plain = parse_action({"do": "repeat", "name": "Next", "until": "Finish"})
+    assert plain == Action("repeat", name="Next", until="Finish", times=0)
+    assert plain.short() == '{"do": "repeat", "name": "Next", "until": "Finish"}'
+    assert parse_action({"do": "repeat", "name": "+", "times": 5}).times == 5
+    with pytest.raises(ActionError):
+        parse_action({"do": "repeat", "name": " "})
+
+
+# ------------------------------------------------------------------ the loop
+
+
+async def test_next_is_pressed_until_finish_shows():
+    platform = wizard(pages=4)
+    outcome, task, _ = await run(platform, repeat(name="Next", until="Finish"))
+    assert outcome is Outcome.LOOK and presses(platform, "Next") == 3 and task.troubles == 0
+    assert '3 times, then stopped: "Finish" is showing. Now: window "Setup"' in task.history[-1]
+    assert 'button "Finish"' in task.history[-1]
+
+
+async def test_a_count_is_pressed_even_when_nothing_seems_to_change():
+    platform = MockPlatform([button("+"), Element(0, "text", "Total")])
+    outcome, task, _ = await run(platform, repeat(name="plus", times=5))
+    assert presses(platform, "+") == 5 and task.troubles == 0, task.history
+
+
+async def test_without_a_count_a_press_that_does_nothing_is_not_repeated():
+    platform = MockPlatform([button("Next")])
+    outcome, task, _ = await run(platform, repeat(name="Next", until="Finish"))
+    assert presses(platform, "Next") == 1 and task.troubles == 1
+    assert "changed nothing" in task.history[-1]
+
+
+async def test_a_near_tie_hands_back_to_the_model():
+    platform = MockPlatform([button("Next page"), button("Next step")])
+    outcome, task, _ = await run(platform, repeat(name="next", until="Finish"))
+    assert platform.done == [] and task.troubles == 1 and "more than one" in task.history[-1]
+
+
+async def test_a_risky_button_asks_every_time():
+    platform = MockPlatform([Element(0, "text", "3 left"), button("Delete")])
+    left = [3]
+
+    def delete() -> None:
+        left[0] -= 1
+        platform.change(f"{left[0] + 1} left", name=f"{left[0]} left" if left[0] else "Empty")
+
+    platform.on_click["Delete"] = delete
+    outcome, task, asked = await run(platform, repeat(name="Delete", until="Empty"))
+    assert presses(platform, "Delete") == 3 and len(asked) == 3 and outcome is Outcome.LOOK
+
+
+async def test_no_ends_it_at_once():
+    platform = wizard()
+    platform.change("Next", name="Delete")
+    platform.on_click["Delete"] = platform.on_click.pop("Next")
+    outcome, task, asked = await run(platform, repeat(name="Delete", until="Finish"), answers=[True, False])
+    assert outcome is Outcome.DENIED and presses(platform, "Delete") == 1 and len(asked) == 2
+
+
+async def test_blocked_ends_it():
+    platform = wizard()
+    platform.window = Window(1, "User Account Control", "consent", rect=platform.window.rect)
+    outcome, task, _ = await run(platform, repeat(name="Next", until="Finish"))
+    assert platform.done == [] and "blocked for safety" in task.history[-1]
+
+
+async def test_another_window_in_front_ends_it():
+    platform = wizard()
+    then = platform.on_click["Next"]
+
+    def and_a_popup() -> None:
+        then()
+        platform.window = Window(2, "Update available", "updater")
+
+    platform.on_click["Next"] = and_a_popup
+    outcome, task, _ = await run(platform, repeat(name="Next", until="Finish"))
+    assert presses(platform, "Next") == 1 and "different window" in task.history[-1]
+
+
+async def test_stop_is_seen_between_presses():
+    platform = wizard(pages=20)
+    task = Task(Trace())
+    then = platform.on_click["Next"]
+
+    def and_stop() -> None:
+        then()
+        if presses(platform, "Next") == 2:
+            task.action_token.cancel()
+
+    platform.on_click["Next"] = and_stop
+    outcome, task, _ = await run(platform, repeat(name="Next", until="Finish"), task=task)
+    assert presses(platform, "Next") == 2 and "interrupted" in task.history[-1]
+
+
+async def test_targets_are_pressed_as_they_appear_until_none_comes():
+    platform = MockPlatform([Element(0, "text", "Score")])
+    shown = [0]
+
+    def appear() -> None:
+        shown[0] += 1
+        platform.add(button("Target"))
+
+    def hit() -> None:
+        platform.elements = [e for e in platform.elements if e.name != "Target"]
+        if shown[0] < 3:
+            threading.Timer(0.03, appear).start()
+
+    appear()
+    platform.on_click["Target"] = hit
+    outcome, task, _ = await run(platform, repeat(name="Target"))
+    assert presses(platform, "Target") == 3 and task.troubles == 0 and "nothing called" in task.history[-1]
+
+
+async def test_the_limit_is_kept():
+    platform = wizard(pages=99)
+    outcome, task, _ = await run(platform, repeat(name="Next", until="Finish", times=4))
+    assert presses(platform, "Next") == 4 and task.troubles == 1  # Finish never came
+
+
+# ------------------------------------------------------------------ speed
+
+
+class Slow(MockPlatform):
+    """A mock whose snapshot takes as long as a real one."""
+
+    def __init__(self, seconds: float) -> None:
+        super().__init__([])
+        self.seconds = seconds
+
+    def snapshot(self) -> Snapshot:
+        time.sleep(self.seconds)
+        return super().snapshot()
+
+
+@pytest.mark.parametrize(("snapshot_s", "at_least"), [(0.100, 300), (0.005, 1500)])
+async def test_presses_per_minute(snapshot_s, at_least):
+    platform = wizard(pages=21, platform=Slow(snapshot_s))
+    started = time.perf_counter()
+    await run(platform, repeat(name="Next", until="Finish"))
+    rate = presses(platform, "Next") / (time.perf_counter() - started) * 60
+    print(f"\nsnapshot {snapshot_s * 1000:.0f} ms: {rate:.0f} presses per minute")
+    assert presses(platform, "Next") == 20 and rate >= at_least
+
+
+async def test_a_target_that_never_reads_the_same_twice_is_given_up():
+    class Fickle(MockPlatform):
+        def refresh(self, element):
+            return None
+
+    platform = wizard(platform=Fickle([]))
+    outcome, task, _ = await run(platform, repeat(name="Next", until="Finish"))
+    assert platform.done == [] and "kept changing" in task.history[-1]
+
+
+# ------------------------------------------------------------------ in the engine
+
+
+async def test_a_model_hands_over_a_reflex_and_reads_how_it_went():
+    replies = [
+        '{"do":"repeat","name":"Next","until":"Finish"}\n{"do":"click","id":99}',
+        '{"do":"click","ids":[3]}\n{"do":"done"}',
+    ]
+    async with Rig(replies, platform=wizard(pages=3)) as rig:
+        assert (await rig.order("get to the end of the setup"))["ok"]
+        assert rig.done == ["click Next", "click Next", "click Finish"]
+        assert '2 times, then stopped: "Finish" is showing' in rig.model.requests[1].user
+        assert '"repeat"' in rig.model.requests[0].system and '"ids"' in rig.model.requests[0].system
