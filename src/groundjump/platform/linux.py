@@ -1,289 +1,383 @@
-"""Linux backend: AT-SPI for the element tree, xdotool for input (X11).
+"""Linux backend: AT-SPI over D-Bus for the elements, python-xlib (XTEST and EWMH) for input and windows.
 
-UNTESTED: written without a Linux desktop to run it on. On Wayland, reading and pressing
-elements through AT-SPI should work, but typing, scrolling and clicks by position will not.
-Needs the system packages python3-gi, gir1.2-atspi-2.0 and xdotool, and a virtual environment
-that can see system packages.
+Tested on X11 only, under Xvfb with Openbox and GTK 3 (tests/test_linux.py). Needs the system package
+python3-gi in a virtual environment that can see system packages, and at-spi2-core.
+
+Which window is the target? The one in front, unless that is Groundjump itself or the terminal it was
+started from, in which case the next app window behind it.
+
+On Wayland an app cannot see other windows or send input to them, so there Groundjump only reads elements,
+presses them and fills in fields through AT-SPI. The window it works in is the one AT-SPI calls active.
 """
 
 from __future__ import annotations
 
 import os
-import shutil
-import subprocess
 import time
 from typing import Any
 
 from ..core.cancel import CancelToken
 from ..core.elements import Element, Rect, Snapshot, Window
 from ..core.matching import normalise, score
-from .base import Hotkeys, Platform, PlatformCaps, PlatformError, Shot
+from ..core.screens import Screen
+from .base import Hotkeys, KeyBindings, KeyHandlers, Platform, PlatformCaps, PlatformError, Shot
+from .linux_bus import ACCESSIBLE, ACTIVE, DEFUNCT, SHOWING, Bus, Ref, has
+from .linux_events import Watcher
+from .linux_tree import Tree
+from .linux_x11 import X11
 
-ROLES = {
-    "push button": "button", "button": "button", "toggle button": "button", "check box": "checkbox",
-    "radio button": "radiobutton", "entry": "edit", "password text": "edit", "text": "document",
-    "document text": "document", "combo box": "combobox", "link": "link", "menu item": "menuitem", "menu": "menuitem",
-    "check menu item": "menuitem", "list item": "listitem", "tree item": "treeitem", "page tab": "tab",
-    "table cell": "dataitem", "label": "text", "static": "text", "heading": "text", "paragraph": "text",
-    "image": "image", "icon": "image", "slider": "slider", "spin button": "spinner",
-}  # fmt: skip
-XKEYS = {
-    "enter": "Return", "return": "Return", "esc": "Escape", "escape": "Escape", "tab": "Tab", "space": "space",
-    "backspace": "BackSpace", "delete": "Delete", "home": "Home", "end": "End", "pageup": "Prior", "pagedown": "Next",
-    "up": "Up", "down": "Down", "left": "Left", "right": "Right", "win": "super", "cmd": "super", "control": "ctrl",
-    **{f"f{n}": f"F{n}" for n in range(1, 13)},
-}  # fmt: skip
 SHORTCUTS = {
     "undo": "ctrl+z", "redo": "ctrl+shift+z", "copy": "ctrl+c", "paste": "ctrl+v", "select_all": "ctrl+a",
     "save": "ctrl+s", "back": "alt+left", "new_tab": "ctrl+t", "next_tab": "ctrl+tab",
 }  # fmt: skip
-SCROLL_BUTTONS = {"up": "4", "top": "4", "down": "5", "bottom": "5", "left": "6", "right": "7"}
-MAX_ELEMENTS, MAX_VISITS = 250, 3000
+AHEAD = 32  # characters typed that the app has not taken in yet
+WAYLAND_NOTE = (
+    "On this Wayland desktop you can only press elements and fill in fields. Typing, keys, scrolling, clicking "
+    'at a place and switching windows are impossible: if the order needs them, say so in "done".'
+)
+
+
+def on_wayland() -> bool:
+    return os.environ.get("XDG_SESSION_TYPE") == "wayland" or bool(os.environ.get("WAYLAND_DISPLAY"))
 
 
 class LinuxPlatform(Platform):
     def __init__(self) -> None:
-        super().__init__(PlatformCaps("Linux", tested=False), SHORTCUTS)
+        self.wayland = on_wayland()
+        caps = PlatformCaps("Linux, Wayland" if self.wayland else "Linux", tested=not self.wayland,
+                            notes=WAYLAND_NOTE if self.wayland else "")  # fmt: skip
+        super().__init__(caps, SHORTCUTS)
         self.own_pids = {os.getpid()}
-        self.host_pid = 0
+        self.host = 0  # the X window of the terminal Groundjump was started from
+        self.x: X11 | None = None
+        self._frames: dict[int, Ref] = {}  # X window -> its AT-SPI frame, checked before each use
+        self._app = ""  # bus name of the target window's app, for `watch`
         self._esc_until = 0.0
 
     def start(self) -> None:
-        try:
-            import gi
+        self.bus = Bus()
+        self.tree = Tree(self.bus)
+        if not self.wayland and self.x is None:
+            self.x = X11()
+        self.watcher = Watcher(self.bus)
+        self.watcher.start()
 
-            gi.require_version("Atspi", "2.0")
-            from gi.repository import Atspi
-        except (ImportError, ValueError) as exc:
-            raise PlatformError("install python3-gi and gir1.2-atspi-2.0, and use system site packages") from exc
-        self.atspi = Atspi
-        Atspi.init()
-        Atspi.set_timeout(2000, 5000)
+    def close(self) -> None:
+        self.watcher.close()
+        self.bus.close()
+        if self.x:
+            self.x.display.close()
+            self.x = None
 
     def use_terminal_as_host(self) -> None:
-        self.host_pid = self._front_pid()
+        """Call at startup, while the terminal the user typed the command in is still in front."""
+        if not self.wayland:
+            try:
+                self.x = self.x or X11()
+                self.host = self.x.active()
+            except PlatformError:
+                pass  # start() says what is wrong
 
     def hotkeys(self) -> Hotkeys:
+        if self.wayland:
+            return _NoKeysOnWayland()
         from .pynput_hotkeys import PynputHotkeys
 
         return PynputHotkeys(lambda: time.monotonic() < self._esc_until)
 
-    def _xdo(self, *arguments: str) -> str:
-        if not shutil.which("xdotool"):
-            raise PlatformError("install xdotool so I can type and click")
-        done = subprocess.run(["xdotool", *arguments], capture_output=True, text=True, timeout=10, check=False)
-        if done.returncode != 0:
-            raise PlatformError(f"xdotool failed: {done.stderr.strip()[:120]}")
-        return done.stdout.strip()
+    def pointer(self) -> tuple[int, int, int] | None:
+        return self.x.pointer() if self.x else None
 
-    def _front_pid(self) -> int:
-        try:
-            return int(self._xdo("getactivewindow", "getwindowpid") or 0)
-        except (PlatformError, ValueError):
-            return 0
+    def _need_x(self, what: str) -> X11:
+        if self.x is None:
+            raise PlatformError(f"on Wayland I cannot {what}. I can only press elements and fill in fields")
+        return self.x
 
     # -------------------------------------------------------------- windows
 
-    def _frames(self) -> list[tuple[Window, Any, bool]]:
-        """(window, handle, is in front) for every visible app window."""
-        desktop, found = self.atspi.get_desktop(0), []
-        for i in range(desktop.get_child_count()):
-            app = desktop.get_child_at_index(i)
-            if app is None or app.get_process_id() in self.own_pids | {self.host_pid}:
+    def _is_ours(self, wid: int) -> bool:
+        return wid == self.host or self._need_x("see windows").pid(wid) in self.own_pids
+
+    def _describe(self, wid: int) -> Window:
+        x = self._need_x("see windows")
+        pid = x.pid(wid)
+        try:
+            with open(f"/proc/{pid}/comm", encoding="utf-8") as file:
+                app = file.read().strip().casefold()
+        except OSError:
+            app = ""
+        return Window(wid, x.title(wid), app, pid, x.frame(wid))
+
+    def _target_id(self) -> int:
+        x = self._need_x("see windows")
+        front = x.active()
+        if front and not self._is_ours(front) and x.is_app_window(front):
+            return front
+        return next((w for w in x.stacking() if x.is_app_window(w) and not self._is_ours(w)), 0)
+
+    def _target(self) -> tuple[Window | None, Ref | None]:
+        if self.x is None:
+            return self._wayland_target()
+        wid = self._target_id()
+        if not wid:
+            return None, None
+        window = self._describe(wid)
+        return window, self._frame(window)
+
+    def _frame(self, window: Window) -> Ref | None:
+        """The AT-SPI frame of an X window: same process, same title. None for apps without accessibility."""
+        known = self._frames.get(window.id)
+        if known and self._frame_matches(known, window.title):
+            return known
+        apps = self.bus.apps()
+        pids = self.bus.pids(apps)
+        mine = [app for app in apps if pids[app.bus] == window.pid]
+        frames = [frame for app in mine or apps for frame in self._children(app)]  # a sandbox may hide the real pid
+        read = self._names_and_states(frames)
+        showing = [(ref, name, states) for ref, (name, states) in zip(frames, read, strict=True) if states and has(states, SHOWING)]
+        titled = [ref for ref, name, _ in showing if name == window.title]
+        best = titled[0] if titled and (mine or len(titled) == 1) else None  # by title alone only when that is clear
+        if best is None and len(mine) == 1:
+            best = next((ref for ref, _, states in showing if has(states, ACTIVE)), None)
+        if best:
+            self._frames[window.id] = best
+        return best
+
+    def _children(self, ref: Ref) -> list[Ref]:
+        try:
+            return self.bus.children(ref)
+        except self.bus.GLib.Error:
+            return []
+
+    def _names_and_states(self, refs: list[Ref]) -> list[tuple[str, list[int]]]:
+        asked = [(ref, "org.freedesktop.DBus.Properties", "Get", self.bus.variant("(ss)", (ACCESSIBLE, "Name"))) for ref in refs]
+        asked += [(ref, ACCESSIBLE, "GetState", None) for ref in refs]
+        replies = self.bus.many(asked)
+        names, states = replies[: len(refs)], replies[len(refs) :]
+        return [
+            (str(n[0]) if isinstance(n, tuple) else "", s[0] if isinstance(s, tuple) else [])
+            for n, s in zip(names, states, strict=True)
+        ]
+
+    def _frame_matches(self, ref: Ref, title: str) -> bool:
+        name, states = self._names_and_states([ref])[0]
+        return bool(states) and not has(states, DEFUNCT) and has(states, SHOWING) and name == title
+
+    def _wayland_target(self) -> tuple[Window | None, Ref | None]:
+        """The frame that AT-SPI calls active, in an app that is not Groundjump."""
+        apps = self.bus.apps()
+        pids = self.bus.pids(apps)
+        for app in apps:
+            if pids[app.bus] in self.own_pids:
                 continue
-            for j in range(app.get_child_count()):
-                frame = app.get_child_at_index(j)
-                if frame is None:
-                    continue
-                states = frame.get_state_set()
-                if not states.contains(self.atspi.StateType.SHOWING):
-                    continue
-                pid, name = app.get_process_id(), (app.get_name() or "").casefold()
-                window = Window(hash((pid, j)), frame.get_name() or name, name, pid, self._rect(frame))
-                found.append((window, frame, states.contains(self.atspi.StateType.ACTIVE)))
-        return sorted(found, key=lambda item: not item[2])
+            frames = self._children(app)
+            for ref, (name, states) in zip(frames, self._names_and_states(frames), strict=True):
+                if states and has(states, ACTIVE) and has(states, SHOWING):
+                    app_name = self._names_and_states([app])[0][0].casefold()
+                    return Window(hash(ref) & 0x7FFFFFFF, name, app_name, pids[app.bus]), ref
+        return None, None
+
+    def _windows(self) -> list[Window]:
+        if self.x is None:
+            return []
+        x = self.x
+        shown = [w for w in x.stacking() if x.is_app_window(w, minimised=True) and not self._is_ours(w)]
+        return [self._describe(w) for w in shown[:20]]
 
     def current_window(self) -> Window | None:
-        frames = self._frames()
-        return frames[0][0] if frames else None
+        return self._target()[0]
 
-    def _bring_to_front(self) -> Window:
-        window = self.current_window()
-        if not window:
+    def _bring_to_front(self) -> tuple[Window, Ref | None]:
+        window, frame = self._target()
+        if window is None:
             raise PlatformError("there is no window to act on")
-        if self._front_pid() != window.pid:
-            self.focus_window(window)
-        return window
+        if self.x and self.x.active() != window.id and not self.x.activate(window.id):
+            raise PlatformError("the desktop did not let me bring that window to the front")
+        return window, frame
+
+    def _guard(self, window: Window):
+        x = self._need_x("type or click")
+
+        def check() -> None:
+            if x.has_keyboard(window.id):
+                return
+            front = x.active()  # a dialog of the same app may take the keys
+            if front == window.id or x.pid(front) != window.pid or not x.has_keyboard(front):
+                raise PlatformError("another window came to the front, so I stopped")
+
+        return check
 
     def focus_window(self, window: Window) -> None:
-        self._xdo("search", "--onlyvisible", "--pid", str(window.pid), "windowactivate", "--sync")
-        if self._front_pid() != window.pid:
-            raise PlatformError("the desktop did not let me bring that window to the front")
+        if not self._need_x("switch windows").activate(window.id):
+            raise PlatformError("the desktop did not let me switch to that window")
+
+    def arrange_window(self, window: Window, place: str, screen: Screen | None = None) -> None:
+        from .linux_layout import arrange
+
+        arrange(self._need_x("move windows"), window.id, place, screen)
+
+    def screens(self) -> list[Screen]:
+        from .linux_layout import screens
+
+        return screens(self.x) if self.x else []
 
     # -------------------------------------------------------------- looking
 
     def snapshot(self) -> Snapshot:
-        frames = self._frames()
-        windows = [f[0] for f in frames[:20]]
-        if not frames:
-            return Snapshot(None, [], windows)
-        window, root, _ = frames[0]
-        elements: list[Element] = []
-        stack, visits = [root], 0
-        while stack and len(elements) < MAX_ELEMENTS and visits < MAX_VISITS:
-            visits += 1
-            handle = stack.pop()
-            element = self._read(handle, len(elements) + 1)
-            if element is None:
-                continue
-            if element.actions or (element.role == "text" and element.name):
-                elements.append(element)
-            children = [handle.get_child_at_index(i) for i in range(min(handle.get_child_count(), 500))]
-            stack.extend(c for c in reversed(children) if c is not None)
-        return Snapshot(window, elements, windows, truncated=bool(stack))
-
-    def _rect(self, handle: Any) -> Rect | None:
-        component = handle.get_component_iface()
-        if component is None:
-            return None
-        box = component.get_extents(self.atspi.CoordType.SCREEN)
-        return Rect(box.x, box.y, box.width, box.height)
-
-    def _read(self, handle: Any, element_id: int) -> Element | None:
-        kinds = self.atspi.StateType
-        try:
-            handle.clear_cache_single()
-            states = handle.get_state_set()
-            if states.contains(kinds.DEFUNCT) or not states.contains(kinds.SHOWING):
-                return None
-            raw_role = handle.get_role_name()
-            role, password = ROLES.get(raw_role, "custom"), raw_role == "password text"
-            action, editable = handle.get_action_iface(), handle.get_editable_text_iface()
-            text = handle.get_text_iface()
-            actions = {"click"} if action and action.get_n_actions() > 0 else set()
-            actions |= {"set"} if editable and states.contains(kinds.EDITABLE) else set()
-            value = "" if password or text is None else text.get_text(0, min(text.get_character_count(), 500))
-            checkable = states.contains(kinds.CHECKABLE) or role in {"checkbox", "radiobutton"}
-            return Element(
-                id=element_id,
-                role=role,
-                name=" ".join((handle.get_name() or "").split()),
-                value=value if "set" in actions else "",
-                enabled=states.contains(kinds.SENSITIVE),
-                focused=states.contains(kinds.FOCUSED),
-                password=password,
-                checked=states.contains(kinds.CHECKED) if checkable else None,
-                selected=states.contains(kinds.SELECTED),
-                rect=self._rect(handle),
-                actions=frozenset(actions),
-                hint=handle.get_description() or "",
-                handle=handle,
-            )
-        except Exception:  # noqa: BLE001  (GLib.Error: the app or the element has gone)
-            return None
+        window, frame = self._target()
+        windows, screens = self._windows(), self.screens()
+        if window is None or frame is None:
+            return Snapshot(window, [], windows, screens=screens)
+        self._app = frame.bus
+        elements, cut = self.tree.elements(frame, window.rect)
+        return Snapshot(window, elements, windows, cut, screens)
 
     def refresh(self, element: Element) -> Element | None:
-        return self._read(element.handle, element.id)
+        return self.tree.refresh(element)
 
     def focused(self) -> Element | None:
-        self._bring_to_front()
-        return self.snapshot().focused
+        _, frame = self._bring_to_front()
+        return self.tree.focused(frame) if frame else None
 
     def element_at(self, x: int, y: int) -> Element | None:
-        self._bring_to_front()
-        hits = [e for e in self.snapshot().elements if e.rect and e.rect.contains(Rect(x, y, 1, 1))]
-        return min(hits, key=lambda e: e.rect.area) if hits else None
+        _, frame = self._bring_to_front()
+        return self.tree.at(frame, x, y) if frame else None
 
     def read_text(self, element: Element) -> str:
-        text = None if element.password else element.handle.get_text_iface()
-        return text.get_text(0, min(text.get_character_count(), 20_000)) if text else element.name
+        return self.tree.text(element)
 
     def capture(self) -> Shot:
         import mss
         from PIL import Image
 
-        rect = self._bring_to_front().rect
+        self._need_x("take pictures of windows")
+        rect = self._bring_to_front()[0].rect
         if rect is None or rect.area == 0:
             raise PlatformError("the window is not visible")
-        with mss.MSS() as screen:
+        with mss.MSS() as screen, self.without_overlay():
             raw = screen.grab({"left": rect.x, "top": rect.y, "width": rect.w, "height": rect.h})
         return Shot(Image.frombytes("RGB", raw.size, raw.bgra, "raw", "BGRX"), rect)
+
+    # -------------------------------------------------- waiting for the screen
+
+    def watch(self) -> None:
+        self.watcher.watch(self._app)
+
+    def changed(self, seconds: float, cancel: CancelToken) -> bool | None:
+        return self.watcher.changed(seconds, cancel)
 
     # --------------------------------------------------------------- acting
 
     def click(self, element: Element, how: str, cancel: CancelToken) -> None:
         cancel.check()
-        if how == "left" and "set" in element.actions and element.handle.get_component_iface().grab_focus():
+        if how == "left" and "set" in element.actions and self.tree.focus(element):
+            return  # pressing a field would be Enter in it
+        if how == "left" and "set" not in element.actions and self.tree.press(element):
             return
-        if how == "left" and "click" in element.actions and element.handle.get_action_iface().do_action(0):
-            return
-        if element.rect is None:
+        window, _ = self._bring_to_front()
+        guard = self._guard(window)
+        fresh = self.tree.refresh(element)  # the window may have moved when it came forward
+        if fresh is None or fresh.rect is None:
             raise PlatformError("that element is not visible")
-        self.click_at(*element.rect.center, how, cancel)
+        self._need_x("click").click(*fresh.rect.center, how, cancel, guard)
 
     def set_text(self, element: Element, text: str, cancel: CancelToken) -> None:
         cancel.check()
-        element.handle.get_component_iface().grab_focus()
-        editable = element.handle.get_editable_text_iface()
-        if editable and editable.set_text_contents(text):
+        self.tree.focus(element)
+        if self.tree.set_text(element, text):
             return
-        self.press("ctrl+a", 1, cancel)
-        self.type_text(text, cancel)
-
-    def _guard(self, pid: int, cancel: CancelToken) -> None:
-        cancel.check()
-        if self._front_pid() != pid:
-            raise PlatformError("another window came to the front, so I stopped")
+        guard = self._guard(self._bring_to_front()[0])
+        self.tree.focus(element)
+        self._need_x("type").chord("ctrl+a", 1, cancel, guard)
+        if text:
+            self._type(text, cancel, guard, element.handle.bus)
+        else:
+            self._need_x("type").chord("delete", 1, cancel, guard)
 
     def type_text(self, text: str, cancel: CancelToken) -> None:
-        pid = self._bring_to_front().pid
-        for index, line in enumerate(text.split("\n")):
-            if index:
-                self.press("shift+enter", 1, cancel)
-            for start in range(0, len(line), 20):
-                self._guard(pid, cancel)
-                self._xdo("type", "--clearmodifiers", "--delay", "2", "--", line[start : start + 20])
+        window, frame = self._bring_to_front()
+        if not self._type(text, cancel, self._guard(window), frame.bus if frame else "") and frame:
+            self._wait_until_typed(frame, text, cancel)
+
+    def _type(self, text: str, cancel: CancelToken, guard: Any, app: str) -> bool:
+        """Keys must not outrun the app, or it goes on typing long after a stop. So while the app reports the
+        text it takes in, at most AHEAD characters are on their way; an app that reports nothing gets a fixed
+        pace. True when the app reported taking in all of it."""
+        x = self._need_x("type")
+        plain = "".join(c for c in text.replace("\r\n", "\n") if c >= " " or c in "\n\t")
+        start, reported = self.watcher.count_typing(app) if app else 0, bool(app)
+
+        def pace(sent: int) -> None:
+            nonlocal reported
+            if reported:
+                reported = self.watcher.keep_pace(start + sent - AHEAD, cancel, 0.5)
+            else:
+                cancel.sleep(0.004)
+
+        x.type_text(plain, cancel, guard, lambda: x.chord("shift+Return", 1, cancel, guard), pace)
+        typed = sum(1 for c in plain if c != "\n")
+        return reported and self.watcher.keep_pace(start + typed, cancel, 0.6)
+
+    def _wait_until_typed(self, frame: Ref, text: str, cancel: CancelToken) -> None:
+        """Keys wait in a queue. Without this, a following "press Send" through AT-SPI could overtake them."""
+        ending = "".join(text.split())[-12:]
+        deadline = time.monotonic() + 0.6
+        while time.monotonic() < deadline:
+            found = self.tree.focused(frame)
+            if not found or "set" not in found.actions or found.password:
+                cancel.sleep(0.05)
+                return
+            if ending in "".join(self.tree.text(found).split()):
+                return
+            cancel.sleep(0.01)
 
     def press(self, keys: str, times: int, cancel: CancelToken) -> None:
-        pid = self._bring_to_front().pid
-        chord = "+".join(XKEYS.get(k, k) for k in keys.casefold().replace(" ", "").split("+"))
-        if chord == "Escape":
+        x = self._need_x("press keys")
+        guard = self._guard(self._bring_to_front()[0])
+        if keys.casefold().replace(" ", "") in {"esc", "escape"}:
             self._esc_until = time.monotonic() + 0.3
-        for _ in range(times):
-            self._guard(pid, cancel)
-            self._xdo("key", "--clearmodifiers", chord)
+        x.chord(keys, times, cancel, guard)
+        cancel.sleep(0.03)  # let the app take the key before anything else happens
 
     def scroll(self, direction: str, amount: int, element: Element | None, cancel: CancelToken) -> None:
-        window = self._bring_to_front()
-        if rect := (element.rect if element else None) or window.rect:
-            self._xdo("mousemove", str(rect.center[0]), str(rect.center[1]))
-        for _ in range(60 if direction in {"top", "bottom"} else amount):
-            self._guard(window.pid, cancel)
-            self._xdo("click", SCROLL_BUTTONS[direction])
+        x = self._need_x("scroll")
+        window, _ = self._bring_to_front()
+        rect: Rect | None = (element.rect if element else None) or window.rect
+        if rect is None:
+            raise PlatformError("there is nothing visible to scroll")
+        x.wheel(*rect.center, direction, amount, cancel, self._guard(window))
 
     def click_at(self, x: int, y: int, how: str, cancel: CancelToken) -> None:
-        self._guard(self._bring_to_front().pid, cancel)
-        button, repeat = ("3" if how == "right" else "1"), ("2" if how == "double" else "1")
-        self._xdo("mousemove", str(x), str(y), "click", "--repeat", repeat, "--delay", "60", button)
+        self._need_x("click at a place").click(x, y, how, cancel, self._guard(self._bring_to_front()[0]))
 
     def drag(self, x: int, y: int, to_x: int, to_y: int, cancel: CancelToken) -> None:
-        self._guard(self._bring_to_front().pid, cancel)
-        self._xdo("mousemove", str(x), str(y), "mousedown", "1")
-        try:
-            cancel.sleep(0.05)
-            self._xdo("mousemove", str(to_x), str(to_y))
-            cancel.sleep(0.05)
-        finally:
-            self._xdo("mouseup", "1")
+        self._need_x("drag").drag(x, y, to_x, to_y, cancel, self._guard(self._bring_to_front()[0]))
 
     # ----------------------------------------------------------------- apps
 
-    def open_app(self, name: str) -> None:
+    def _apps(self) -> dict[str, Any]:
         from gi.repository import Gio
 
-        apps = {normalise(a.get_display_name()): a for a in Gio.AppInfo.get_all() if a.should_show()}
+        return {normalise(a.get_display_name()): a for a in Gio.AppInfo.get_all() if a.should_show()}
+
+    def has_app(self, name: str) -> bool:
         wanted = normalise(name)
+        return any(score(wanted, known) >= 0.8 for known in self._apps())
+
+    def open_app(self, name: str) -> None:
+        apps, wanted = self._apps(), normalise(name)
         best = max(apps, key=lambda known: score(wanted, known), default="")
         if score(wanted, best) < 0.8:
             raise PlatformError(f"there is no installed app called {name}")
         apps[best].launch([], None)
+
+
+class _NoKeysOnWayland(Hotkeys):
+    """Wayland gives no app the keys pressed in other apps, so the stop key could not work. The contract says
+    to refuse then. shortcut: no Wayland keys, until the GlobalShortcuts portal of xdg-desktop-portal is used."""
+
+    def start(self, bindings: KeyBindings, handlers: KeyHandlers) -> list[str]:
+        raise PlatformError("on Wayland I cannot see the stop key in other apps, so I will not start. Log in with X11")
+
+    def close(self) -> None:
+        pass

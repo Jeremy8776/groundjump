@@ -26,3 +26,27 @@ jobs:
       - run: uv run --no-sync ruff check .
       - run: uv run --no-sync pytest -q
       - run: uv run --no-sync groundjump --help
+
+  # The Linux backend on a real X11 desktop: Xvfb, Openbox, the AT-SPI bus and a GTK test window.
+  # PyGObject comes from the system, so the environment is built on the system Python with its packages.
+  linux-desktop:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      GROUNDJUMP_XVFB: "1"
+      UV_PYTHON: /usr/bin/python3
+      UV_PYTHON_DOWNLOADS: never
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends xvfb openbox dbus-x11 at-spi2-core libatk-adaptor \
+            python3-gi gir1.2-gtk-3.0 python3-dev x11-xserver-utils xauth
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - run: uv venv --system-site-packages
+      - run: uv sync --locked
+      - run: |
+          dbus-run-session -- xvfb-run -a -s "-screen 0 1600x1000x24 +extension RANDR" sh -c \
+            'openbox & sleep 1; uv run --no-sync pytest -q -s -m linuxdesktop tests/test_linux.py'
