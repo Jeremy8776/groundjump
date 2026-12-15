@@ -15,8 +15,15 @@ from .base import ModelError
 TIMEOUT = httpx.Timeout(connect=5, read=180, write=30, pool=5)
 
 
+# httpx drops an idle connection after 5 seconds by default (python-httpx.org, resource limits), so the
+# next order after a short pause paid for a new TCP and TLS handshake. Orders can come minutes apart.
+# shortcut: the server may close an idle connection sooner than this, and then that order pays the handshake, upgrade if measured.
+KEEP_ALIVE_SECONDS = 60.0
+LIMITS = httpx.Limits(max_connections=100, max_keepalive_connections=20, keepalive_expiry=KEEP_ALIVE_SECONDS)
+
+
 def new_client() -> httpx.AsyncClient:
-    return httpx.AsyncClient(timeout=TIMEOUT)
+    return httpx.AsyncClient(timeout=TIMEOUT, limits=LIMITS)
 
 
 async def read_sse(response: httpx.Response) -> AsyncIterator[dict[str, Any]]:
