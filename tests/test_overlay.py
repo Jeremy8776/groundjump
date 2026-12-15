@@ -95,7 +95,7 @@ def test_the_pill_highlight_and_label_are_really_drawn(monkeypatch, extra_left):
         ctypes.windll.user32.SetWindowDisplayAffinity(hwnd, 0)  # so this test can see it
         overlay.window.lift()
         overlay.handle({"type": "highlight", "rect": [x + 60, y + 60, 180, 44], "text": ""})
-        overlay.handle({"type": "label", "rect": [x + 300, y + 50, 120, 30], "text": "Here"})
+        overlay.handle({"type": "label", "rect": [x + 300, y + 50, 120, 30], "text": "Here", "seconds": 9})
         overlay.handle({"type": "status", "state": "confirm", "text": "OK to press Send?"})
         overlay.draw()
         end = time.monotonic() + 0.5
@@ -111,3 +111,48 @@ def test_the_pill_highlight_and_label_are_really_drawn(monkeypatch, extra_left):
     assert shot.pixel(360, 47) == (0xFA, 0xCC, 0x15)  # top edge of the label's box
     pill = {shot.pixel(w // 2, row) for row in range(h - int(60 * s), h - int(30 * s))}
     assert (0x16, 0x18, 0x1D) in pill
+
+
+@windows_only
+@pytest.mark.desktop
+def test_the_pointer_and_card_let_clicks_through_and_never_take_the_focus():
+    """On every screen there is, so also on one left of the main one."""
+    from slipstream.overlay.client import OverlayClient
+    from slipstream.platform.windows.layout import _monitors, _work_area
+    from slipstream.platform.windows.win32 import foreground, make_dpi_aware, pid_of
+
+    make_dpi_aware()
+    user32 = ctypes.windll.user32
+    user32.WindowFromPoint.restype = wintypes.HWND
+    client = OverlayClient(lambda text: None)
+    try:
+        assert client.wait_ready(20)
+        time.sleep(0.3)
+        (main,) = _windows_of(client.pids)
+        for monitor in _monitors():
+            area = _work_area(monitor)
+            x, y = area.x + area.w // 2, area.y + area.h // 3
+            near = [area.x, area.y, area.w, area.h]
+            client({"type": "card", "text": "It is 30 degrees.", "size": 2, "seconds": 9, "near": near})
+            client({"type": "pointer", "at": [x, y], "act": "left"})
+            time.sleep(0.9)
+            others = [hwnd for hwnd in _windows_of(client.pids) if hwnd != main]
+            assert len(others) == 2
+            pointer, card = sorted((_rect(hwnd) for hwnd in others), key=lambda r: r[2] != r[3])
+            assert (pointer[0] + pointer[2] // 2, pointer[1] + pointer[3] // 2) == (x, y)
+            assert area.x <= card[0] and card[0] + card[2] <= area.x + area.w
+            assert area.y <= card[1] and card[1] + card[3] <= area.y + area.h
+            for left, top, width, height in (pointer, card):
+                point = wintypes.POINT(left + width // 2, top + height // 2)
+                assert user32.WindowFromPoint(point) not in {main, *others}
+            for hwnd in others:
+                affinity = wintypes.DWORD()
+                user32.GetWindowDisplayAffinity(wintypes.HWND(hwnd), ctypes.byref(affinity))
+                assert affinity.value == 0x11
+            assert pid_of(foreground()) not in client.pids  # the user may switch windows meanwhile
+        client({"type": "hide"})
+        client({"type": "clear"})
+        time.sleep(2.2)
+        assert _windows_of(client.pids) == [main]
+    finally:
+        client.close()

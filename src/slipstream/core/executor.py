@@ -15,9 +15,10 @@ from ..platform.base import Platform, PlatformError
 from . import safety, web
 from .actions import PASSIVE, Action
 from .cancel import Cancelled
-from .elements import Element, Snapshot, Window, quote
+from .elements import Element, Rect, Snapshot, Window, quote
 from .events import Events
 from .matching import normalise
+from .shown import Shown
 from .task import Outcome, Task
 from .worker import Worker
 
@@ -36,13 +37,14 @@ class Executor:
     coordinates = "norm1000"  # how the current model points at pictures
 
     def __init__(
-        self, worker: Worker, events: Events, commands: CommandRegistry, ask: Ask, *, careful: bool = False
+        self, worker: Worker, events: Events, commands: CommandRegistry, ask: Ask, shown: Shown, *, careful: bool = False
     ) -> None:
         self.worker = worker
         self.platform: Platform = worker.platform
         self.events = events
         self.commands = commands
         self.ask = ask
+        self.shown = shown
         self.careful = careful
         self.pause = 0.7
 
@@ -73,8 +75,11 @@ class Executor:
     async def _passive(self, task: Task, action: Action, snap: Snapshot) -> Outcome:
         if action.do == "done":
             task.closing = action.text
+            if not task.inbox:
+                self.shown.card(action.text, snap.window.rect if snap.window else None)
             return Outcome.DONE
         if action.do == "say":
+            self.shown.card(action.text, snap.window.rect if snap.window else None)
             self.events.emit("say", text=action.text)
             task.note(f"you told the user: {quote(action.text, 200)}")
         elif action.do == "look":
@@ -96,10 +101,9 @@ class Executor:
     def _label(self, task: Task, action: Action, snap: Snapshot) -> None:
         element = snap.by_id(action.id)
         if element and element.rect:
-            rect = element.rect
-            self.events.emit("label", rect=[rect.x, rect.y, rect.w, rect.h], text=action.text)
+            self.shown.note(element.rect, action.text)
         elif (point := self._to_screen(task, action.x, action.y)) is not None:
-            self.events.emit("label", rect=[point[0] - 12, point[1] - 12, 24, 24], text=action.text)
+            self.shown.note(Rect(point[0] - 12, point[1] - 12, 24, 24), action.text)
         else:
             task.note(f"{action.short()} -> nothing to attach the label to")
             return
@@ -133,6 +137,8 @@ class Executor:
         caption = _caption(action, target)
         if target and target.rect:
             self.events.highlight(target.rect, caption)
+        spot = self._spot(task, action, target, context.window)
+        self.events.pointer(spot)
         if verdict.level == safety.CONFIRM and verdict.grant not in task.grants:
             answer = await self._confirm(task, verdict, context.window)
             if answer is None:
@@ -154,6 +160,11 @@ class Executor:
             result = await self.worker.run(self._act, task, action, context, timeout=120)
         task.trace.mark("first_action")
         task.tried.add(attempt)
+        if action.do in {"click", "click_at"}:  # shown once it has really happened
+            self.events.pointer(spot, action.how)
+        elif action.do == "drag":
+            self.events.pointer(spot, "left")
+            self.events.pointer(self._to_screen(task, action.to_x, action.to_y), "left")
         # Ids change from screen to screen, so the history has to name what was acted on.
         named = f" on {target.describe()}" if target and action.do != "type" else ""
         task.note(f"{action.short()}{named} -> {result}")
@@ -295,6 +306,15 @@ class Executor:
         if answer is True:
             task.approved.add(verdict.reason)
         return answer if isinstance(answer, bool) else None
+
+    def _spot(self, task: Task, action: Action, target: Element | None, window: Window | None) -> tuple[int, int] | None:
+        """Where the drawn pointer goes: the place clicked by sight, or the middle of what can be seen of the element."""
+        if action.do in {"click_at", "drag"}:
+            return self._to_screen(task, action.x, action.y)
+        if target is None or target.rect is None or target.rect.area == 0:
+            return None
+        seen = target.rect.shared(window.rect) if window and window.rect else None
+        return (seen or target.rect).center  # an open menu can lie outside its window
 
     def _to_screen(self, task: Task, x: float | None, y: float | None) -> tuple[int, int] | None:
         rect, picture = task.picture_rect, task.picture

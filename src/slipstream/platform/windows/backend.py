@@ -58,6 +58,9 @@ class WindowsPlatform(Platform):
         """Call at startup, while the terminal the user typed the command in is still in front."""
         self.host = win32.root(win32.foreground())
 
+    def pointer(self) -> tuple[int, int, int] | None:
+        return keyboard.pointer()
+
     def hotkeys(self) -> Hotkeys:
         from .hotkeys import WindowsHotkeys
 

@@ -43,6 +43,7 @@ class Config:
     vision: bool | None = None
     pace: str = "fast"  # or "careful"
     overlay: bool = True
+    mouse_stops: bool = False  # true: moving the mouse by hand stops a running task
     log_latency: bool = True
     voice: VoiceConfig = field(default_factory=VoiceConfig)
     keys: KeyBindings = field(default_factory=KeyBindings)

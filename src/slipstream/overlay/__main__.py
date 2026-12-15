@@ -1,4 +1,4 @@
-"""The overlay: a small status pill, highlights, labels and a command bar.
+"""The overlay: a status pill, highlights, notes with arrows, the pointer, the answer card and a command bar.
 
 Runs as its own process, because Tk needs the main thread on macOS and because drawing must
 never delay an action. Events come in as JSON lines on stdin, typed orders go out as JSON
@@ -17,6 +17,11 @@ import time
 import tkinter as tk
 from typing import Any
 
+from . import native
+from .card import Card
+from .layout import Box, arrow, note_spot
+from .pointer import Pointer
+
 KEY = "#010203"  # this exact colour is transparent
 PILL, INK, DIM = "#16181d", "#f2f3f5", "#9aa0aa"
 STATES = {
@@ -24,7 +29,8 @@ STATES = {
     "acting": ("#60a5fa", "Working"), "confirm": ("#fb923c", "Waiting for your yes"), "asking": ("#fb923c", "Question"),
     "stopped": ("#9aa0aa", "Stopped"), "error": ("#f87171", "Problem"),
 }  # fmt: skip
-HIGHLIGHT_SECONDS, LABEL_SECONDS, MESSAGE_SECONDS = 0.9, 9.0, 6.0
+NOTE, NOTE_INK = "#facc15", "#1a1a1a"
+HIGHLIGHT_SECONDS, MESSAGE_SECONDS = 0.9, 6.0
 
 
 def place(width: int, height: int, left: int, top: int) -> str:
@@ -42,6 +48,7 @@ class Overlay:
         self.message, self.message_until = "", 0.0
         self.highlight: tuple[list[int], str, float] | None = None
         self.labels: list[tuple[list[int], str, float]] = []
+        self.note_boxes: list[Box] = []  # where the notes were drawn
 
         self.root = tk.Tk()
         self.root.withdraw()
@@ -55,6 +62,9 @@ class Overlay:
         self.canvas.pack(fill="both", expand=True)
         self._make_click_through()
         self.bar = CommandBar(self)
+        self.card = Card(self.root, self.scale)
+        middle, low = self.root.winfo_screenwidth() / 2, self.root.winfo_screenheight() - 90 * self.scale
+        self.pointer = Pointer(self.root, self.scale, (middle, low)) if native.WINDOWS else None  # comes out of the pill
         self.draw()
         threading.Thread(target=self._read, daemon=True).start()
         self.root.after(15, self._tick)
@@ -69,16 +79,9 @@ class Overlay:
 
     def _make_click_through(self) -> None:
         self.window.update_idletasks()
-        if sys.platform == "win32":
-            import ctypes
-
+        if native.WINDOWS:
             self.window.attributes("-transparentcolor", KEY)
-            user32 = ctypes.windll.user32
-            user32.GetAncestor.restype = ctypes.c_void_p
-            hwnd = ctypes.c_void_p(user32.GetAncestor(ctypes.c_void_p(self.window.winfo_id()), 2))
-            # layered, click-through, no taskbar button, never takes the focus
-            user32.SetWindowLongW(hwnd, -20, user32.GetWindowLongW(hwnd, -20) | 0x80000 | 0x20 | 0x80 | 0x08000000)
-            user32.SetWindowDisplayAffinity(hwnd, 0x11)  # leave the overlay out of screenshots
+            native.click_through(self.window)
         elif sys.platform == "darwin":
             self.window.attributes("-transparent", True)
             self.canvas.configure(bg="systemTransparent")
@@ -115,6 +118,9 @@ class Overlay:
             changed = True
         if changed:
             self.draw()
+        self.card.tick()
+        if self.pointer:
+            self.pointer.tick()
         self.root.after(15, self._tick)
 
     def _expire(self) -> bool:
@@ -130,12 +136,26 @@ class Overlay:
         kind, now = event.get("type"), time.monotonic()
         if kind == "status":
             self.state, self.text = event["state"], event.get("text", "")
-            if self.state in {"stopped", "error", "idle"} and self.text:
+            if self.text and self.text == self.card.text:
+                self.text = ""  # the card says it already
+            elif self.state in {"stopped", "error", "idle"} and self.text:
                 self.message, self.message_until, self.text = self.text, now + MESSAGE_SECONDS, ""
         elif kind == "highlight":
             self.highlight = (event["rect"], event["text"], now + HIGHLIGHT_SECONDS)
         elif kind == "label":
-            self.labels.append((event["rect"], event["text"], now + LABEL_SECONDS))
+            self.labels.append((event["rect"], event["text"], now + event["seconds"]))
+        elif kind == "card":
+            if self.message == event["text"]:
+                self.message = ""
+            self.card.show(event["text"], event["size"], event["seconds"], event["near"], 150 * self.scale, self.note_boxes)
+        elif kind == "hide":
+            self.card.hide()
+            self.labels = []
+        elif kind == "pointer":
+            if self.pointer:
+                self.pointer.go(*event["at"], event["act"])
+        elif kind == "say" and event["text"].strip() == self.card.text:
+            pass
         elif kind in {"say", "heard"}:
             self.message, self.message_until = event["text"], now + MESSAGE_SECONDS
         elif kind == "ignored":
@@ -143,6 +163,8 @@ class Overlay:
                 self.message, self.message_until = event["text"], now + MESSAGE_SECONDS / 2
         elif kind == "clear":
             self.highlight = None
+            if self.pointer:
+                self.pointer.rest()
         elif kind == "keys":
             self.keys = event["keys"]
         elif kind == "voice":
@@ -156,23 +178,44 @@ class Overlay:
         self.canvas.delete("all")
         if self.highlight:
             self._box(self.highlight[0], STATES["confirm" if self.state == "confirm" else "acting"][0])
-        for rect, text, _ in self.labels:
-            self._box(rect, "#facc15")
-            self._tag(rect, text)
+        self._notes()
         self._pill()
 
     def _box(self, rect: list[int], colour: str) -> None:
         x, y, pad = rect[0] - self.left, rect[1] - self.top, 3
         self.canvas.create_rectangle(x - pad, y - pad, x + rect[2] + pad, y + rect[3] + pad, outline=colour, width=3)
 
-    def _tag(self, rect: list[int], text: str) -> None:
-        x, y = rect[0] - self.left, rect[1] - self.top + rect[3] + int(10 * self.scale)
-        item = self.canvas.create_text(
-            x + 8, y + 5, text=text, anchor="nw", fill="#1a1a1a", font=("Segoe UI", 11), width=int(360 * self.scale)
-        )
-        box = self.canvas.bbox(item)
-        back = self.canvas.create_rectangle(box[0] - 8, box[1] - 5, box[2] + 8, box[3] + 5, fill="#facc15", outline="")
-        self.canvas.tag_lower(back, item)
+    def _notes(self) -> None:
+        """Boxes first, then notes where they cover no box or other note, then arrows between them."""
+        s = self.scale
+        taken: list[Box] = [tuple(rect) for rect, _, _ in self.labels]
+        if self.card.box:
+            taken.append(self.card.box)
+        self.note_boxes = []
+        for rect, text, _ in self.labels:
+            self._box(rect, NOTE)
+            item = self.canvas.create_text(
+                0, 0, text=text, anchor="nw", fill=NOTE_INK, font=("Segoe UI Semibold", 13), width=int(340 * s)
+            )
+            size = self.canvas.bbox(item)
+            wide, high = size[2] - size[0] + 24 * s, size[3] - size[1] + 14 * s
+            spot = note_spot(tuple(rect), (wide, high), native.screen_of(self.root, rect), taken, 64 * s)
+            taken.append(spot)
+            self.note_boxes.append(spot)
+            x, y = spot[0] - self.left, spot[1] - self.top
+            self._arrow(arrow(spot, (rect[0] - 4, rect[1] - 4, rect[2] + 8, rect[3] + 8)))
+            self.canvas.tag_raise(rounded(self.canvas, x, y, wide, high, 9 * s, fill=NOTE, outline=NOTE_INK), "all")
+            self.canvas.coords(item, x + 12 * s, y + 7 * s)
+            self.canvas.tag_raise(item)
+
+    def _arrow(self, points: tuple[float, ...] | None) -> None:
+        if points is None:
+            return
+        s = self.scale
+        line = [p - (self.top if n % 2 else self.left) for n, p in enumerate(points)]
+        for colour, extra in ((NOTE_INK, 2.5 * s), (NOTE, 0)):  # a dark rim, so it shows on any background
+            head = (14 * s + extra, 17 * s + extra, 7 * s + extra)
+            self.canvas.create_line(line, smooth=True, arrow="last", arrowshape=head, width=4 * s + extra, fill=colour)
 
     def _pill(self) -> None:
         colour, title = STATES.get(self.state, STATES["idle"])
@@ -204,16 +247,22 @@ class Overlay:
         width = max(b[2] - b[0] for b in sizes) + 50 * s
         height = sum(b[3] - b[1] for b in sizes) + 20 * s
         x, y = centre - width / 2, bottom - height
-        r = min(18 * s, height / 2)
-        shape = [x + r, y, x + width - r, y, x + width, y, x + width, y + r, x + width, y + height - r, x + width,
-                 y + height, x + width - r, y + height, x + r, y + height, x, y + height, x, y + height - r, x, y + r, x, y]  # fmt: skip
-        self.canvas.tag_lower(self.canvas.create_polygon(shape, smooth=True, fill=PILL, outline="#2b2f38"))
+        back = rounded(self.canvas, x, y, width, height, min(18 * s, height / 2), fill=PILL, outline="#2b2f38")
+        self.canvas.tag_raise(back)
+        for item in items:
+            self.canvas.tag_raise(item)
         dot = 5 * s
         self.canvas.create_oval(x + 16 * s, y + 15 * s, x + 16 * s + 2 * dot, y + 15 * s + 2 * dot, fill=colour, outline="")
         line = y + 10 * s
         for item, box in zip(items, sizes, strict=True):
             self.canvas.coords(item, x + 36 * s, line)
             line += box[3] - box[1]
+
+
+def rounded(canvas: tk.Canvas, x: float, y: float, w: float, h: float, r: float, **look: str) -> int:
+    shape = [x + r, y, x + w - r, y, x + w, y, x + w, y + r, x + w, y + h - r, x + w, y + h, x + w - r, y + h,
+             x + r, y + h, x, y + h, x, y + h - r, x, y + r, x, y]  # fmt: skip
+    return canvas.create_polygon(shape, smooth=True, **look)
 
 
 class CommandBar:
@@ -274,7 +323,11 @@ def main() -> None:
         from ..platform.windows.win32 import make_dpi_aware
 
         make_dpi_aware()
+    before = native.front() if native.WINDOWS else None
     overlay = Overlay()
+    overlay.root.update()
+    if native.WINDOWS:
+        native.give_back(before)
     send({"type": "ready", "pid": os.getpid()})
     overlay.root.mainloop()
 

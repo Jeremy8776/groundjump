@@ -27,9 +27,9 @@ Actions:
 {"do":"browse","url":"https://..."}  open a web page in the user's browser. Use it for websites instead of clicking through a browser
 {"do":"wait","ms":500}  only when something is loading
 {"do":"label","id":7,"text":"..."}  draw a note next to an element, when the user wants to be shown something
-{"do":"say","text":"..."}  tell the user something short
+{"do":"say","text":"..."}  tell the user something. It is shown large on the screen, so use a few short lines at most
 {"do":"ask","text":"..."}  ask, only when you cannot continue without an answer
-{"do":"done","text":"..."}  the task is finished. Always the last line
+{"do":"done","text":"..."}  the task is finished. Always the last line. If the user asked a question, "text" is the answer, also shown large
 """
 
 _VISION = """\

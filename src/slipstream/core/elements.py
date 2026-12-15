@@ -31,6 +31,12 @@ class Rect:
     def area(self) -> int:
         return max(self.w, 0) * max(self.h, 0)
 
+    def shared(self, other: Rect) -> Rect | None:
+        """The part that lies in both, or None."""
+        x, y = max(self.x, other.x), max(self.y, other.y)
+        w, h = min(self.x + self.w, other.x + other.w) - x, min(self.y + self.h, other.y + other.h) - y
+        return Rect(x, y, w, h) if w > 0 and h > 0 else None
+
     def contains(self, other: Rect) -> bool:
         return (
             self.x <= other.x

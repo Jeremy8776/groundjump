@@ -153,5 +153,10 @@ class Platform(ABC):
     def has_app(self, name: str) -> bool:
         return False
 
+    def pointer(self) -> tuple[int, int, int] | None:
+        """x, y, and a counter that changes whenever this backend moves the mouse itself. None when
+        that is not known. The one method that any thread may call."""
+        return None
+
     def hotkeys(self) -> Hotkeys | None:
         return None

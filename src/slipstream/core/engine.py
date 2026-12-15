@@ -25,6 +25,7 @@ from .executor import Executor
 from .latency import Trace, TraceLog
 from .picture import encode
 from .prompt import system_prompt, user_prompt
+from .shown import Shown
 from .task import Outcome, Task
 from .worker import Worker
 
@@ -68,7 +69,10 @@ class Engine:
         self.worker = Worker(platform)
         self.platform = platform
         self.trace_log = trace_log or TraceLog(None)
-        self.executor = Executor(self.worker, events, self.commands, self._ask_user, careful=self.config.careful)
+        self.shown = Shown(events)
+        self.executor = Executor(
+            self.worker, events, self.commands, self._ask_user, self.shown, careful=self.config.careful
+        )
         if model:
             self.executor.coordinates = model.caps.coordinates
         self.task: Task | None = None
@@ -117,7 +121,13 @@ class Engine:
 
     @property
     def waiting_for(self) -> str:
-        return self._waiting.kind if self._waiting else ""
+        waiting = self._waiting  # read once, because other threads ask too
+        return waiting.kind if waiting else ""
+
+    @property
+    def working(self) -> bool:
+        """Busy, and not waiting for the user."""
+        return self.busy and not self.waiting_for
 
     async def wait(self) -> None:
         """Until the current task ends."""
@@ -134,6 +144,8 @@ class Engine:
         if fastpath.is_stop(text):
             self.stop()
             return
+        if self.waiting_for != "question" and self.shown.order(text):
+            return  # "bigger", "hide that": a running task goes on, and a pending yes or no stays open
         if self._waiting and self._answer(text):
             return
         if self.task:
@@ -150,11 +162,12 @@ class Engine:
         if self._waiting and self._waiting.kind == "confirm":
             self._release(yes)
 
-    def stop(self) -> None:
+    def stop(self, why: str = "") -> None:
         """Stop everything now. Safe from any thread, and safe to call twice."""
         task, runner, loop = self.task, self._runner, self._loop
         if task is None or runner is None or loop is None:
             return
+        task.stopped_by = task.stopped_by or why
         task.stop_token.cancel()
         with contextlib.suppress(RuntimeError):  # the loop has already closed
             loop.call_soon_threadsafe(runner.cancel)
@@ -192,7 +205,7 @@ class Engine:
         try:
             text = await self._work(task)
         except asyncio.CancelledError:
-            state, text = "stopped", "Stopped."
+            state, text = "stopped", f"Stopped. {task.stopped_by}".strip()
         except (ModelError, PlatformError) as exc:
             state, text = "error", str(exc)
         except Exception as exc:  # noqa: BLE001

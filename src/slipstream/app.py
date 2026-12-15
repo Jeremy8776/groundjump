@@ -15,6 +15,7 @@ from .config import HOME, Config
 from .core.engine import Engine, EngineConfig
 from .core.events import Events
 from .core.latency import TraceLog
+from .core.takeover import MouseWatch
 from .models.base import Model, ModelError
 from .models.registry import create_model, pick_local_model
 from .overlay.client import OverlayClient
@@ -103,8 +104,7 @@ class App:
 
     async def _start(self) -> None:
         config = self.config
-        if config.overlay:
-            self._start_overlay()
+        overlay = config.overlay and self._start_overlay()
         model = await self._model()
         commands = CommandRegistry([McpProvider(s.name, s.server, trusted=s.trusted) for s in config.mcp])
         self.engine = Engine(
@@ -115,10 +115,12 @@ class App:
             config=EngineConfig(careful=config.pace == "careful"),
             trace_log=TraceLog(HOME / "latency.jsonl" if config.log_latency else None),
         )
+        self.engine.shown.visible = overlay
         for problem in await self.engine.start():
             print(f"  note: {problem}")
         self.voice = voice = self._make_voice() if config.voice.enabled else None
         self._start_keys(voice)
+        self._watch_mouse()
         if model:
             self._preparing = self._job(self._prepare_model(model))
         if voice:
@@ -127,14 +129,16 @@ class App:
         if not self.platform.caps.tested:
             print(f"  note: the {self.platform.caps.name} backend has never been tested. Be careful.")
 
-    def _start_overlay(self) -> None:
+    def _start_overlay(self) -> bool:
         overlay = OverlayClient(self._typed)
         self._closers.append(overlay.close)
-        if overlay.wait_ready():
+        ready = overlay.wait_ready()
+        if ready:
             self.events.sinks.append(overlay)
         else:
             print("  note: the overlay did not start, so status is only shown here")
         self.platform.own_pids |= overlay.pids  # type: ignore[attr-defined]
+        return ready
 
     async def _model(self) -> Model | None:
         config = self.config
@@ -180,6 +184,16 @@ class App:
         self._closers.append(hotkeys.close)
         self.events.emit("keys", keys=vars(keys))
         print(f"  stop: {keys.stop}, or Esc while it works")
+
+    def _watch_mouse(self) -> None:
+        engine = self.engine
+        assert engine
+        if not self.config.mouse_stops or self.platform.pointer() is None:
+            return
+        # straight to the engine, like the stop key
+        watch = MouseWatch(self.platform.pointer, lambda: engine.working, lambda: engine.stop("You moved the mouse."))
+        self._closers.append(watch.close)
+        print("  moving the mouse also stops it")
 
     # ---------------------------------------------------------------- voice
 

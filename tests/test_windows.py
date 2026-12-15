@@ -194,3 +194,34 @@ def test_moving_the_window(platform, demo):
     finally:
         layout._restore(demo.hwnd)
         layout._move(demo.hwnd, before)
+
+
+@pytest.mark.desktop
+def test_only_moves_made_elsewhere_count_as_the_users(platform):
+    """Puts the mouse back where it was. The counter tells Slipstream's own moves from others."""
+    from slipstream.platform.windows import keyboard
+
+    x, y, count = platform.pointer()
+    try:
+        keyboard._move(x + 3, y)
+        moved = platform.pointer()
+        assert moved[2] != count
+        win32.user32.SetCursorPos(x, y)  # stands in for a hand
+        assert platform.pointer()[2] == moved[2]
+    finally:
+        win32.user32.SetCursorPos(x, y)
+
+
+@pytest.mark.desktop
+def test_a_real_click_gives_the_mouse_back(platform, demo, monkeypatch):
+    """Looks at Slipstream's own moves, because the user may be moving the mouse during the test."""
+    from slipstream.platform.windows import keyboard
+
+    seen, moves = [], []
+    look, move = keyboard.pointer, keyboard._move
+    monkeypatch.setattr(keyboard, "pointer", lambda: seen.append(look()) or seen[-1])
+    monkeypatch.setattr(keyboard, "_move", lambda x, y: moves.append((x, y)) or move(x, y))
+    games, target = demo.state()["games"], named(platform, "New game").rect.center
+    platform.click_at(*target, "left", GO)
+    assert moves == [target, target, seen[0][:2]]
+    assert demo.wait_for(lambda s: s["games"] == games + 1)

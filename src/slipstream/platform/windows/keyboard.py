@@ -3,13 +3,17 @@
 Every loop checks the cancel token and a `guard` before each small burst. The guard raises
 when the target window is no longer in front, so text can never spill into another app.
 Keys that were pressed are always released, also when cancelled.
+
+The user may be using the mouse at the same time. So it is borrowed for as short as possible, put
+on its target again right before each button press, and then put back.
 """
 
 from __future__ import annotations
 
 import ctypes
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager, suppress
 from ctypes import wintypes as w
 
 from ...core.cancel import CancelToken
@@ -136,30 +140,47 @@ def press(keys: str, times: int, cancel: CancelToken, guard: Guard) -> None:
 _BUTTONS = {"left": (0x2, 0x4), "right": (0x8, 0x10)}
 
 
+@contextmanager
+def _borrowed_mouse() -> Iterator[None]:
+    before = pointer()
+    try:
+        yield
+    finally:
+        if before:
+            time.sleep(0.03)  # Windows still has to hand out the last click or wheel turn
+            with suppress(PlatformError):
+                _move(*before[:2])
+
+
 def click(x: int, y: int, how: str, cancel: CancelToken, guard: Guard) -> None:
     cancel.check()
     guard()
-    _move(x, y)
-    cancel.sleep(0.02)  # let hover effects happen, as they do for a person
-    guard()
     down, up = _BUTTONS["right" if how == "right" else "left"]
-    for _ in range(2 if how == "double" else 1):
-        _send([_mouse(down), _mouse(up)])
+    with _borrowed_mouse():
+        _move(x, y)
+        cancel.sleep(0.02)  # let hover effects happen, as they do for a person
+        guard()
+        for _ in range(2 if how == "double" else 1):
+            _move(x, y)
+            _send([_mouse(down), _mouse(up)])
 
 
 def drag(x: int, y: int, to_x: int, to_y: int, cancel: CancelToken, guard: Guard) -> None:
     cancel.check()
     guard()
-    _move(x, y)
-    cancel.sleep(0.03)
-    _send([_mouse(0x2)])
-    try:
-        for step in range(1, 21):
-            cancel.sleep(0.01)
-            _move(round(x + (to_x - x) * step / 20), round(y + (to_y - y) * step / 20))
+    with _borrowed_mouse():
+        _move(x, y)
         cancel.sleep(0.03)
-    finally:
-        _send([_mouse(0x4)])
+        _move(x, y)
+        _send([_mouse(0x2)])
+        try:
+            for step in range(1, 21):
+                cancel.sleep(0.01)
+                _move(round(x + (to_x - x) * step / 20), round(y + (to_y - y) * step / 20))
+            cancel.sleep(0.03)
+            _move(to_x, to_y)
+        finally:
+            _send([_mouse(0x4)])
 
 
 def wheel(x: int, y: int, direction: str, amount: int, cancel: CancelToken, guard: Guard) -> None:
@@ -167,17 +188,37 @@ def wheel(x: int, y: int, direction: str, amount: int, cancel: CancelToken, guar
     notches = 60 if direction in {"top", "bottom"} else amount
     delta = 120 if direction in {"up", "top", "right"} else -120
     guard()
-    _move(x, y)
-    for _ in range(notches):
-        cancel.check()
-        guard()
-        _send([_mouse(0x1000 if sideways else 0x800, delta)])
-        cancel.sleep(0.008)
+    with _borrowed_mouse():
+        for _ in range(notches):
+            cancel.check()
+            guard()
+            _move(x, y)
+            _send([_mouse(0x1000 if sideways else 0x800, delta)])
+            cancel.sleep(0.008)
+
+
+_own_moves = 0
+
+
+def pointer() -> tuple[int, int, int] | None:
+    """Where the mouse is, and how often it was moved from here. Any thread may ask."""
+    at = w.POINT()
+    while True:
+        before = _own_moves
+        if not user32.GetCursorPos(ctypes.byref(at)):
+            return None  # the lock screen, or a security prompt
+        if before == _own_moves:
+            return at.x, at.y, before
 
 
 def _move(x: int, y: int) -> None:
-    if not user32.SetCursorPos(x, y):
-        raise PlatformError("Windows did not let me move the pointer")
+    global _own_moves
+    _own_moves += 1  # before and after, so that the new place is never seen with the old count
+    try:
+        if not user32.SetCursorPos(x, y):
+            raise PlatformError("Windows did not let me move the pointer")
+    finally:
+        _own_moves += 1
 
 
 def _key(vk: int, scan: int, flags: int) -> _Input:

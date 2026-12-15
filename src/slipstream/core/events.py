@@ -33,3 +33,8 @@ class Events:
     def highlight(self, rect: Rect | None, text: str) -> None:
         if rect is not None:
             self.emit("highlight", rect=[rect.x, rect.y, rect.w, rect.h], text=text)
+
+    def pointer(self, at: tuple[int, int] | None, act: str = "") -> None:
+        """Send the drawn pointer to a place. act: "" to go there, or left, right, double for a click."""
+        if at is not None:
+            self.emit("pointer", at=list(at), act=act)
