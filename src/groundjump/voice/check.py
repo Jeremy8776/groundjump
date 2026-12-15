@@ -68,7 +68,7 @@ def run(path: Path | None, *, compare: bool = False) -> int:
         raise VoiceError("no speech model is installed. Run: uv run groundjump voice-setup")
     first, *others = [WhisperTranscriber(size, language=voice.language, device=voice.device) for size in sizes]
     meter = Meter(first, name, others)
-    listener = Listener(meter, lambda text, ms: None, lambda on: None, device=chosen.device if chosen else None)
+    listener = Listener(meter, lambda text, ms: None, lambda on: None, device=chosen.device if chosen else None, early=False)
     print("Loading the speech model ...")
     listener.start()
     print("\n".join(each.name for each in (first, *others)))
