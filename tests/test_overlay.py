@@ -10,11 +10,11 @@ from ctypes import wintypes
 
 import pytest
 
-from slipstream.overlay import __main__ as overlay_process
-from slipstream.overlay import client as overlay_client
-from slipstream.overlay import native
-from slipstream.overlay.__main__ import Overlay, place
-from slipstream.overlay.client import OverlayClient
+from groundjump.overlay import __main__ as overlay_process
+from groundjump.overlay import client as overlay_client
+from groundjump.overlay import native
+from groundjump.overlay.__main__ import Overlay, place
+from groundjump.overlay.client import OverlayClient
 
 windows_only = pytest.mark.skipif(sys.platform != "win32", reason="Windows only")
 
@@ -113,7 +113,7 @@ def _windows_of(pids):
 @windows_only
 @pytest.mark.desktop
 def test_the_process_starts_covers_every_screen_and_ends():
-    from slipstream.platform.windows.win32 import make_dpi_aware
+    from groundjump.platform.windows.win32 import make_dpi_aware
 
     make_dpi_aware()
     user32 = ctypes.windll.user32
@@ -141,7 +141,7 @@ def test_the_pill_highlight_and_label_are_really_drawn(monkeypatch, extra_left):
 
     import mss
 
-    from slipstream.platform.windows.win32 import make_dpi_aware
+    from groundjump.platform.windows.win32 import make_dpi_aware
 
     make_dpi_aware()
     metrics = ctypes.windll.user32.GetSystemMetrics
@@ -181,7 +181,7 @@ def test_the_pill_highlight_and_label_are_really_drawn(monkeypatch, extra_left):
 def _with_a_pretend_cursor(monkeypatch, x, y):
     """Start the real overlay process with its bubble beside this place, not beside the user's mouse."""
     code = (
-        "from slipstream.overlay import __main__ as m, native\n"
+        "from groundjump.overlay import __main__ as m, native\n"
         f"native.cursor = lambda: native.Cursor({x}, {y}, True, False)\n"
         "m.main()"
     )
@@ -201,9 +201,9 @@ def _film(overlay, seconds, until=lambda: False):
 @pytest.mark.desktop
 def test_the_bubble_is_beside_the_cursor_on_every_screen_and_never_in_the_way(monkeypatch):
     """With a pretend cursor, because the real one is the user's."""
-    from slipstream.overlay.layout import inside, overlap
-    from slipstream.platform.windows.layout import _monitors, _work_area
-    from slipstream.platform.windows.win32 import foreground, make_dpi_aware, pid_of
+    from groundjump.overlay.layout import inside, overlap
+    from groundjump.platform.windows.layout import _monitors, _work_area
+    from groundjump.platform.windows.win32 import foreground, make_dpi_aware, pid_of
 
     make_dpi_aware()
     user32, me = ctypes.windll.user32, {ctypes.windll.kernel32.GetCurrentProcessId()}
@@ -253,9 +253,9 @@ def test_screenshots_show_the_drawings_but_the_pictures_for_the_model_do_not(mon
     import mss
     from PIL import Image, ImageChops
 
-    from slipstream.core.elements import Rect
-    from slipstream.platform.windows import win32
-    from slipstream.platform.windows.backend import WindowsPlatform
+    from groundjump.core.elements import Rect
+    from groundjump.platform.windows import win32
+    from groundjump.platform.windows.backend import WindowsPlatform
 
     win32.make_dpi_aware()
     before = native.front()
@@ -329,9 +329,9 @@ def test_the_drawings_return_to_screenshots_when_the_engine_never_says_so(monkey
 
 @windows_only
 def test_letters_of_every_language_and_the_shape_are_drawn():
-    from slipstream.overlay.character import Look, Speech
-    from slipstream.overlay.droplet import HALF, picture
-    from slipstream.overlay.speech import Page
+    from groundjump.overlay.character import Look, Speech
+    from groundjump.overlay.droplet import HALF, picture
+    from groundjump.overlay.speech import Page
 
     page = Page(Speech("It is 30 degrees. \u6771\u4eac", step=2), (1920, 1040), 1)
     image = page.picture(page.size)

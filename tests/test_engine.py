@@ -6,9 +6,9 @@ import time
 
 from helpers import Rig, say
 
-from slipstream.core.elements import Window
-from slipstream.models.base import ModelCaps
-from slipstream.platform.mock import button
+from groundjump.core.elements import Window
+from groundjump.models.base import ModelCaps
+from groundjump.platform.mock import button
 
 EMAIL = say(
     {"do": "set", "id": 1, "text": "andrew@example.test"},

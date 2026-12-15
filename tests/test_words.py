@@ -2,12 +2,12 @@
 
 import pytest
 
-from slipstream.core.actions import Action, ActionError, ActionStream, parse_action
-from slipstream.core.arrange import carried, find_window, placed
-from slipstream.core.elements import Element, Rect, Snapshot, Window, quote
-from slipstream.core.fastpath import clean, is_no, is_stop, is_yes, plan, split_steps
-from slipstream.core.matching import find
-from slipstream.platform.mock import BUTTON, FIELD, MockPlatform, button, field
+from groundjump.core.actions import Action, ActionError, ActionStream, parse_action
+from groundjump.core.arrange import carried, find_window, placed
+from groundjump.core.elements import Element, Rect, Snapshot, Window, quote
+from groundjump.core.fastpath import clean, is_no, is_stop, is_yes, plan, split_steps
+from groundjump.core.matching import find
+from groundjump.platform.mock import BUTTON, FIELD, MockPlatform, button, field
 
 # ------------------------------------------------------------------ actions
 

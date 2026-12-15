@@ -3,10 +3,10 @@
 import math
 import random
 
-from slipstream.overlay.character import HAPPY_SECONDS, SLEEPY_AFTER, Character, Speech, speech, words
-from slipstream.overlay.droplet import outline
-from slipstream.overlay.follow import KEEP_OUT, Follow, settle, speech_box, whole
-from slipstream.overlay.layout import inside, overlap
+from groundjump.overlay.character import HAPPY_SECONDS, SLEEPY_AFTER, Character, Speech, speech, words
+from groundjump.overlay.droplet import outline
+from groundjump.overlay.follow import KEEP_OUT, Follow, settle, speech_box, whole
+from groundjump.overlay.layout import inside, overlap
 
 MAIN, LEFT = (0, 0, 2560, 1400), (-1080, 0, 1080, 1880)
 CARD = (420.0, 110.0)
@@ -107,7 +107,7 @@ def test_it_keeps_off_the_button_it_asks_about():
     assert not overlap(whole(middle, side, CARD, 1.0), button)
 
 
-def test_it_stays_when_slipstream_borrows_the_mouse():
+def test_it_stays_when_groundjump_borrows_the_mouse():
     hand = Hand((300, 300))
     before = hand.rest(1.0).middle
     hand.at = (1800, 900)
@@ -186,7 +186,7 @@ KEYS = {"talk": "f9", "approve": "ctrl+alt+y", "deny": "ctrl+alt+n"}
 
 
 def said(state, text="", message="", *, listening="open", hint=False, card=None):
-    mood, title, detail = words(state, text, message, listening, "slipstream", KEYS)
+    mood, title, detail = words(state, text, message, listening, "groundjump", KEYS)
     return mood, speech(mood, title, detail, message=bool(message), hint=hint, card=card)
 
 
@@ -194,7 +194,7 @@ def test_it_says_nothing_when_there_is_nothing_new():
     assert said("idle") == ("idle", None)
     assert said("idle", listening="muted") == ("muted", None)
     hint = said("idle", hint=True)[1]
-    assert "slipstream" in hint.detail and "F9" in hint.detail
+    assert "groundjump" in hint.detail and "F9" in hint.detail
 
 
 def test_captions_go_along_but_questions_and_answers_stand_still():

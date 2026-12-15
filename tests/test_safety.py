@@ -2,9 +2,9 @@
 
 import pytest
 
-from slipstream.core.actions import Action
-from slipstream.core.elements import Element, Rect, Snapshot, Window
-from slipstream.core.safety import ALLOW, BLOCK, CONFIRM, Context, check
+from groundjump.core.actions import Action
+from groundjump.core.elements import Element, Rect, Snapshot, Window
+from groundjump.core.safety import ALLOW, BLOCK, CONFIRM, Context, check
 
 B = frozenset({"click"})
 CLICK = Action("click", id=1)

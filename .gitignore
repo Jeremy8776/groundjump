@@ -9,4 +9,4 @@ dist/
 *.log
 .env
 .env.*
-slipstream.toml
+groundjump.toml

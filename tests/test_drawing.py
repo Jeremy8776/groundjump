@@ -8,13 +8,13 @@ import time
 import pytest
 from helpers import Rig, say
 
-from slipstream.core import drawing
-from slipstream.core.actions import ActionError, parse_action
-from slipstream.core.elements import Element, Rect
-from slipstream.core.events import Events
-from slipstream.core.shown import DRAWING_SECONDS, MAX_REMEMBERED, Shown
-from slipstream.overlay.ink import LIFT_SECONDS, MAX_LAG, Pen, Shape, mark, middle_of, placed
-from slipstream.overlay.motion import REST_SECONDS, Glide
+from groundjump.core import drawing
+from groundjump.core.actions import ActionError, parse_action
+from groundjump.core.elements import Element, Rect
+from groundjump.core.events import Events
+from groundjump.core.shown import DRAWING_SECONDS, MAX_REMEMBERED, Shown
+from groundjump.overlay.ink import LIFT_SECONDS, MAX_LAG, Pen, Shape, mark, middle_of, placed
+from groundjump.overlay.motion import REST_SECONDS, Glide
 
 LINE = "M100 100 L500 100"
 
@@ -175,9 +175,9 @@ def test_ink_is_really_on_the_screen_and_lets_clicks_through(monkeypatch):
 
     import mss
 
-    from slipstream.overlay import native
-    from slipstream.overlay.__main__ import Overlay, place
-    from slipstream.platform.windows.win32 import make_dpi_aware
+    from groundjump.overlay import native
+    from groundjump.overlay.__main__ import Overlay, place
+    from groundjump.platform.windows.win32 import make_dpi_aware
 
     make_dpi_aware()
     monkeypatch.setattr(native, "cursor", lambda: native.Cursor(1100, 700, True, False))

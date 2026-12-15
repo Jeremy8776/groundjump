@@ -6,12 +6,12 @@ import asyncio
 import json
 from typing import Any
 
-from slipstream.core.elements import Element
-from slipstream.core.engine import Engine, EngineConfig
-from slipstream.core.events import Events
-from slipstream.models.base import ModelCaps
-from slipstream.models.mock import ScriptedModel
-from slipstream.platform.mock import MockPlatform, button, field
+from groundjump.core.elements import Element
+from groundjump.core.engine import Engine, EngineConfig
+from groundjump.core.events import Events
+from groundjump.models.base import ModelCaps
+from groundjump.models.mock import ScriptedModel
+from groundjump.platform.mock import MockPlatform, button, field
 
 QUICK = {"settle_change_ms": 5, "settle_limit_ms": 30, "settle_step_ms": 2}
 

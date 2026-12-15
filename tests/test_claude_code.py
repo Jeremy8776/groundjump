@@ -6,9 +6,9 @@ import sys
 
 import pytest
 
-from slipstream.models import choice
-from slipstream.models.base import ModelError, Picture, Request
-from slipstream.models.claude_code import ClaudeCode, clean_environment
+from groundjump.models import choice
+from groundjump.models.base import ModelError, Picture, Request
+from groundjump.models.claude_code import ClaudeCode, clean_environment
 
 PRETEND = r"""
 import json, os, pathlib, sys, time

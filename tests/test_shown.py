@@ -5,13 +5,13 @@ import time
 
 from helpers import Rig, say
 
-from slipstream.core.elements import Rect
-from slipstream.core.events import Events
-from slipstream.core.shown import GRACE_SECONDS, SIZES, START_SIZE, Shown
-from slipstream.core.takeover import MouseWatch, Takeover
-from slipstream.overlay.layout import arrow, card_spot, inside, note_spot, overlap
-from slipstream.overlay.motion import MAX_LAG, REST_SECONDS, RETURN_SECONDS, Glide
-from slipstream.platform.mock import button
+from groundjump.core.elements import Rect
+from groundjump.core.events import Events
+from groundjump.core.shown import GRACE_SECONDS, SIZES, START_SIZE, Shown
+from groundjump.core.takeover import MouseWatch, Takeover
+from groundjump.overlay.layout import arrow, card_spot, inside, note_spot, overlap
+from groundjump.overlay.motion import MAX_LAG, REST_SECONDS, RETURN_SECONDS, Glide
+from groundjump.platform.mock import button
 
 
 class Clock:
@@ -217,7 +217,7 @@ def test_a_hand_on_the_mouse_takes_over():
     assert feed([60] * 20)
 
 
-def test_knocks_jumps_and_slipstreams_own_moves_do_not():
+def test_knocks_jumps_and_groundjumps_own_moves_do_not():
     assert not feed([5] * 8 + [0] * 60)  # short
     assert not feed([1] * 50)  # hardly moves
     assert not feed([900] + [0] * 60)  # a program put it there

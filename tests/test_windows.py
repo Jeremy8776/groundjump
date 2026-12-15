@@ -1,4 +1,4 @@
-"""Windows parts. The tests marked `desktop` open the Slipstream test window, read and press
+"""Windows parts. The tests marked `desktop` open the Groundjump test window, read and press
 only that, and check what really happened in the window's own state file."""
 
 import asyncio
@@ -11,17 +11,17 @@ import pytest
 if sys.platform != "win32":
     pytest.skip("Windows only", allow_module_level=True)
 
-from slipstream.core.arrange import placed
-from slipstream.core.cancel import Cancelled, CancelToken
-from slipstream.core.engine import Engine
-from slipstream.core.events import Events
-from slipstream.demo.window import DemoWindow
-from slipstream.models.registry import create_model, pick_local_model
-from slipstream.platform.base import KeyBindings, KeyHandlers, PlatformError
-from slipstream.platform.windows import layout, win32
-from slipstream.platform.windows.backend import WindowsPlatform
-from slipstream.platform.windows.hotkeys import WindowsHotkeys
-from slipstream.platform.windows.keyboard import VK, parse_chord
+from groundjump.core.arrange import placed
+from groundjump.core.cancel import Cancelled, CancelToken
+from groundjump.core.engine import Engine
+from groundjump.core.events import Events
+from groundjump.demo.window import DemoWindow
+from groundjump.models.registry import create_model, pick_local_model
+from groundjump.platform.base import KeyBindings, KeyHandlers, PlatformError
+from groundjump.platform.windows import layout, win32
+from groundjump.platform.windows.backend import WindowsPlatform
+from groundjump.platform.windows.hotkeys import WindowsHotkeys
+from groundjump.platform.windows.keyboard import VK, parse_chord
 
 
 def test_chords():
@@ -109,7 +109,7 @@ def test_a_button_that_opens_a_dialog_does_not_hang(platform):
     assert snap.window.title == "Test dialog"
     platform.click(next(e for e in snap.elements if e.name in {"Cancel", "OK"}), "left", GO)
     time.sleep(0.2)
-    assert platform.snapshot().window.title == "Slipstream Test Window"
+    assert platform.snapshot().window.title == "Groundjump Test Window"
 
 
 @pytest.mark.desktop
@@ -130,7 +130,7 @@ def test_real_keystrokes_and_stopping_them(platform, demo):
 
 def test_typing_never_spills_into_another_window(monkeypatch):
     """If something else comes to the front, typing stops instead of going there."""
-    from slipstream.platform.windows import keyboard
+    from groundjump.platform.windows import keyboard
 
     sent = []
     monkeypatch.setattr(keyboard, "_send", sent.append)
@@ -198,8 +198,8 @@ def test_moving_the_window(platform, demo):
 
 @pytest.mark.desktop
 def test_only_moves_made_elsewhere_count_as_the_users(platform):
-    """Puts the mouse back where it was. The counter tells Slipstream's own moves from others."""
-    from slipstream.platform.windows import keyboard
+    """Puts the mouse back where it was. The counter tells Groundjump's own moves from others."""
+    from groundjump.platform.windows import keyboard
 
     x, y, count = platform.pointer()
     try:
@@ -214,8 +214,8 @@ def test_only_moves_made_elsewhere_count_as_the_users(platform):
 
 @pytest.mark.desktop
 def test_a_real_click_gives_the_mouse_back(platform, demo, monkeypatch):
-    """Looks at Slipstream's own moves, because the user may be moving the mouse during the test."""
-    from slipstream.platform.windows import keyboard
+    """Looks at Groundjump's own moves, because the user may be moving the mouse during the test."""
+    from groundjump.platform.windows import keyboard
 
     seen, moves = [], []
     look, move = keyboard.pointer, keyboard._move

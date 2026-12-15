@@ -1,0 +1,213 @@
+"""Claude on the user's own subscription, through the Claude Code program they installed.
+
+Groundjump starts the official `claude` command and never sees, reads or stores the sign-in.
+Taking the subscription's token and calling the API with it is not allowed by Anthropic, and is
+deliberately not offered here. Docs checked 15/12/2026: code.claude.com/docs (headless, cli-reference).
+
+One process is started ahead and kept, because a kept connection answers about 0.4 seconds sooner.
+After each reply "/clear" empties its conversation, so requests know nothing of each other.
+Stopping a reply ends the process and starts a new one.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+import contextlib
+import json
+import os
+import shutil
+import subprocess
+import tempfile
+from collections.abc import AsyncIterator
+from pathlib import Path
+from typing import Any
+
+from .base import Model, ModelCaps, ModelError, Request
+
+DEFAULT_MODEL = "haiku"
+SIGN_IN = "Run: claude auth login"
+_KEEP = {"CLAUDE_CONFIG_DIR", "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_GIT_BASH_PATH"}
+_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+_LONGEST_LINE = 8 * 1024 * 1024
+
+
+def clean_environment(source: dict[str, str]) -> dict[str, str]:
+    """Without API keys, because Claude Code would use one before the subscription, and that costs
+    money separately. Also without settings left by a Claude session Groundjump was started from."""
+    kept = {k: v for k, v in source.items() if k in _KEEP or not k.upper().startswith(("ANTHROPIC", "CLAUDE"))}
+    return kept | {
+        "CLAUDE_CODE_DISABLE_THINKING": "1",  # thinking first would cost seconds per step
+        "CLAUDE_CODE_MAX_OUTPUT_TOKENS": "8000",
+        "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
+    }
+
+
+class ClaudeCode(Model):
+    def __init__(self, model: str = DEFAULT_MODEL, *, effort: str = "low", program: list[str] | None = None) -> None:
+        self.model, self.effort = model, effort
+        self.name = f"Claude {model} (your subscription)"
+        self.caps = ModelCaps(vision=True, tools=True, paid=True, coordinates="pixels", max_image_edge=1568)
+        self._program = program
+        self._environment = clean_environment(dict(os.environ))
+        self._signed_in = False
+        self._folder = tempfile.TemporaryDirectory(prefix="groundjump-claude-", ignore_cleanup_errors=True)
+        self._spare: asyncio.subprocess.Process | None = None
+        self._tidying: asyncio.Future[None] | None = None
+        self._spare_system = ""
+
+    async def prepare(self) -> None:
+        if self._signed_in:
+            return
+        if self._program is None:
+            found = shutil.which("claude")
+            if not found:
+                raise ModelError("Claude Code is not installed. Get it from claude.com/claude-code, then run: claude auth login")
+            self._program = [found]
+        process = await self._start(["auth", "status"])
+        try:
+            out, _ = await asyncio.wait_for(process.communicate(), 20)
+            status = json.loads(out)
+        except (TimeoutError, ValueError) as exc:
+            await _end(process)
+            raise ModelError(f"could not check the Claude sign-in. {SIGN_IN}") from exc
+        if not status.get("loggedIn"):
+            raise ModelError(f"Claude Code is not signed in. {SIGN_IN}")
+        if "key" in str(status.get("authMethod", "")).casefold():
+            raise ModelError(
+                f"Claude Code is signed in with an API key, which is billed separately, not with your subscription. {SIGN_IN}"
+            )
+        self._signed_in = True
+
+    async def expect(self, system: str) -> None:
+        await self.prepare()
+        await self._tidied()
+        if self._spare and self._spare.returncode is None and self._spare_system == system:
+            return
+        await _end(self._spare)
+        self._spare, self._spare_system = await self._open(system), system
+
+    async def stream(self, request: Request) -> AsyncIterator[str]:
+        await self.expect(request.system)
+        process, self._spare = self._spare, None
+        assert process
+        finished = False
+        try:
+            try:
+                process.stdin.write(_message(request))
+                await process.stdin.drain()
+                async with contextlib.aclosing(_read(process)) as reply:
+                    async for text in reply:
+                        yield text
+                finished = True
+            except OSError as exc:
+                raise ModelError("Claude Code stopped unexpectedly") from exc
+        finally:
+            # A task of its own: nobody waits for it, and stopping an order cannot interrupt it.
+            self._tidying = asyncio.ensure_future(self._tidy(process, finished, request.system))
+
+    async def _tidy(self, process: asyncio.subprocess.Process, finished: bool, system: str) -> None:
+        """Make a process ready for the next request: this one if it is at rest, or a new one."""
+        if await _clear(process, finished):
+            self._spare = process
+            return
+        await _end(process)
+        with contextlib.suppress(ModelError):  # the next request will say what is wrong
+            self._spare = await self._open(system)
+
+    async def _tidied(self) -> None:
+        if self._tidying:
+            await asyncio.shield(self._tidying)
+            self._tidying = None
+
+    async def close(self) -> None:
+        await self._tidied()
+        await _end(self._spare)
+        self._spare = None
+        self._folder.cleanup()
+
+    async def _open(self, system: str) -> asyncio.subprocess.Process:
+        instructions = Path(self._folder.name) / "instructions.txt"
+        instructions.write_text(system, encoding="utf-8")
+        return await self._start([
+            "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
+            "--include-partial-messages", "--model", self.model, "--effort", self.effort,
+            "--system-prompt-file", str(instructions),
+            # Claude may only write text here: no tools, and nothing from the user's own setup.
+            # Safe mode also turns off skills. "/clear" needs the built-in commands to stay on.
+            "--safe-mode", "--tools", "", "--strict-mcp-config", "--no-session-persistence",
+        ])  # fmt: skip
+
+    async def _start(self, arguments: list[str]) -> asyncio.subprocess.Process:
+        assert self._program
+        try:
+            return await asyncio.create_subprocess_exec(
+                *self._program, *arguments,
+                stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
+                env=self._environment, cwd=self._folder.name, limit=_LONGEST_LINE, creationflags=_NO_WINDOW,
+            )  # fmt: skip
+        except OSError as exc:
+            raise ModelError(f"could not start Claude Code: {exc}") from exc
+
+
+async def _clear(process: asyncio.subprocess.Process, finished: bool) -> bool:
+    """Empty the conversation. False when that is not certain, and then the process must go.
+
+    The caller may have left in the middle of a reply. Usually only its last bytes are missing,
+    so wait a moment for them. A reply that goes on longer was stopped, and is ended.
+    """
+    cleared = False
+    try:
+        if not finished:
+            async with asyncio.timeout(0.5), contextlib.aclosing(_read(process)) as rest:
+                async for _ in rest:
+                    pass
+        async with asyncio.timeout(2):
+            process.stdin.write(_message(Request("", "/clear")))
+            await process.stdin.drain()
+            async for line in process.stdout:
+                data = json.loads(line)
+                cleared |= data.get("type") == "conversation_reset"
+                if data.get("type") == "result":
+                    return cleared
+    except (OSError, ValueError, TimeoutError, ModelError):
+        pass
+    return False
+
+
+def _message(request: Request) -> bytes:
+    content: list[dict[str, Any]] = []
+    if request.picture:
+        data = base64.b64encode(request.picture.data).decode()
+        source = {"type": "base64", "media_type": request.picture.media_type, "data": data}
+        content.append({"type": "image", "source": source})
+    content.append({"type": "text", "text": request.user})
+    message = {"type": "user", "message": {"role": "user", "content": content}, "parent_tool_use_id": None}
+    return json.dumps(message).encode() + b"\n"
+
+
+async def _read(process: asyncio.subprocess.Process) -> AsyncIterator[str]:
+    async for line in process.stdout:
+        try:
+            data = json.loads(line)
+        except ValueError:
+            continue
+        kind, event = data.get("type"), data.get("event") or {}
+        if kind == "stream_event" and event.get("type") == "content_block_delta":
+            if text := event["delta"].get("text"):
+                yield text
+        elif kind == "stream_event" and (event.get("delta") or {}).get("stop_reason") == "refusal":
+            raise ModelError("Claude declined this request")
+        elif kind == "result":
+            if data.get("is_error") or data.get("subtype") != "success":
+                detail = data.get("result") or "; ".join(map(str, data.get("errors") or [])) or data.get("subtype")
+                raise ModelError(f"Claude: {str(detail)[:300]}")
+            return
+    raise ModelError(f"Claude Code stopped without an answer. Check the sign-in: {SIGN_IN.removeprefix('Run: ')}")
+
+
+async def _end(process: asyncio.subprocess.Process | None) -> None:
+    if process and process.returncode is None:
+        with contextlib.suppress(ProcessLookupError):
+            process.kill()
+        await process.wait()

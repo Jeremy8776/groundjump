@@ -7,14 +7,14 @@ import numpy as np
 import pytest
 from helpers import Rig, say
 
-from slipstream.commands.base import CommandProvider, CommandRegistry, CommandSpec
-from slipstream.commands.mcp import McpProvider
-from slipstream.config import ConfigError, load, parse
-from slipstream.core.latency import Trace, TraceLog
-from slipstream.core.picture import fit
-from slipstream.voice.base import SAMPLE_RATE, Transcriber
-from slipstream.voice.listener import Listener
-from slipstream.voice.segmenter import Segmenter
+from groundjump.commands.base import CommandProvider, CommandRegistry, CommandSpec
+from groundjump.commands.mcp import McpProvider
+from groundjump.config import ConfigError, load, parse
+from groundjump.core.latency import Trace, TraceLog
+from groundjump.core.picture import fit
+from groundjump.voice.base import SAMPLE_RATE, Transcriber
+from groundjump.voice.listener import Listener
+from groundjump.voice.segmenter import Segmenter
 
 # -------------------------------------------------------------------- voice
 

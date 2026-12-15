@@ -8,12 +8,12 @@ import httpx
 import httpx2
 import pytest
 
-from slipstream.models import ollama, registry
-from slipstream.models.anthropic_sdk import Claude
-from slipstream.models.base import ModelError, Picture, Request
-from slipstream.models.gemini import Gemini
-from slipstream.models.ollama import Ollama
-from slipstream.models.openai_compat import PRESETS, OpenAICompatible
+from groundjump.models import ollama, registry
+from groundjump.models.anthropic_sdk import Claude
+from groundjump.models.base import ModelError, Picture, Request
+from groundjump.models.gemini import Gemini
+from groundjump.models.ollama import Ollama
+from groundjump.models.openai_compat import PRESETS, OpenAICompatible
 
 ASK = Request("SYSTEM", "USER", Picture(b"jpeg", 100, 50))
 PIXELS = base64.b64encode(b"jpeg").decode()
