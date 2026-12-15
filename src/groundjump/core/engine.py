@@ -329,10 +329,12 @@ class Engine:
     async def _think(self, task: Task, look: Look) -> tuple[Outcome, Snapshot]:
         """A turn, on a look at the screen that may not have held still yet. If it did not, the turn starts
         again on the newer screen, and nothing from the old reply is done."""
+        picture = task.want_picture  # making a request uses it up, and the next one needs it as much
         while True:
             try:
                 return await self._turn(task, look), look.snap
             except Stale as stale:
+                task.want_picture = picture
                 look = await self.settler.retry(task, look, stale)
 
     async def _turn(self, task: Task, look: Look) -> Outcome:

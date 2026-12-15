@@ -191,3 +191,16 @@ async def test_stop_ends_the_wait_for_a_change():
         assert time.monotonic() - started < 1
         screen.notices = False
         assert (await r.order("press bold"))["ok"]  # the worker thread is free again
+
+
+async def test_a_request_made_again_still_carries_the_picture_it_was_asked_for():
+    screen = Screen()
+    screen.after_click = ["first", "second"]
+    by_sight = say({"do": "click_at", "x": 500, "y": 500, "label": "Next"})
+
+    async with rig(screen, [say({"do": "look"}), by_sight, say({"do": "done"}), say({"do": "done"})], caps=ModelCaps(vision=True)) as r:
+        screen.under_pointer = screen.named("Next")
+        screen.click_at = lambda x, y, how, cancel: screen.click(screen.named("Next"), how, cancel)
+        assert (await r.order("count"))["ok"]
+        assert r.engine.last_trace.steps.count("restart") == 1
+        assert [bool(q.picture) for q in r.model.requests] == [False, True, True, True]
