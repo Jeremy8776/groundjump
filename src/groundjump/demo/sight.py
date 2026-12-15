@@ -14,6 +14,11 @@ target in desktop pixels, and the median time to the click_at line. Refinements 
 from the same answers: "snap" with every element in the accessibility list (as when the icons
 are there but have no names), "snap, target unlisted" (the risk case: the target is missing
 from the list and a neighbour is not), and a second look at an enlarged crop.
+
+Measured 15/12/2026, RTX 3090, 52 targets, --hint --second, picture edge 960 / 900 tokens:
+qwen3.6 first look 58% (icons 52%), second look 73% (icons 90%), 1.25 s median in all.
+gemma4:26b first look 10% (icons 5%), second look 48% (icons 81%), 1.0 s. gemma4 (small)
+cannot point: calibration refuses it. Without --hint all three click made-up ids instead.
 """
 
 from __future__ import annotations
