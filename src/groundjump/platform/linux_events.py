@@ -26,6 +26,8 @@ class Watcher:
     def __init__(self, bus: Bus) -> None:
         self.bus = bus
         self.app = ""  # bus name of the target window's app. "": any app counts
+        self.typing = ""  # bus name of the app that is being typed into
+        self.inserted = 0  # characters it took in, told by its text-changed events
         self._seen = threading.Event()
         self._ready = threading.Event()
         self._loop: Any = None
@@ -57,9 +59,25 @@ class Watcher:
                 self.bus.connection.signal_unsubscribe(subscription)
             context.pop_thread_default()
 
-    def _event(self, _connection: Any, sender: str, _path: str, interface: str, member: str, *_: Any) -> None:
+    def _event(self, _connection: Any, sender: str, _path: str, interface: str, member: str, args: Any, *_: Any) -> None:
         if not self.app or sender == self.app or (interface.endswith("Window") and member == "Activate"):
             self._seen.set()
+        if member == "TextChanged" and sender == self.typing and args.get_child_value(0).get_string().startswith("insert"):
+            self.inserted += args.get_child_value(2).get_int32()  # how many characters the app has taken in
+
+    def count_typing(self, app: str) -> int:
+        """From now on, count the characters that `app` takes in. Returns the count so far."""
+        self.typing = app
+        return self.inserted
+
+    def keep_pace(self, app_has: int, cancel: CancelToken, seconds: float) -> bool:
+        """Wait until the count reaches `app_has`. False when it did not within `seconds`."""
+        deadline = time.monotonic() + seconds
+        while self.inserted < app_has:
+            if time.monotonic() > deadline:
+                return False
+            cancel.sleep(0.002)
+        return True
 
     def watch(self, app: str) -> None:
         self.app = app

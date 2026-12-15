@@ -27,6 +27,7 @@ from .linux_bus import (
     EXPANDED,
     FOCUSED,
     PASSWORD_ROLE,
+    PROPERTIES,
     ROLES,
     SCREEN,
     SELECTED,
@@ -67,39 +68,64 @@ def _named_by_label(elements: list[Element]) -> list[Element]:
 class Tree:
     def __init__(self, bus: Bus) -> None:
         self.bus = bus
+        # Role and interfaces never change in an element's life, and apps do not reuse paths, so they are
+        # kept between reads. That saves two of five calls per element. A read for the safety check is fresh.
+        self._kinds: dict[Ref, tuple[int, frozenset[str]]] = {}
+        self._name = bus.variant("(ss)", (ACCESSIBLE, "Name"))
+        self._description = bus.variant("(ss)", (ACCESSIBLE, "Description"))
+        self._screen = bus.variant("(u)", (SCREEN,))
+        self._value = bus.variant("(ii)", (0, MAX_VALUE))
 
-    def _ask(self, ref: Ref) -> list[tuple[Ref, str, str, Any]]:
-        props = self.bus.variant("(s)", (ACCESSIBLE,))
-        return [
-            (ref, ACCESSIBLE, "GetRole", None),
-            (ref, "org.freedesktop.DBus.Properties", "GetAll", props),
-            (ref, ACCESSIBLE, "GetState", None),
-            (ref, ACCESSIBLE, "GetInterfaces", None),
-            (ref, COMPONENT, "GetExtents", self.bus.variant("(u)", (SCREEN,))),
-        ]
-
-    def read(self, refs: Sequence[Ref], first_id: int = 1, within: Rect | None = None, keep_all: bool = False) -> list[Element]:
+    def read(
+        self, refs: Sequence[Ref], first_id: int = 1, within: Rect | None = None, keep_all: bool = False, fresh: bool = False
+    ) -> list[Element]:
         """Elements in the order of `refs`. Gone, hidden or (unless `keep_all`) uninteresting ones are left out."""
-        replies = self.bus.many([request for ref in refs for request in self._ask(ref)])
+        asked: list[tuple[Ref, str, str, Any]] = []
+        starts: list[tuple[int, tuple[int, frozenset[str]] | None]] = []
+        for ref in refs:
+            known = None if fresh else self._kinds.get(ref)
+            starts.append((len(asked), known))
+            if known is None:
+                asked += [(ref, ACCESSIBLE, "GetRole", None), (ref, ACCESSIBLE, "GetInterfaces", None)]
+            asked += [(ref, PROPERTIES, "Get", self._name), (ref, ACCESSIBLE, "GetState", None),
+                      (ref, COMPONENT, "GetExtents", self._screen)]  # fmt: skip
+        replies = self.bus.many(asked)
         found: list[tuple[Ref, dict[str, Any]]] = []
-        for n, ref in enumerate(refs):
-            role, props, states, interfaces, extents = replies[n * 5 : n * 5 + 5]
-            if not all(isinstance(r, tuple) for r in (role, props, states)):
-                continue  # it went away while it was being read
+        for ref, (at, known) in zip(refs, starts, strict=True):
+            if known is None:
+                role, interfaces = replies[at : at + 2]
+                if not isinstance(role, tuple):
+                    continue  # it went away while it was being read
+                at += 2
+                known = (role[0], frozenset(interfaces[0]) if isinstance(interfaces, tuple) else frozenset())
+                if len(self._kinds) > 50_000:
+                    self._kinds.clear()
+                self._kinds[ref] = known
+            name, states, extents = replies[at : at + 3]
+            if not isinstance(name, tuple) or not isinstance(states, tuple):
+                continue
             states, rect = states[0], _rect(extents)
             if has(states, DEFUNCT) or not has(states, SHOWING):
                 continue
             if within and (rect is None or not within.shared(rect)):
                 continue  # scrolled out of sight
-            interfaces = set(interfaces[0]) if isinstance(interfaces, tuple) else set()
-            raw = {"role": role[0], "props": props[0], "states": states, "interfaces": interfaces, "rect": rect}
-            found.append((ref, raw))
-        texts = self.bus.many(
-            [(ref, TEXT, "GetText", self.bus.variant("(ii)", (0, MAX_VALUE))) for ref, raw in found if self._has_value(raw)]
-        )
-        elements, texts_left = [], iter(texts)
+            found.append((ref, {"role": known[0], "interfaces": known[1], "name": str(name[0]), "states": states, "rect": rect}))
+        return self._finish(found, first_id, keep_all)
+
+    def _finish(self, found: list[tuple[Ref, dict[str, Any]]], first_id: int, keep_all: bool) -> list[Element]:
+        """Second round trip: the text of fields, and the help text of elements without a name."""
+        asked: list[tuple[Ref, str, str, Any]] = []
         for ref, raw in found:
-            value = next(texts_left) if self._has_value(raw) else None
+            if self._has_value(raw):
+                asked.append((ref, TEXT, "GetText", self._value))
+            if not raw["name"]:
+                asked.append((ref, PROPERTIES, "Get", self._description))
+        replies = iter(self.bus.many(asked))
+        elements: list[Element] = []
+        for ref, raw in found:
+            value = next(replies) if self._has_value(raw) else None
+            hint = next(replies) if not raw["name"] else None
+            raw["hint"] = str(hint[0]) if isinstance(hint, tuple) else ""
             element = self._element(ref, raw, value[0] if isinstance(value, tuple) else "", first_id + len(elements))
             if keep_all or element.actions or (element.role in {"text", "scrollarea"} and element.name):
                 elements.append(element)
@@ -125,7 +151,7 @@ class Tree:
         return Element(
             id=element_id,
             role=role,
-            name=" ".join(str(raw["props"].get("Name", "")).split()),
+            name=" ".join(raw["name"].split()),
             value=value if "set" in actions else "",
             enabled=has(states, SENSITIVE),
             focused=has(states, FOCUSED),
@@ -135,7 +161,7 @@ class Tree:
             expanded=has(states, EXPANDED) if has(states, EXPANDABLE) else None,
             rect=raw["rect"],
             actions=frozenset(actions),
-            hint=str(raw["props"].get("Description", "")),
+            hint=raw["hint"],
             handle=ref,
         )
 
@@ -150,12 +176,12 @@ class Tree:
         return [replace(e, id=n) for n, e in enumerate(elements[:MAX_ELEMENTS], 1)], cut
 
     def refresh(self, element: Element) -> Element | None:
-        found = self.read([element.handle], element.id, keep_all=True)
+        found = self.read([element.handle], element.id, keep_all=True, fresh=True)
         return found[0] if found else None
 
     def focused(self, frame: Ref) -> Element | None:
         refs = self.bus.matches(frame, [], (SHOWING, FOCUSED), count=1)
-        found = self.read(refs[:1], keep_all=True)
+        found = self.read(refs[:1], keep_all=True, fresh=True)
         return found[0] if found else None
 
     def at(self, frame: Ref, x: int, y: int) -> Element | None:
@@ -169,7 +195,7 @@ class Tree:
             if child.path in {"/org/a11y/atspi/null", here.path} or not child.bus:
                 break
             path.append(here := child)
-        found = self.read(path, keep_all=True)
+        found = self.read(path, keep_all=True, fresh=True)
         useful = [e for e in found if e.actions or e.name]
         return (useful or found or [None])[-1]
 

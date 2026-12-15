@@ -18,6 +18,7 @@ from .base import PlatformError
 ACCESSIBLE, COMPONENT, ACTION = "org.a11y.atspi.Accessible", "org.a11y.atspi.Component", "org.a11y.atspi.Action"
 TEXT, EDITABLE, COLLECTION = "org.a11y.atspi.Text", "org.a11y.atspi.EditableText", "org.a11y.atspi.Collection"
 REGISTRY, ROOT = "org.a11y.atspi.Registry", "/org/a11y/atspi/accessible/root"
+PROPERTIES = "org.freedesktop.DBus.Properties"
 SCREEN = 0  # coordinates on the whole desktop
 
 # role number -> Groundjump role

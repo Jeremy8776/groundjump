@@ -236,19 +236,26 @@ class X11:
             if turn + 1 < times:
                 cancel.sleep(0.012)
 
-    def type_text(self, text: str, cancel: CancelToken, guard: Guard, newline: Callable[[], None]) -> None:
-        """Checks `guard` before every character, so nothing goes to a window that came to the front."""
+    def type_text(
+        self, text: str, cancel: CancelToken, guard: Guard, newline: Callable[[], None], pace: Callable[[int], None]
+    ) -> None:
+        """Checks `guard` before every character, so nothing goes to a window that came to the front. Calls
+        `pace` with the number of characters sent after every few, so the caller can wait for the app."""
         self.wait_for_free_modifiers(cancel)
         syms, spare = self._layout()
         shift = syms[self.keysym("Shift_L")][0]
         borrowed: dict[int, int] = {}  # keysym -> spare key code
+        sent = 0
         try:
             for char in text:
+                if char != "\n" and sent and sent % 8 == 0:
+                    pace(sent)
                 cancel.check()
                 guard()
                 if char == "\n":
                     newline()
                     continue
+                sent += 1
                 sym = self.XK.string_to_keysym("Tab") if char == "\t" else self._char_keysym(char)
                 code, index = syms.get(sym) or (self._borrow(sym, borrowed, spare), 0)
                 with self.lock:
@@ -329,6 +336,9 @@ class X11:
             guard()
             for _ in range(2 if how == "double" else 1):
                 self.button(number, True)
+                # Released in the same instant, a press was sometimes lost under Openbox, which holds the
+                # pointer for a moment to raise the window. 0 ms lost 3 of 24 presses, 10 ms none of 24 or in 10 test runs.
+                time.sleep(0.01)
                 self.button(number, False)
 
     def wheel(self, x: int, y: int, direction: str, amount: int, cancel: CancelToken, guard: Guard) -> None:

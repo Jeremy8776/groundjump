@@ -30,6 +30,7 @@ SHORTCUTS = {
     "undo": "ctrl+z", "redo": "ctrl+shift+z", "copy": "ctrl+c", "paste": "ctrl+v", "select_all": "ctrl+a",
     "save": "ctrl+s", "back": "alt+left", "new_tab": "ctrl+t", "next_tab": "ctrl+tab",
 }  # fmt: skip
+AHEAD = 32  # characters typed that the app has not taken in yet
 WAYLAND_NOTE = (
     "On this Wayland desktop you can only press elements and fill in fields. Typing, keys, scrolling, clicking "
     'at a place and switching windows are impossible: if the order needs them, say so in "done".'
@@ -283,20 +284,33 @@ class LinuxPlatform(Platform):
         self.tree.focus(element)
         self._need_x("type").chord("ctrl+a", 1, cancel, guard)
         if text:
-            self._type(text, cancel, guard)
+            self._type(text, cancel, guard, element.handle.bus)
         else:
             self._need_x("type").chord("delete", 1, cancel, guard)
 
     def type_text(self, text: str, cancel: CancelToken) -> None:
         window, frame = self._bring_to_front()
-        self._type(text, cancel, self._guard(window))
-        if frame:
+        if not self._type(text, cancel, self._guard(window), frame.bus if frame else "") and frame:
             self._wait_until_typed(frame, text, cancel)
 
-    def _type(self, text: str, cancel: CancelToken, guard: Any) -> None:
+    def _type(self, text: str, cancel: CancelToken, guard: Any, app: str) -> bool:
+        """Keys must not outrun the app, or it goes on typing long after a stop. So while the app reports the
+        text it takes in, at most AHEAD characters are on their way; an app that reports nothing gets a fixed
+        pace. True when the app reported taking in all of it."""
         x = self._need_x("type")
         plain = "".join(c for c in text.replace("\r\n", "\n") if c >= " " or c in "\n\t")
-        x.type_text(plain, cancel, guard, lambda: x.chord("shift+Return", 1, cancel, guard))
+        start, reported = self.watcher.count_typing(app) if app else 0, bool(app)
+
+        def pace(sent: int) -> None:
+            nonlocal reported
+            if reported:
+                reported = self.watcher.keep_pace(start + sent - AHEAD, cancel, 0.5)
+            else:
+                cancel.sleep(0.004)
+
+        x.type_text(plain, cancel, guard, lambda: x.chord("shift+Return", 1, cancel, guard), pace)
+        typed = sum(1 for c in plain if c != "\n")
+        return reported and self.watcher.keep_pace(start + typed, cancel, 0.6)
 
     def _wait_until_typed(self, frame: Ref, text: str, cancel: CancelToken) -> None:
         """Keys wait in a queue. Without this, a following "press Send" through AT-SPI could overtake them."""

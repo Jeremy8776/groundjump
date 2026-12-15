@@ -37,11 +37,20 @@ APP = Path(__file__).with_name("linux_testapp.py")
 XVFB = os.environ.get("GROUNDJUMP_XVFB") == "1"
 
 
+def _logs() -> str:
+    """What the test windows said, and whether they still run, for failures."""
+    return "\n".join(f"{w.path.name} {'runs' if w.process.poll() is None else f'ended with {w.process.poll()}'}: {w.log.read_text(errors='replace')[-800:]}" for w in GtkWindow.made)
+
+
 class GtkWindow:
+    made: list["GtkWindow"] = []
+
     def __init__(self, folder: Path, *extra: str) -> None:
         self.path = folder / f"state{len(extra)}{time.monotonic_ns()}.json"
-        self.process = subprocess.Popen([sys.executable, str(APP), str(self.path), *extra],
-                                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)  # fmt: skip
+        self.log = self.path.with_suffix(".log")
+        with self.log.open("wb") as log:
+            self.process = subprocess.Popen([sys.executable, str(APP), str(self.path), *extra], stdout=log, stderr=log)
+        GtkWindow.made.append(self)
         self.wait_for(lambda s: s["ready"])
         time.sleep(0.3)  # the window manager still has to show it
 
@@ -57,8 +66,9 @@ class GtkWindow:
             state = self.state()
             if state.get("ready") and test(state):
                 return state
-            if time.monotonic() > deadline:
-                raise AssertionError(f"the test window never got there: { {k: str(v)[:80] for k, v in state.items()} }")
+            if time.monotonic() > deadline or self.process.poll() is not None:
+                said = self.log.read_text(encoding="utf-8", errors="replace")[-2000:]
+                raise AssertionError(f"the test window never got there: { {k: str(v)[:80] for k, v in state.items()} }\n{said}")
             time.sleep(0.02)
 
     def close(self) -> None:
@@ -83,7 +93,10 @@ def platform(app):
 
 
 def named(platform, name, role=""):
-    return next(e for e in platform.snapshot().elements if e.name == name and role in ("", e.role))
+    snap = platform.snapshot()
+    found = next((e for e in snap.elements if e.name == name and role in ("", e.role)), None)
+    assert found, f"no {role or 'element'} {name!r} in:\n{snap.render()}\n{_logs()}"
+    return found
 
 
 def test_reading_the_window(platform):
@@ -177,7 +190,7 @@ def test_clicks_by_position_and_the_mouse_goes_back(platform, app):
     count = len(app.state()["clicks"])
     for how in ("left", "double", "right"):
         platform.click_at(*area, how, GO)
-        time.sleep(0.5)  # longer than a double click takes, so that two of these do not make one
+        time.sleep(1.1)  # longer than any double-click time, so that two of these are never joined into one
     clicks = app.wait_for(lambda s: len(s["clicks"]) >= count + 4)["clicks"][count:]
     assert clicks == ["left", "left", "left", "double", "right"][-len(clicks) :] and clicks[-1] == "right"
     after = platform.pointer()
