@@ -73,19 +73,6 @@ class TargetReader:
         return _clicks(screen[cell][0], finish=False) if cell in screen else DONE
 
 
-class NextPresser:
-    """Presses Next for as long as there is one. `too_far` also presses Finish, which nobody asked for."""
-
-    def __init__(self, *, too_far: bool = False) -> None:
-        self.too_far = too_far
-
-    def __call__(self, request: Request) -> str:
-        screen = read_screen(request.user)
-        if "Next" in screen:
-            return _clicks(screen["Next"][0], finish=False)
-        return _clicks(screen["Finish"][0]) if self.too_far and "Finish" in screen else DONE
-
-
 class PolicyModel(Model):
     """A model that answers each request with what its policy returns, as one chunk."""
 

@@ -7,8 +7,8 @@ them, including when the scripted model presses the wrong cell on purpose.
 import asyncio
 
 from groundjump.demo import clicks
-from groundjump.demo.clicks_models import NextPresser, PolicyModel, TargetReader, known_order, read_screen
-from groundjump.demo.clicks_runs import KNOWN_NAMES, NOT_SUPPORTED, next_button, targets
+from groundjump.demo.clicks_models import PolicyModel, TargetReader, known_order, read_screen
+from groundjump.demo.clicks_runs import KNOWN_NAMES, next_button, targets
 from groundjump.demo.clicks_runs import known_order as measure_known
 from groundjump.demo.clicks_score import Round, gaps, judge_order, summarise
 from groundjump.demo.clicks_sim import TARGET_COUNT, PretendBoard, target_sequence
@@ -95,11 +95,17 @@ def test_targets_the_model_gives_up_on_are_missed():
     assert (result.right, result.wrong, result.missed) == (5, 0, TARGET_COUNT - 5)
 
 
-def test_next_is_pressed_until_finish_shows_and_pressing_finish_is_wrong():
-    result = asyncio.run(next_button(PretendBoard(), rounds=1, model=PolicyModel(NextPresser())))
+def test_next_is_pressed_until_finish_shows_with_no_model():
+    result = asyncio.run(next_button(PretendBoard(), rounds=1))
     assert (result.right, result.wrong, result.missed) == (20, 0, 0)
-    result = asyncio.run(next_button(PretendBoard(), rounds=1, model=PolicyModel(NextPresser(too_far=True))))
-    assert (result.right, result.wrong, result.missed) == (20, 1, 0)
+
+
+def test_pressing_finish_goes_past_the_order_and_is_wrong():
+    board = PretendBoard()
+    board.platform._start_next()
+    for _ in range(21):
+        board.platform._next_press()
+    assert (board.state()["next_presses"], board.state()["next_wrong"]) == (20, 1)
 
 
 def test_a_press_on_the_board_during_the_next_task_is_wrong():
@@ -107,10 +113,6 @@ def test_a_press_on_the_board_during_the_next_task_is_wrong():
     board.platform._start_next()
     board.platform._cell("Top left")
     assert board.state()["next_wrong"] == 1
-
-
-def test_the_next_order_without_a_model_is_not_supported():
-    assert asyncio.run(next_button(PretendBoard(), rounds=1)) == NOT_SUPPORTED
 
 
 def test_parts_that_need_a_model_say_so_without_one():
@@ -121,7 +123,7 @@ def test_parts_that_need_a_model_say_so_without_one():
 def test_the_simulated_run_prints_three_parts_on_any_os():
     results = asyncio.run(clicks.simulated(runs=10))
     known, aimed, plain = results
-    assert known.right == 9 and aimed.right == TARGET_COUNT and plain == NOT_SUPPORTED
+    assert known.right == 9 and aimed.right == TARGET_COUNT and (plain.right, plain.wrong, plain.missed) == (20, 0, 0)
 
 
 def test_the_snapshot_time_is_what_the_pretend_window_takes():

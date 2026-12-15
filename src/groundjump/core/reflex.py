@@ -10,7 +10,9 @@ Invariants, each round:
 - CONFIRM asks the user every time, as a single click does, and grants work the same; BLOCK ends it;
 - another window in front ends it, and the stop token is checked;
 - the same element on an unchanged screen is only pressed again after the last press visibly did
-  something, unless the order asked for a count ("press plus five times").
+  something, unless the order asked for a count ("press plus five times");
+- a change only counts once the screen holds still and is not loading: "Loading" beside the old Next
+  button is not the next page. A counted press that shows nothing waits COUNT_S before the next one.
 Hard caps: MAX_PRESSES presses, and QUIET_S seconds without anything to press.
 The loop ends with Outcome.LOOK (or DENIED) and one history line: presses, why it stopped, what is on screen.
 """
@@ -18,6 +20,7 @@ The loop ends with Outcome.LOOK (or DENIED) and one history line: presses, why i
 from __future__ import annotations
 
 import asyncio
+import re
 import time
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
@@ -36,12 +39,15 @@ if TYPE_CHECKING:
 MAX_PRESSES = 50
 QUIET_S = 4.0  # without anything to press, or without any effect of the last press
 POLL_S = 0.02  # between looks, when the platform cannot say that something changed
+STILL_S = 0.03  # without a further change, the screen holds still
+RESTLESS_S = 0.4  # a screen that never holds still, such as one with a clock or a video, is used as it is
+COUNT_S = 0.25  # for a counted press to show, as the engine allows any other action
+_LOADING = re.compile(r"\b(?:loading|please wait|one moment|processing|working on it)\b", re.I)
 
 
 @dataclass
 class _Press:
     key: tuple[object, ...]  # which element, where
-    look: int  # the whole screen when it was pressed
     at: float
     changed: bool = False  # the screen has looked different since, at least once
 
@@ -89,17 +95,14 @@ class _Loop:
             if element is None and _tied(action.name, snap):
                 self.why = f'more than one thing matches "{clip(action.name, 60)}"'
                 return Outcome.LOOK
-            look = _look(snap)
-            if last and look != last.look:
-                last.changed = True
             stuck = bool(element and last and not self.counted and last.key == _key(element) and not last.changed)
             if element is None or stuck:
                 since = last.at if stuck and last else quiet_since
                 if time.monotonic() - since > QUIET_S:
-                    what = "pressing it changed nothing on the screen" if stuck else f'nothing called "{clip(action.name, 60)}" to press'
+                    what = "pressing it did not bring anything new" if stuck else f'nothing called "{clip(action.name, 60)}" to press'
                     self.why = f"{what} for {QUIET_S:g} s"
                     return Outcome.LOOK
-                self.snap = await self.ex.worker.run(_changed, self.platform, look, since + QUIET_S, task.action_token)
+                await self._next_look(snap, since + QUIET_S, last)
                 continue
             outcome = await self._press(element)
             if isinstance(outcome, Outcome):
@@ -108,11 +111,19 @@ class _Loop:
                 if time.monotonic() - quiet_since > QUIET_S:
                     self.why = f"{element.describe()} kept changing as it was read"
                     return Outcome.LOOK
-                self.snap = await self.ex.worker.run(_changed, self.platform, look, quiet_since + QUIET_S, task.action_token)
+                await self._next_look(snap, quiet_since + QUIET_S, last)
                 continue
-            last = _Press(_key(element), look, time.monotonic())
+            last = _Press(_key(element), time.monotonic())
             quiet_since = last.at
-            self.snap = await self.ex.worker.run(self.platform.snapshot)
+            if self.presses < self.cap:
+                await self._next_look(snap, last.at + (COUNT_S if self.counted else QUIET_S), last)
+            else:
+                self.snap = await self.ex.worker.run(self.platform.snapshot)
+
+    async def _next_look(self, before: Snapshot, deadline: float, last: _Press | None) -> None:
+        self.snap, changed = await self.ex.worker.run(_changed, self.platform, before, deadline, self.task.action_token)
+        if last and changed:
+            last.changed = True
 
     async def _press(self, element: Element) -> Outcome | bool:
         """One press of a freshly read target. An outcome ends the loop. False: not pressed, look again."""
@@ -191,17 +202,36 @@ class _Loop:
         return Outcome.LOOK
 
 
-def _changed(platform: Platform, before: int, deadline: float, token: CancelToken) -> Snapshot:
-    """Worker thread. The next snapshot that looks different, or the last one at the deadline."""
+def _changed(platform: Platform, before: Snapshot, deadline: float, token: CancelToken) -> tuple[Snapshot, bool]:
+    """Worker thread. The next snapshot that holds still and is not loading after something changed, or the last
+    one at the deadline. And whether anything changed: a new target can look just like the old one."""
+    old, loading = _look(before), _loading(before)
+    previous, restless_until, differs = None, 0.0, False
     while True:
         token.check()
         platform.watch()  # before the look, so nothing that happens after it is missed
         snap = platform.snapshot()
-        left = deadline - time.monotonic()
-        if _look(snap) != before or left <= 0:
-            return snap
-        if platform.changed(left, token) is None:
+        now, look = time.monotonic(), _look(snap)
+        left = deadline - now
+        differs = differs or look != old
+        if left <= 0:
+            return snap, differs and _loading(snap) <= loading  # still loading: let the model look
+        waiting = not differs or _loading(snap) > loading
+        if not waiting:
+            restless_until = restless_until or now + RESTLESS_S
+            if look == previous or now >= restless_until:
+                return snap, True
+        previous = look
+        sign = platform.changed(left if waiting else STILL_S, token)
+        if sign is False and not waiting:
+            return snap, True
+        if sign is None:
             token.sleep(min(POLL_S, left))
+
+
+def _loading(snap: Snapshot) -> int:
+    """How many things on the screen say that it is still loading."""
+    return sum(1 for e in snap.elements if e.role == "progress" or (not e.clickable and _LOADING.search(e.name)))
 
 
 def _look(snap: Snapshot) -> int:

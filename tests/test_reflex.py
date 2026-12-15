@@ -2,6 +2,7 @@
 
 import threading
 import time
+from dataclasses import replace
 
 import pytest
 from helpers import Rig
@@ -94,7 +95,7 @@ async def test_without_a_count_a_press_that_does_nothing_is_not_repeated():
     platform = MockPlatform([button("Next")])
     outcome, task, _ = await run(platform, repeat(name="Next", until="Finish"))
     assert presses(platform, "Next") == 1 and task.troubles == 1
-    assert "changed nothing" in task.history[-1]
+    assert "did not bring anything new" in task.history[-1]
 
 
 async def test_a_near_tie_hands_back_to_the_model():
@@ -184,28 +185,84 @@ async def test_the_limit_is_kept():
     assert presses(platform, "Next") == 4 and task.troubles == 1  # Finish never came
 
 
+class Slowly(MockPlatform):
+    """A press shows the next `steps` one after another, `gap` seconds apart, as a page that loads does."""
+
+    def __init__(self, steps, gap: float) -> None:
+        super().__init__([Element(0, "text", "Page 1"), button("Next")])
+        self.texts, self.gap, self.page = steps, gap, 1
+        self.pressed_on: list[str] = []
+        self.on_click["Next"] = self._go
+
+    def _show(self, text: str) -> None:
+        self.elements = [replace(self.elements[0], name=text), *self.elements[1:]]
+        if text == "Page 3":
+            self.change("Next", name="Finish")
+
+    def _go(self) -> None:
+        self.pressed_on.append(self.elements[0].name)
+        self.page += 1
+        for n, text in enumerate([*self.texts, f"Page {self.page}"], 1):
+            threading.Timer(self.gap * n, self._show, [text]).start()
+
+
+async def test_a_page_that_is_still_loading_is_not_the_next_page(monkeypatch):
+    monkeypatch.setattr(reflex, "QUIET_S", 2.0)
+    platform = Slowly(["Loading..."], 0.1)  # it holds still for a while, with the old Next button beside it
+    _, task, _ = await run(platform, repeat(name="Next", until="Finish"))
+    assert platform.pressed_on == ["Page 1", "Page 2"], task.history
+
+
+async def test_a_page_that_never_finishes_loading_goes_back_to_the_model(monkeypatch):
+    monkeypatch.setattr(reflex, "QUIET_S", 0.3)
+    platform = Slowly(["Loading..."], 0.05)
+    platform.texts = ["Loading..."] * 40
+    _, task, _ = await run(platform, repeat(name="Next", until="Finish"))
+    assert platform.pressed_on == ["Page 1"] and task.troubles == 1
+
+
+async def test_a_page_that_is_still_changing_is_not_pressed(monkeypatch):
+    monkeypatch.setattr(reflex, "QUIET_S", 2.0)
+    platform = Slowly(["fading 1", "fading 2", "fading 3"], 0.008)
+    _, task, _ = await run(platform, repeat(name="Next", until="Finish"))
+    assert platform.pressed_on == ["Page 1", "Page 2"], task.history
+
+
+async def test_counted_presses_wait_for_each_page(monkeypatch):
+    platform = Slowly([], 0.1)
+    _, task, _ = await run(platform, repeat(name="Next", times=2))
+    assert platform.pressed_on == ["Page 1", "Page 2"] and task.troubles == 0
+
+
 # ------------------------------------------------------------------ speed
 
 
 class Slow(MockPlatform):
-    """A mock whose snapshot takes as long as a real one."""
+    """A mock whose snapshot takes as long as a real one. `tells`: it can say whether something changed."""
 
-    def __init__(self, seconds: float) -> None:
+    def __init__(self, seconds: float, tells: bool) -> None:
         super().__init__([])
-        self.seconds = seconds
+        self.seconds, self.tells = seconds, tells
+
+    def changed(self, seconds, cancel):
+        if not self.tells:
+            return None
+        cancel.sleep(seconds)  # these pages are there at once, so nothing comes after the first look
+        return False
 
     def snapshot(self) -> Snapshot:
         time.sleep(self.seconds)
         return super().snapshot()
 
 
-@pytest.mark.parametrize(("snapshot_s", "at_least"), [(0.100, 300), (0.005, 1500)])
-async def test_presses_per_minute(snapshot_s, at_least):
-    platform = wizard(pages=21, platform=Slow(snapshot_s))
+@pytest.mark.parametrize(("snapshot_s", "tells", "at_least"), [(0.100, True, 300), (0.005, True, 900), (0.100, False, 200)])
+async def test_presses_per_minute(snapshot_s, tells, at_least):
+    """Without a sign from the backend it takes a second look to know that the screen holds still."""
+    platform = wizard(pages=21, platform=Slow(snapshot_s, tells))
     started = time.perf_counter()
     await run(platform, repeat(name="Next", until="Finish"))
     rate = presses(platform, "Next") / (time.perf_counter() - started) * 60
-    print(f"\nsnapshot {snapshot_s * 1000:.0f} ms: {rate:.0f} presses per minute")
+    print(f"\nsnapshot {snapshot_s * 1000:.0f} ms, tells {tells}: {rate:.0f} presses per minute")
     assert presses(platform, "Next") == 20 and rate >= at_least
 
 
