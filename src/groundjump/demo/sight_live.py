@@ -76,6 +76,7 @@ async def run(spec: str, rounds: int, closer: bool) -> None:
                     await engine.warm_up()
                 before = window.state()
                 engine.submit(order)
+                task = engine.task
                 await engine.wait()
                 await asyncio.sleep(0.3)
                 after, trace = window.state(), engine.last_trace
@@ -87,6 +88,8 @@ async def run(spec: str, rounds: int, closer: bool) -> None:
                 if first:
                     clicks.append(first - learned)
                 print(f"  {'right' if ok else 'wrong' if touched else 'missed':<7}{(first or 0) - learned:7.0f} ms  {order}  {trace.steps if trace else ''}", flush=True)
+                for line in task.history[:-1] if task else []:  # what went wrong before the last step
+                    print(f"{'':20}{line[:170]}")
                 engine.model = None  # kept open for the next window
                 await engine.close()
     await model.close()

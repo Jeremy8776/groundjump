@@ -91,9 +91,9 @@ function Move-Next { $script:nseed = (1103515245 * $script:nseed + 12345) % 2147
 $startNext = Add Button 'Start next' 16 380 130 32 'Start next'
 $startNext.Add_Click({
   $script:mode = 'next'; $state.next_presses = 0; $state.next_ms = @(); $state.next_wrong = 0
-  $nextBtn.Text = 'Next'; $nextBtn.AccessibleName = 'Next'; Move-Next; $count.Text = '0'; $status.Text = 'Next: press it'; Save
+  $nextBtn.Text = 'Next'; $nextBtn.AccessibleName = 'Next'; $nextBtn.Visible = $true; Move-Next; $count.Text = '0'; $status.Text = 'Next: press it'; Save
 })
-$nextBtn = Add Button 'Next' 360 300 110 32 'Next'
+$nextBtn = Add Button 'Next' 360 300 110 32 'Next'; $nextBtn.Visible = $false  # it only does something in this mode
 $nextBtn.Add_Click({
   if ($script:mode -ne 'next') { return }
   if ($this.AccessibleName -eq 'Finish') { $state.next_wrong += 1; $status.Text = 'Wrong: Finish is where to stop'; Save; return }

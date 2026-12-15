@@ -21,6 +21,7 @@ from .elements import Element, Rect, Snapshot, Window, anchors, quote, twins
 from .events import Events
 from .eyes import Eyes
 from .looking import moved_on
+from .matching import ACCEPT, normalise, score
 from .onscreen import OnScreen
 from .pointing import Convention
 from .shown import Shown
@@ -85,7 +86,8 @@ class Executor(OnScreen, Switching):
         except (PlatformError, CommandError) as exc:
             return task.trouble(f"{action.short()} -> failed: {exc}")
         if outcome is Outcome.NEXT:
-            task.troubles = 0
+            if action.do != "read":  # reading between two useless steps is not getting on
+                task.troubles = 0
             # After these the model has something new to read, and lines it has already
             # written are guesses about it.
             if self.careful or action.do in {"read", "scroll"}:
@@ -243,6 +245,9 @@ class Executor(OnScreen, Switching):
             if action.do == "click_at" and not action.label and not safety.readable(target):
                 # then the model's own words are all that the safety check has to go on
                 return 'nobody can tell what is there. Write it again, and say in "label" what it is'
+            if action.do == "click_at" and target and _other_name(action.label, target):
+                # A slip of the eye costs a turn, not a wrong click. Meant after all, it only takes the right name
+                return f"you pointed at {target.describe()}, which is not what you named. Point at another place, or name it as it is"
         if action.do == "paint" and (button := self._button_in_the_way(task, action, snap, target, window)):
             return f"a line would start on {button.describe()}, which is not part of the canvas"
         focused = self.platform.focused() if action.do in _KEYBOARD else None
@@ -294,7 +299,9 @@ class Executor(OnScreen, Switching):
         elif action.do == "scroll":
             platform.scroll(action.dir, action.amount, target, token)
         elif action.do == "read":
-            return "data from the screen: " + quote(platform.read_text(target), MAX_READ)
+            text = platform.read_text(target)
+            known = ". The list already showed all of that, so do not read it again" if target and text == target.value else ""
+            return "data from the screen: " + quote(text, MAX_READ) + known
         elif action.do == "click_at":
             platform.click_at(*aim.to_screen(task, action.x, action.y, self.convention), action.how, token)
         elif action.do == "drag":
@@ -322,6 +329,14 @@ class Executor(OnScreen, Switching):
             task.approved.add(verdict.reason)
         return answer if isinstance(answer, bool) else None
 
+
+
+def _other_name(label: str, target: Element) -> bool:
+    """The name of what is under the pointer, when it is clearly not what the model says it is clicking."""
+    name, said = set(normalise(target.title).split()), set(normalise(label).split())
+    if not name or not said or name <= said or said <= name or score(normalise(label), normalise(target.title)) >= ACCEPT:
+        return False
+    return True
 
 
 async def _as_it_is(task: Task, action: Action) -> Action:

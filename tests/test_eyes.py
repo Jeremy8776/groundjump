@@ -143,7 +143,7 @@ async def test_a_target_that_moved_is_not_clicked():
 async def test_the_model_is_told_when_a_click_by_sight_did_nothing(monkeypatch):
     monkeypatch.setattr("groundjump.core.looking.CHANGE_S", 0.05)
     screen = Canvas((480, 240), (200, 600))
-    replies = [say(at(900, 900, "a corner")), say(at(480, 300)), say(DONE)]
+    replies = [say(at(900, 900, "the dot in the corner")), say(at(480, 300)), say(DONE)]
     async with Rig(replies, platform=screen, caps=SEES, eyes=Eyes(**OFF)) as rig:
         await rig.order("hit the dot")
         told = ["looks different since" in r.user for r in rig.model.requests]
@@ -217,3 +217,17 @@ async def test_done_after_a_lost_line_is_not_believed():
     async with Rig([say({"do": "click"}, DONE), say({"do": "click", "id": 7}, DONE)]) as rig:
         assert (await rig.order("make it bold, whatever it takes"))["ok"]
         assert rig.done == ["click Bold"] and len(rig.model.requests) == 2
+
+
+async def test_a_place_with_another_name_is_not_clicked():
+    """The system knows what is there, so a slip of the eye costs a turn and not a wrong click."""
+    screen = Canvas((480, 240))
+    screen.under_pointer = Element(0, "button", "Top left", actions=frozenset({"click"}))
+    wrong = at(480, 300, "middle left square")
+    async with Rig([say(wrong, DONE), say(wrong, DONE), say(at(480, 300, "Top left"), DONE)], platform=screen, caps=SEES, eyes=Eyes(**OFF)) as rig:
+        await rig.order("hit the middle left square")
+        assert 'pointed at button "Top left"' in rig.model.requests[1].user
+        assert len(rig.model.requests) == 3 and len(rig.done) == 1
+    async with Rig([say(at(480, 300, "the top left square"), DONE)], platform=screen, caps=SEES, eyes=Eyes(**OFF)) as rig:
+        await rig.order("hit the top left square")
+        assert len(rig.model.requests) == 1
