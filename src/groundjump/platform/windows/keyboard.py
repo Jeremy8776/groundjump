@@ -11,6 +11,7 @@ on its target again right before each button press, and then put back.
 from __future__ import annotations
 
 import ctypes
+import math
 import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager, suppress
@@ -181,6 +182,30 @@ def drag(x: int, y: int, to_x: int, to_y: int, cancel: CancelToken, guard: Guard
             _move(to_x, to_y)
         finally:
             _send([_mouse(0x4)])
+
+
+STRIDE = 9  # pixels between two places of the mouse, close enough for an app to draw a smooth line
+
+
+def paint(strokes: list[list[tuple[int, int]]], cancel: CancelToken, guard: Guard) -> None:
+    with _borrowed_mouse():
+        for stroke in strokes:
+            cancel.check()
+            guard()
+            _move(*stroke[0])
+            cancel.sleep(0.02)
+            _send([_mouse(0x2)])
+            try:
+                for (x, y), (to_x, to_y) in zip(stroke, stroke[1:], strict=False):
+                    steps = max(round(math.dist((x, y), (to_x, to_y)) / STRIDE), 1)
+                    for step in range(1, steps + 1):
+                        _move(round(x + (to_x - x) * step / steps), round(y + (to_y - y) * step / steps))
+                        cancel.sleep(0.004)
+                    guard()
+                cancel.sleep(0.02)
+            finally:
+                _send([_mouse(0x4)])
+            cancel.sleep(0.02)  # two strokes too close together count as a double click
 
 
 def wheel(x: int, y: int, direction: str, amount: int, cancel: CancelToken, guard: Guard) -> None:

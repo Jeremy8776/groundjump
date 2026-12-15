@@ -12,12 +12,17 @@ import sys
 import time
 from collections.abc import Callable
 from dataclasses import replace
+from typing import TYPE_CHECKING
 
 from ...core.cancel import CancelToken
 from ...core.elements import Element, Rect, Snapshot, Window
-from ..base import Hotkeys, Platform, PlatformCaps, PlatformError, Shot
+from ...core.screens import Screen
+from ..base import Hotkeys, Platform, PlatformCaps, PlatformError, Shot, Sight
 from . import keyboard, layout, win32
 from .apps import StartMenu
+
+if TYPE_CHECKING:
+    from PIL.Image import Image
 
 MAX_ELEMENTS = 250
 SHORTCUTS = {
@@ -29,7 +34,7 @@ SHORTCUTS = {
 class WindowsPlatform(Platform):
     def __init__(self, *, pin: int = 0) -> None:
         limit = "You can only use this one window. Opening apps, websites or other windows is impossible: if the order needs that, say so in \"done\"."
-        super().__init__(PlatformCaps("Windows", tested=True, drawing=True, notes=limit if pin else ""), SHORTCUTS)
+        super().__init__(PlatformCaps("Windows", tested=True, drawing=True, painting=True, notes=limit if pin else ""), SHORTCUTS)
         self.pin = pin
         self.own_pids = {os.getpid()}
         self.host = 0  # the terminal window Groundjump was started from
@@ -137,7 +142,7 @@ class WindowsPlatform(Platform):
     def snapshot(self) -> Snapshot:
         hwnd = self._target()
         if not hwnd:
-            return Snapshot(None, [], self._windows())
+            return Snapshot(None, [], self._windows(), screens=self.screens())
         elements: list[Element] = []
         truncated = False
         for handle in [*self._popups(hwnd), hwnd]:
@@ -146,7 +151,7 @@ class WindowsPlatform(Platform):
             truncated |= cut
             if len(elements) >= MAX_ELEMENTS:
                 break
-        return Snapshot(win32.describe(hwnd), elements, self._windows(), truncated)
+        return Snapshot(win32.describe(hwnd), elements, self._windows(), truncated, self.screens())
 
     def refresh(self, element: Element) -> Element | None:
         return self.uia.refresh(element)
@@ -165,15 +170,33 @@ class WindowsPlatform(Platform):
         return self.uia.text(element)
 
     def capture(self) -> Shot:
-        import mss
-        from PIL import Image
-
         rect = win32.rect_of(self._bring_to_front())
         if rect.area == 0:
             raise PlatformError("the window is not visible")
+        return Shot(self._picture(rect), rect)
+
+    def _picture(self, rect: Rect) -> Image:
+        import mss
+        from PIL import Image
+
         with mss.MSS() as screen, self.without_overlay():
             raw = screen.grab({"left": rect.x, "top": rect.y, "width": rect.w, "height": rect.h})
-        return Shot(Image.frombytes("RGB", raw.size, raw.bgra, "raw", "BGRX"), rect)
+        return Image.frombytes("RGB", raw.size, raw.bgra, "raw", "BGRX")
+
+    def screens(self) -> list[Screen]:
+        return layout.screens()
+
+    def sight(self, screen: Screen) -> Sight | None:
+        """With `pin` only that window is looked at, as everywhere else."""
+        area = screen.work
+        if self.pin:
+            hwnd = self._target()
+            area = win32.rect_of(hwnd).shared(area) if hwnd and not win32.user32.IsIconic(hwnd) else None
+            if area is None:
+                return None
+        # the terminal is left out of snapshots, but the user does read it
+        shown = [h for h in win32.top_level() if win32.is_app_window(h)]
+        return Sight(self._picture(area), area, [win32.rect_of(h) for h in shown])
 
     # --------------------------------------------------------------- acting
 
@@ -244,6 +267,9 @@ class WindowsPlatform(Platform):
     def drag(self, x: int, y: int, to_x: int, to_y: int, cancel: CancelToken) -> None:
         keyboard.drag(x, y, to_x, to_y, cancel, self._guard(self._bring_to_front()))
 
+    def paint(self, strokes: list[list[tuple[int, int]]], cancel: CancelToken) -> None:
+        keyboard.paint(strokes, cancel, self._guard(self._bring_to_front()))
+
     # ----------------------------------------------------------------- apps
 
     def focus_window(self, window: Window) -> None:
@@ -252,12 +278,12 @@ class WindowsPlatform(Platform):
         if not win32.user32.IsWindow(window.id) or not win32.bring_to_front(window.id):
             raise PlatformError("Windows did not let me switch to that window")
 
-    def arrange_window(self, window: Window, place: str) -> None:
+    def arrange_window(self, window: Window, place: str, screen: Screen | None = None) -> None:
         if self.pin and win32.pid_of(window.id) != win32.pid_of(self.pin):
             raise PlatformError("I am limited to one window in this session")
         if not win32.user32.IsWindow(window.id):
             raise PlatformError("that window has gone")
-        layout.arrange(window.id, place)
+        layout.arrange(window.id, place, screen)
 
     def has_app(self, name: str) -> bool:
         return not self.pin and self.menu.knows(name)

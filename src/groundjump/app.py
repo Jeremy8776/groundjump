@@ -9,7 +9,7 @@ import threading
 from collections.abc import Callable
 from typing import Any
 
-from . import naming
+from . import naming, textsize
 from .commands.base import CommandRegistry
 from .commands.mcp import McpProvider
 from .config import HOME, Config, ConfigError
@@ -139,6 +139,10 @@ class App:
             trace_log=TraceLog(HOME / "latency.jsonl" if config.log_latency else None),
         )
         self.engine.shown.visible = overlay
+        if (size := textsize.remembered()) is not None:
+            self.engine.shown.size = size
+            self.events.emit("text_size", size=size)
+        self.engine.shown.on_size = textsize.remember
         self.engine.called, self.engine.aside = config.voice.name, self._aside
         for problem in await self.engine.start():
             print(f"  note: {problem}")

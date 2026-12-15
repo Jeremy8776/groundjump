@@ -12,20 +12,23 @@ from dataclasses import replace
 
 from ..commands.base import CommandError, CommandRegistry
 from ..platform.base import Platform, PlatformError
-from . import safety, web
+from . import safety, space, web
 from .actions import PASSIVE, Action
 from .cancel import Cancelled
+from .drawing import within
 from .elements import Element, Rect, Snapshot, Window, quote
 from .events import Events
 from .matching import normalise
+from .screens import Screen, find_screen, for_model, screen_at, title
 from .shown import Shown
+from .surface import APP, EITHER, SCREEN, answered, moves_windows, wish
 from .task import Outcome, Task
 from .worker import Worker
 
 MAX_READ = 4000
 _KEYBOARD = frozenset({"type", "key"})
 # Doing one of these again on an unchanged screen is a model going round in circles.
-_REPEATABLE = frozenset({"click", "set", "type", "click_at", "scroll"})
+_REPEATABLE = frozenset({"click", "set", "type", "click_at", "scroll", "paint"})
 
 Ask = Callable[[str, str], Awaitable[str | bool | None]]
 
@@ -47,6 +50,7 @@ class Executor:
         self.shown = shown
         self.careful = careful
         self.pause = 0.7
+        self.surface = ""  # what the user chose the last time that it was not clear, see surface.py
 
     async def perform(self, task: Task, action: Action, snap: Snapshot) -> Outcome:
         # Windows are found by title, not by id, so several can be placed in one reply.
@@ -91,7 +95,9 @@ class Executor:
         elif action.do == "label":
             self._label(task, action, snap)
         elif action.do in {"mark", "draw", "erase"}:
-            self._draw(task, action, snap)
+            return await self._draw(task, action, snap)
+        elif action.do == "text_size":
+            task.note(f"{action.short()} -> {self.shown.resize(action.to)}")
         elif action.do == "ask":
             answer = await self.ask("question", action.text)
             if answer is None:
@@ -111,22 +117,64 @@ class Executor:
             return
         task.note(f"{action.short()} -> shown")
 
-    def _draw(self, task: Task, action: Action, snap: Snapshot) -> None:
-        window = snap.window.rect if snap.window else None
+    async def _draw(self, task: Task, action: Action, snap: Snapshot) -> Outcome:
+        window, where = snap.window.rect if snap.window else None, ""
         if not self.shown.can_draw:
-            task.trouble(f"{action.short()} -> not possible: you cannot draw on this screen")
-            return
+            return task.trouble(f"{action.short()} -> not possible: you cannot draw on this screen")
         if action.do == "erase":
             self.shown.erase()
         elif action.do == "draw":
-            self.shown.draw(action.path, action.colour, action.fill, action.width, window)
+            if not await self._right_surface(task, action, SCREEN, snap):
+                return Outcome.LOOK
+            at, named = wish(action.at, action.screen, task.goals)
+            action = replace(action, at=at, screen=named)
+            screen = self._screen(action, snap)
+            place = " ".join(f"{name}={value}" for name, value in (("at", at), ("screen", named)) if value)
+            area = self.shown.paper(place)
+            if area is None:
+                with task.trace.span("place"):
+                    area = await self.worker.run(space.choose, self.platform, snap, at, screen)
+            self.shown.draw(action.path, action.colour, action.fill, action.width, area, place)
+            there = screen_at(area, snap.screens)
+            where = f", on {title(there, snap.screens)}" if there and len(snap.screens) > 1 else ""
         else:
+            if task.surface == APP and not await self._right_surface(task, action, SCREEN, snap):
+                return Outcome.LOOK
             rect = self._marked(task, action, snap, window)
             if rect is None or rect.area == 0:
-                task.trouble(f"{action.short()} -> nothing there to mark")
-                return
+                return task.trouble(f"{action.short()} -> nothing there to mark")
             self.shown.mark(rect, action.shape)
-        task.note(f"{action.short()} -> drawn on the user's screen")
+        task.note(f"{action.short()} -> drawn on the user's screen{where}")
+        return Outcome.NEXT
+
+    async def _right_surface(self, task: Task, action: Action, mine: str, snap: Snapshot) -> bool:
+        """Whether the user wants it drawn there: in the app itself, or on the screen over it."""
+        if task.surface == EITHER and self.surface:
+            task.surface = self.surface
+        if task.surface == EITHER:
+            name = snap.window.title if snap.window else "the app"
+            answer = await self.ask("question", f"Draw in {name} itself, with its own tools, or only on the screen over it?")
+            if answer is None:
+                return False
+            task.surface = self.surface = answered(str(answer), snap) or mine
+            task.note(f"you asked whether to draw in the app or on the screen. The user answered: {quote(str(answer), 200)}")
+        if task.surface in {"", mine}:
+            return True
+        task.trouble(f"{action.short()} -> not done: " + (
+            'the user wants it in the app itself, so use its tools and "paint", not "draw" or "mark"' if task.surface == APP
+            else 'the user wants it on the screen, over the apps. Use "draw", and do not touch the app'
+        ))  # fmt: skip
+        return False
+
+    def _screen(self, action: Action, snap: Snapshot) -> Screen | None:
+        """The screen an action names."""
+        if not action.screen:
+            return None
+        if not snap.screens:
+            raise PlatformError(f"I cannot tell the screens apart on {self.platform.caps.name} yet")
+        if found := find_screen(action.screen, snap.screens, snap.screen):
+            return found
+        raise PlatformError(f"it is not clear which screen that is. {for_model(snap.screens)}")
 
     def _marked(self, task: Task, action: Action, snap: Snapshot, window: Rect | None) -> Rect | None:
         element = snap.by_id(action.id)
@@ -146,13 +194,16 @@ class Executor:
             return await self._call(task, action, snap)
         if action.do in {"open", "browse", "window", "focus_window"}:
             return await self._switch(task, action, snap)
+        if action.do == "paint" and not await self._right_surface(task, action, APP, snap):
+            return Outcome.LOOK
 
         with task.trace.span("check"):
             found = await self.worker.run(self._look_up, task, action, snap)
         if isinstance(found, str):
             return task.trouble(f"{action.short()} -> not done: {found}")
         context = found
-        attempt = (_fingerprint(action, context.target), snap.signature())
+        # changing back to a colour used before is not going in circles
+        attempt = (f"{_fingerprint(action, context.target)}|{task.painted}", snap.signature())
         if action.do in _REPEATABLE and attempt in task.tried:
             return task.trouble(
                 f"{action.short()} -> not repeated: you already did exactly this on this screen. "
@@ -190,6 +241,7 @@ class Executor:
             result = await self.worker.run(self._act, task, action, context, timeout=120)
         task.trace.mark("first_action")
         task.tried.add(attempt)
+        task.painted += action.do == "paint"
         if action.do in {"click", "click_at"}:  # shown once it has really happened
             self.events.pointer(spot, action.how)
         elif action.do == "drag":
@@ -219,15 +271,34 @@ class Executor:
                 return f"element {action.id} is {target.describe()}, and it is disabled"
             if action.do == "set" and "set" not in target.actions:
                 return f"element {action.id} is {target.describe()}, not a text field. Check the id"
-        elif action.do in {"click_at", "drag"}:
+        elif action.do in {"click_at", "drag", "paint"}:
             point = self._to_screen(task, action.x, action.y)
+            if action.do == "paint" and (canvas := self._marked(task, action, snap, window.rect)):
+                point = canvas.center
             if point is None:
                 return 'you have no picture yet, use {"do":"look"} first'
             if window.rect != task.picture_rect:
                 return "the window moved since the picture was taken"
             target = self.platform.element_at(*point)
+        if action.do == "paint" and (button := self._button_in_the_way(task, action, snap, target, window)):
+            return f"a line would start on {button.describe()}, which is not part of the canvas"
         focused = self.platform.focused() if action.do in _KEYBOARD else None
         return safety.Context(snap, window, target, focused)
+
+    def _canvas(self, task: Task, action: Action, snap: Snapshot, target: Element | None, window: Window | None) -> Rect | None:
+        canvas = target.rect if target and action.id is not None else self._marked(task, action, snap, None)
+        return canvas.shared(window.rect) if canvas and window and window.rect else None
+
+    def _button_in_the_way(
+        self, task: Task, action: Action, snap: Snapshot, target: Element | None, window: Window
+    ) -> Element | None:
+        """The safety check looks at the middle of the canvas, so a line may not press anything else in it."""
+        canvas = self._canvas(task, action, snap, target, window)
+        if canvas is None:
+            return None
+        starts = [Rect(*stroke[0], 1, 1) for stroke in within(action.path, canvas)]
+        others = (e for e in snap.elements if e.clickable and e.rect and e.id != action.id and not e.rect.contains(canvas))
+        return next((e for e in others if any(e.rect.contains(start) for start in starts)), None)
 
     def _act(self, task: Task, action: Action, context: safety.Context) -> str:
         """Worker thread. Every branch takes the token, so stop and redirect reach it."""
@@ -251,6 +322,12 @@ class Executor:
             start = self._to_screen(task, action.x, action.y)
             end = self._to_screen(task, action.to_x, action.to_y)
             platform.drag(*start, *end, token)
+        elif action.do == "paint":
+            canvas = self._canvas(task, action, context.snapshot, target, context.window)
+            if canvas is None:
+                raise PlatformError("there is no canvas to draw on")
+            platform.paint(within(action.path, canvas), token)
+            return "drawn in the app. The list of elements does not show it"
         else:
             raise PlatformError(f"{action.do} is not supported here")
         return "ok"
@@ -260,6 +337,8 @@ class Executor:
     async def _switch(self, task: Task, action: Action, snap: Snapshot) -> Outcome:
         task.action_token.check()
         attempt = (action.short(), 0 if action.do in {"open", "browse"} else snap.signature())
+        if action.do == "window" and task.surface == SCREEN and not moves_windows(task.goals):
+            return task.trouble(f'{action.short()} -> not done: the user wants a drawing there, not the window. Use "draw", with "screen" for another screen')
         if attempt in task.tried:
             return task.trouble(f'{action.short()} -> not repeated: it already worked. Go on from the screen, or write {{"do":"done"}}')
         if action.do == "browse":
@@ -285,9 +364,11 @@ class Executor:
             window = _pick_window(action.title, snap.windows) if action.title else snap.window
             if window is None:
                 return task.trouble(f"{action.short()} -> no open window has that title")
-            self.events.status("acting", f"{window.title}: {action.to.replace('_', ' ')}")
+            screen = self._screen(action, snap)
+            to = [action.to.replace("_", " ")] * bool(action.to) + ([f"to {title(screen, snap.screens)}"] if screen else [])
+            self.events.status("acting", f"{window.title}: {', '.join(to)}")
             with task.trace.span("act"):
-                await self.worker.run(self.platform.arrange_window, window, action.to)
+                await self.worker.run(self.platform.arrange_window, window, action.to, screen)
         else:
             window = _pick_window(action.title, snap.windows)
             if window is None:
@@ -371,6 +452,8 @@ def _caption(action: Action, target: Element | None) -> str:
         return f"Press {action.keys}"
     if action.do == "scroll":
         return f"Scroll {action.dir}"
+    if action.do == "paint":
+        return "Draw in the app"
     return action.do.capitalize()
 
 

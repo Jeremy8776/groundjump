@@ -3,8 +3,10 @@
 import asyncio
 import time
 
+import pytest
 from helpers import Rig, say
 
+from groundjump import textsize
 from groundjump.core.elements import Rect
 from groundjump.core.events import Events
 from groundjump.core.shown import GRACE_SECONDS, SIZES, START_SIZE, Shown
@@ -56,6 +58,56 @@ def test_these_words_are_ordinary_orders_without_a_card():
     it.visible = False  # no overlay
     it.card("Short", None)
     assert not it.order("bigger")
+
+
+@pytest.mark.parametrize(("words", "steps"), [
+    ("Could you make your text bubble bigger?", 1), ("make your text bigger please", 1), ("can you make the text bubble a lot larger", 2),
+    ("your text is too small", 1), ("your answers are way too small to read", 2), ("increase your font size", 1),
+    ("I can't read your text", 1), ("make the speech bubble smaller", -1), ("shrink your bubble", -1),
+    ("I want your words to be much bigger", 2), ("your writing is too big", -1), ("make your letters bigger so I can read them", 1),
+])  # fmt: skip
+def test_the_size_changes_in_many_words_also_without_an_answer(words, steps):
+    it, events, _ = shown()
+    kept = []
+    it.on_size = kept.append
+    assert it.order(words) and it.size == START_SIZE + steps and kept == [it.size]
+    assert events[-1]["type"] == "card" and "this size" in events[-1]["text"] and events[-1]["size"] == it.size
+    it.card("The next answer", None)
+    assert events[-1]["size"] == it.size
+
+
+@pytest.mark.parametrize("words", [
+    "make the text bigger", "increase the font size", "make your way to the settings", "make the heading bigger",
+    "make your text bigger in Word and print it", "write your answer bigger things matter", "the text is too small",
+])  # fmt: skip
+def test_the_size_of_text_in_an_app_is_an_ordinary_order(words):
+    assert not shown()[0].order(words)
+
+
+def test_the_last_size_says_so_but_never_replaces_an_answer():
+    it, events, _ = shown()
+    it.size = SIZES - 1
+    assert it.order("make your text bigger") and "largest" in events[-1]["text"]
+    it.card("It is 30 degrees.", None)
+    it.order("bigger")
+    assert events[-1]["text"] == "It is 30 degrees."
+
+
+async def test_the_model_can_change_the_size_when_the_words_were_unusual():
+    async with Rig([say({"do": "text_size", "to": "bigger"}, {"do": "done"})]) as rig:
+        await rig.order("my eyes are bad, I need what you tell me in huge letters")
+        assert rig.engine.shown.size == START_SIZE + 1 and rig.of("card")[0]["size"] == START_SIZE + 1
+
+
+def test_the_size_is_kept_for_the_next_start(tmp_path):
+    file = tmp_path / "new" / "size.txt"
+    assert textsize.remembered(file) is None
+    textsize.remember(0, file)
+    assert textsize.remembered(file) == 0
+    for wrong in ("99", "-1", "big", "²"):
+        file.write_text(wrong, encoding="utf-8")
+        assert textsize.remembered(file) is None
+    textsize.remember(3, tmp_path)  # a folder: nothing happens, and nothing breaks
 
 
 def test_notes_can_be_hidden_but_not_resized():

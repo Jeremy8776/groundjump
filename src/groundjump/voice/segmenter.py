@@ -34,6 +34,11 @@ class Segmenter:
         self._silent = 0
         self._peak = 0.0
 
+    @property
+    def hearing(self) -> bool:
+        """Something that may be speech has begun and has not been cut off yet."""
+        return self._voiced > 0
+
     def feed(self, audio: np.ndarray) -> list[np.ndarray]:
         data = np.concatenate([self._rest, audio])
         whole = len(data) // FRAME * FRAME

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import re
+import time
 from collections.abc import Callable
 from typing import Any
 
@@ -16,12 +17,14 @@ from ..config import Config
 from ..core.engine import Engine
 from ..core.events import Events
 from ..core.latency import Trace
-from .attention import Attention
+from .attention import Attention, addressed
 from .base import Transcriber, VoiceError
+from .endings import A_MOMENT, goes_on, only_an_opening, patience
 from .listener import Listener
 from .microphones import listing, microphones, pick, remember
 
 SILENT_SECONDS = 3.0
+GOES_ON_SECONDS = 6.0  # after an order, "using Markdown" still belongs to it for this long
 _COMMAND = re.compile(r"^(?:mic|microphone)(?:\s+(?P<what>.+))?$", re.I)
 
 
@@ -41,6 +44,7 @@ class VoiceControl:
         self.ready = False
         self.on = False  # open mode: is it listening now?
         self._spoken = False  # did the running task come from speech?
+        self._last, self._last_at = "", 0.0  # the order that was spoken last, and when
         self.listener = Listener(
             transcriber,
             on_order=lambda text, ms: soon(self._heard, text, ms),
@@ -52,6 +56,9 @@ class VoiceControl:
             accept=self._accept if self.open_mic else lambda text: text,
             # Reading the window now saves time later: recognition takes longer than reading.
             on_speech=(lambda: soon(engine.prewarm)) if self.open_mic else lambda: None,
+            patience=self._patience,
+            starts_over=lambda text: self.open_mic and addressed(text, self.attention.name) is not None,
+            on_waiting=lambda order: soon(self._waiting, order),
         )
         events.sinks.append(self._follow)
 
@@ -165,6 +172,16 @@ class VoiceControl:
             self.attention.wake()
         return self.attention.order(text, confirming=self.engine.waiting_for == "confirm")
 
+    def _patience(self, order: str) -> float:
+        """Voice thread. An answer that was asked for is not a sentence of its own kind: "to", "the blue one"."""
+        if self.engine.waiting_for == "question":
+            return A_MOMENT
+        return patience(order, self.engine.knows(order))
+
+    def _waiting(self, order: str) -> None:
+        """Shows what was heard so far, so the user can see that it waits for the rest."""
+        self.events.emit("hearing", text=f"{order.rstrip(' .,…')} ...")
+
     def _say(self, text: str) -> None:
         self.events.emit("say", text=text)
 
@@ -175,6 +192,13 @@ class VoiceControl:
     def _heard(self, text: str, recognition_ms: float) -> None:
         self._spoken = True
         self.events.emit("heard", text=text)
+        if only_an_opening(text) and self.engine.waiting_for != "question":
+            self._say("Yes? I am listening.")
+            return
+        now = time.monotonic()
+        if self.engine.working and goes_on(text) and now < self._last_at + GOES_ON_SECONDS:
+            text = f"{self._last.rstrip(' .,!?…')} {text}"  # a pause had cut the sentence after all
+        self._last, self._last_at = text, now
         trace = Trace()
         trace.add("speech_recognition", recognition_ms)
         self.engine.submit(text, trace=trace)

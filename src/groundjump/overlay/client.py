@@ -14,7 +14,7 @@ from typing import Any
 
 log = logging.getLogger("groundjump")
 _SHOWN = {"status", "highlight", "label", "say", "heard", "clear", "keys", "voice", "ignored", "command_bar",
-          "card", "hide", "pointer", "mark", "draw", "erase"}  # fmt: skip
+          "card", "hide", "text_size", "hearing", "pointer", "mark", "draw", "erase"}  # fmt: skip
 LEAVE_OUT_SECONDS = 0.15  # the longest a picture waits for the overlay. It normally takes a few milliseconds
 
 

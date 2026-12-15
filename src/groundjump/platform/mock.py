@@ -8,7 +8,8 @@ from dataclasses import replace
 
 from ..core.cancel import CancelToken
 from ..core.elements import Element, Rect, Snapshot, Window
-from .base import Platform, PlatformCaps, PlatformError, Shot
+from ..core.screens import Screen
+from .base import Platform, PlatformCaps, PlatformError, Shot, Sight
 
 BUTTON = frozenset({"click"})
 FIELD = frozenset({"set"})
@@ -24,7 +25,7 @@ def field(name: str, **more: object) -> Element:
 
 class MockPlatform(Platform):
     def __init__(self, elements: list[Element], *, title: str = "Mail", app: str = "mail") -> None:
-        super().__init__(PlatformCaps("Mock", tested=True, drawing=True), {"copy": "ctrl+c", "undo": "ctrl+z"})
+        super().__init__(PlatformCaps("Mock", tested=True, drawing=True, painting=True), {"copy": "ctrl+c", "undo": "ctrl+z"})
         self.window = Window(1, title, app, rect=Rect(0, 0, 1000, 800))
         self.others: list[Window] = []
         self.elements: list[Element] = []
@@ -32,6 +33,8 @@ class MockPlatform(Platform):
             self.add(element)
         self.done: list[str] = []  # every input, in order
         self.typed = ""
+        self.monitors: list[Screen] = []
+        self.sights: dict[Screen, Sight] = {}
         self.key_delay = 0.0  # seconds per typed character
         self.on_click: dict[str, Callable[[], None]] = {}
         self.under_pointer: Element | None = None
@@ -50,7 +53,13 @@ class MockPlatform(Platform):
 
     # -- looking
     def snapshot(self) -> Snapshot:
-        return Snapshot(self.window, list(self.elements), [self.window, *self.others])
+        return Snapshot(self.window, list(self.elements), [self.window, *self.others], screens=self.screens())
+
+    def screens(self) -> list[Screen]:
+        return list(self.monitors)
+
+    def sight(self, screen: Screen) -> Sight | None:
+        return self.sights.get(screen)
 
     def current_window(self) -> Window | None:
         return self.window
@@ -110,6 +119,10 @@ class MockPlatform(Platform):
         cancel.check()
         self.done.append(f"drag {x},{y} {to_x},{to_y}")
 
+    def paint(self, strokes: list[list[tuple[int, int]]], cancel: CancelToken) -> None:
+        cancel.check()
+        self.done.append(f"paint {strokes}")
+
     # -- windows and apps
     def focus_window(self, window: Window) -> None:
         self.done.append(f"focus {window.title}")
@@ -120,8 +133,9 @@ class MockPlatform(Platform):
             raise PlatformError(f"there is no app called {name}")
         self.done.append(f"open {name}")
 
-    def arrange_window(self, window: Window, place: str) -> None:
-        self.done.append(f"{place} {window.title}")
+    def arrange_window(self, window: Window, place: str, screen: Screen | None = None) -> None:
+        where = f" on {self.monitors.index(screen) + 1}" if screen else ""
+        self.done.append(f"{place} {window.title}{where}".strip())
 
     def open_url(self, url: str) -> None:
         self.done.append(f"browse {url}")

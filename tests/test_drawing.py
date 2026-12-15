@@ -77,12 +77,12 @@ async def test_the_model_draws_and_is_told_the_size_and_what_it_drew():
     async with Rig([say(draw, {"do": "done"}), say({"do": "erase"}, {"do": "done"})]) as rig:
         await rig.order("draw a tree")
         (event,) = rig.of("draw")
-        assert event["area"] == [0, 0, 1000, 800] and event["strokes"][0][-1] == (500.0, 100.0)
+        assert Rect(0, 0, 1000, 800).contains(Rect(*event["area"])) and event["area"][2] < 500 and event["strokes"][0][-1] == (500.0, 100.0)
         assert event["colour"] == event["fill"] == (0, 128, 0) and event["width"] == 60
         await rig.order("what about a different one")
         assert len(rig.of("erase")) == 1
         first, second = (request.user for request in rig.model.requests)
-        assert "1000 wide and 800 high" in first and LINE not in first and LINE in second
+        assert "1000 wide and 700 high" in first and "1000 wide and 800 high" in first and LINE not in first and LINE in second
         assert rig.done == []  # no app was touched
 
 

@@ -31,6 +31,7 @@ KEY = "#010203"  # this exact colour is transparent
 PILL, INK, DIM = "#16181d", "#f2f3f5", "#9aa0aa"
 NOTE, NOTE_INK = "#facc15", "#1a1a1a"
 HIGHLIGHT_SECONDS, MESSAGE_SECONDS, HINT_SECONDS = 0.9, 6.0, 9.0
+DESKTOP_SECONDS = 1.0  # how often it looks whether the screens have changed
 LEFT_OUT_SECONDS = 2.0  # at most, in case the engine never says that its picture is taken
 _sending = threading.Lock()
 
@@ -54,11 +55,12 @@ class Overlay:
         self.note_boxes: list[Box] = []  # where the notes were drawn
         self.was_at_work = False  # the pointer, in the last picture
         self.left_out_until = 0.0  # 0 while screenshots show the overlay
+        self.desktop_checked = 0.0
 
         self.root = tk.Tk()
         self.root.withdraw()
         self.scale = max(self.root.winfo_fpixels("1i") / 96, 1.0)
-        self.left, self.top, width, height = self._desktop()
+        self.desktop = self.left, self.top, width, height = self._desktop()
         self.window = tk.Toplevel(self.root, bg=KEY)
         self.window.overrideredirect(True)
         self.window.attributes("-topmost", True)
@@ -125,7 +127,7 @@ class Overlay:
     def _tick(self) -> None:
         if self.left_out_until and time.monotonic() > self.left_out_until:
             self._leave_out(False)
-        changed = self._expire()
+        changed = self._expire() | self._follow_desktop()
         while True:
             try:
                 event = self.inbox.get_nowait()
@@ -140,6 +142,21 @@ class Overlay:
             self.draw()
         self._animate()
         self.root.after(15, self._tick)
+
+    def _follow_desktop(self) -> bool:
+        """A screen was plugged in, removed or moved: cover what there is now."""
+        now = time.monotonic()
+        if not native.WINDOWS or now < self.desktop_checked + DESKTOP_SECONDS:
+            return False
+        self.desktop_checked, desktop = now, self._desktop()
+        if desktop == self.desktop:
+            return False
+        self.desktop = self.left, self.top, width, height = desktop
+        self.window.geometry(place(width, height, self.left, self.top))
+        self.highlight, self.labels = None, []  # windows move with their screens, so these are wrong now
+        if self.sheet:
+            self.sheet.erase()
+        return True
 
     def _animate(self) -> None:
         if isinstance(self.card, Card):
@@ -190,6 +207,9 @@ class Overlay:
             if self.message == event["text"]:
                 self.message = ""
             self.card.show(event["text"], event["size"], event["seconds"], event["near"], 150 * self.scale, self.note_boxes)
+        elif kind == "text_size":
+            if self.bubble:
+                self.bubble.size = event["size"]
         elif kind == "hide":
             self.card.hide()
             self.labels = []
@@ -200,7 +220,7 @@ class Overlay:
             self._ink(event)
         elif kind == "say" and event["text"].strip() == self.card.text:
             pass
-        elif kind in {"say", "heard"}:
+        elif kind in {"say", "heard", "hearing"}:
             self.message, self.message_until = event["text"], now + MESSAGE_SECONDS
         elif kind == "ignored":
             if self.state == "idle":

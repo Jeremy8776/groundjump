@@ -79,6 +79,8 @@ def _by_kind(action: Action, ctx: Context, app: str) -> Verdict:
         return _click(ctx.target, ctx)
     if action.do in {"click_at", "drag"}:
         return _point(action, ctx)
+    if action.do == "paint":
+        return _paint(ctx, app)
     if action.do == "set":
         return _write(action.text, ctx.target, ctx, app, pressed_enter=False)
     if action.do == "type":
@@ -130,6 +132,19 @@ def _point(action: Action, ctx: Context) -> Verdict:
             grant=f"sight:{ctx.window.id if ctx.window else 0}",
         )
     return _click(target, ctx)
+
+
+def _paint(ctx: Context, app: str) -> Verdict:
+    """Lines drawn with the button held down, all of them within the canvas."""
+    target, title = ctx.target, clip(ctx.window.title if ctx.window else "", 60)
+    if app in {"explorer", "finder", "nautilus"} or app in words.TERMINALS:
+        return Verdict(BLOCK, "no-canvas", "that is not a place to draw in")
+    if target and (target.clickable or target.role not in _VAGUE):
+        return Verdict(CONFIRM, "unverified", f'draw with the mouse over {target.describe()} in "{title}"')
+    if any(app.startswith(name) for name in words.DRAWING_APPS):
+        return Verdict()
+    grant = f"paint:{ctx.window.id if ctx.window else 0}"
+    return Verdict(CONFIRM, "unverified", f'draw with the mouse in "{title}"', grant=grant)
 
 
 # ----------------------------------------------------------------- keyboard

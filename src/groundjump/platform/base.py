@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING
 
 from ..core.cancel import CancelToken
 from ..core.elements import Element, Rect, Snapshot, Window
+from ..core.screens import Screen
 
 if TYPE_CHECKING:
     from PIL.Image import Image
@@ -36,6 +37,7 @@ class PlatformCaps:
     capture: bool = True
     hotkeys: bool = True
     drawing: bool = False  # the overlay can draw freely on this system
+    painting: bool = False  # `paint` works: drawing inside an app, with the mouse
     notes: str = ""
 
 
@@ -45,6 +47,16 @@ class Shot:
 
     image: Image
     rect: Rect
+
+
+@dataclass
+class Sight:
+    """What is on show in a part of the desktop, for finding a free place to draw. It never leaves this
+    computer: no model sees it."""
+
+    image: Image
+    rect: Rect  # the part of the desktop in the picture
+    windows: list[Rect]  # every window on it, also the ones Groundjump does not work in
 
 
 @dataclass
@@ -115,6 +127,15 @@ class Platform(ABC):
     @abstractmethod
     def capture(self) -> Shot: ...
 
+    def screens(self) -> list[Screen]:
+        """Asked again for every snapshot, because screens come and go. In the order of
+        core.screens.ordered, and also put in Snapshot.screens. Empty when this backend cannot tell."""
+        return []
+
+    def sight(self, screen: Screen) -> Sight | None:
+        """None when this backend cannot look, or may not look at that screen."""
+        return None
+
     # -- acting
     @abstractmethod
     def click(self, element: Element, how: str, cancel: CancelToken) -> None: ...
@@ -137,6 +158,10 @@ class Platform(ABC):
     @abstractmethod
     def drag(self, x: int, y: int, to_x: int, to_y: int, cancel: CancelToken) -> None: ...
 
+    def paint(self, strokes: list[list[tuple[int, int]]], cancel: CancelToken) -> None:
+        """Follow each stroke with the mouse button held down, in the window in front."""
+        raise PlatformError(f"I cannot draw inside apps on {self.caps.name} yet")
+
     # -- windows and apps
     @abstractmethod
     def focus_window(self, window: Window) -> None: ...
@@ -144,8 +169,9 @@ class Platform(ABC):
     @abstractmethod
     def open_app(self, name: str) -> None: ...
 
-    def arrange_window(self, window: Window, place: str) -> None:
-        """`place` is one of core.arrange.PLACES."""
+    def arrange_window(self, window: Window, place: str, screen: Screen | None = None) -> None:
+        """`place` is one of core.arrange.PLACES, on `screen`, or else on the one it is on now. With ""
+        it keeps its relative place and size on `screen`."""
         raise PlatformError(f"I cannot move windows on {self.caps.name} yet")
 
     def open_url(self, url: str) -> None:

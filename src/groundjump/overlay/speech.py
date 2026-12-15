@@ -19,6 +19,7 @@ if TYPE_CHECKING:
 
 BACK, INK, DIM, DOT = (14, 16, 21), (255, 255, 255), (168, 175, 187), (45, 212, 191)
 POINTS = (13, 17, 22, 29, 38, 50, 66)  # one per size of card the engine can ask for
+CAPTION = (9, 10, 11, 14, 18, 23, 30)  # the same for captions and questions
 MAX_TEXT = 1500
 _WRAP, _CALCULATE, _NO_PREFIX, _BREAK_WORDS = 0x10, 0x400, 0x800, 0x2000
 
@@ -30,12 +31,13 @@ class Page:
         self.speech, self.scale = speech, scale
         card = speech.step is not None
         self.pad = (22 * scale, 15 * scale) if card else (14 * scale, 8 * scale)
+        small = CAPTION[min(max(speech.size, 0), len(CAPTION) - 1)]
         self.radius = round((20 if card else 17) * scale)
         room = screen[0] * 0.8 - 2 * self.pad[0], screen[1] * 0.9 - 2 * self.pad[1]
         step = min(max(speech.step or 0, 0), len(POINTS) - 1)
         text = speech.title if len(speech.title) <= MAX_TEXT else speech.title[:MAX_TEXT] + "…"
         while True:
-            height = round((POINTS[step] if card else 11) * 96 / 72 * scale)
+            height = round((POINTS[step] if card else small) * 96 / 72 * scale)
             # a comfortable line at this size, so that larger text also gets a wider card
             self._title = text_mask(text, height, True, round(min(height * 19, room[0])))
             if self._title.height > room[1] * 0.5:  # a long answer: rather wide than tall
@@ -45,7 +47,7 @@ class Page:
             step -= 1
         self._line = round(height * 1.33)
         detail = speech.detail
-        self._detail = text_mask(detail, round(13.5 * scale), False, round(380 * scale)) if detail else None
+        self._detail = text_mask(detail, round(13.5 * small / 11 * scale), False, round(380 * small / 11 * scale)) if detail else None
         wide, high = self._title.size
         if self._detail:
             wide, high = max(wide, self._detail.width), high + self._detail.height + round(2 * scale)

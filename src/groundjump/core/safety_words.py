@@ -72,6 +72,12 @@ GUARDED_APPS = frozenset({
     "1password", "bitwarden", "keepass", "keepassxc", "lastpass", "dashlane", "protonpass", "regedit", "keychain access",
     "taskmgr", "diskmgmt", "mmc",
 })  # fmt: skip
+# Where holding the mouse down and moving it draws a line. Anywhere else that could move or select things.
+DRAWING_APPS = frozenset({
+    "mspaint", "paintstudio", "paintdotnet", "photoshop", "illustrator", "krita", "gimp", "inkscape", "figma", "affinity",
+    "clipstudiopaint", "sai2", "coreldrw", "corel painter", "aseprite", "artrage", "rebelle", "mypaint", "pixelmator",
+    "procreate", "photocraft", "microsoft whiteboard", "microsoftwhiteboard", "openboard", "excalidraw", "sketchbook",
+})  # fmt: skip
 # Windows security prompts. Nothing here may ever be answered by the agent.
 FORBIDDEN_APPS = frozenset({"consent", "credentialuibroker", "logonui", "securityagent", "lockapp"})
 

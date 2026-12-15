@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import time
 import tkinter as tk
+from dataclasses import replace
 
 from . import native
 from .character import BUSY, Character, Look, Speech
@@ -23,7 +24,7 @@ BORROWED_SECONDS = 0.7  # a scroll or drag by Groundjump itself is over by then
 class Bubble:
     def __init__(self, root: tk.Misc, scale: float) -> None:
         self.root, self.scale, self.half = root, scale, round(HALF * scale)
-        self.text, self.size, self._until = "", 0, 0.0  # the answer card
+        self.text, self.size, self._until = "", Speech.size, 0.0  # the answer card. The size is for all words
         self.box: Box | None = None  # where the words stand, while they stand still
         self.avoid: list[Box] = []
         at = native.cursor()
@@ -64,6 +65,7 @@ class Bubble:
 
     def say(self, mood: str, speech: Speech | None) -> None:
         now = time.perf_counter()
+        speech = replace(speech, size=self.size) if speech else None
         telling = mood == "idle" and speech is not None and speech.step is not None
         self.character.feel("telling" if telling else mood, now)
         if speech == self._speech:

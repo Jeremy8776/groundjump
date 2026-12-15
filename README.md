@@ -40,7 +40,8 @@ to download a speech model. Press Enter to keep what is suggested. `uv run groun
 It works on your real desktop, in the window behind the terminal. Say or type an order, for example:
 
 - `open Gmail`, `open bbc.co.uk`, `open Notepad`
-- `put this on the left half`, `move Chrome to the other screen`, `minimise this`, `make it full width`
+- `put this on the left half`, `move Chrome to my left screen`, `minimise this`, `make it full width`
+- `what screens do I have?`, `put this on the right half of screen 2`
 - `scroll down`, `press Save`, `set subject to lunch`
 - `write Andrew an email about lunch on Friday and send it`
 
@@ -62,16 +63,36 @@ can see and touch only that.
 - **Your own mouse stays yours.** You can go on using it while Groundjump works. Most steps do not touch it. Some apps only
   react to a real click or wheel turn. Then Groundjump borrows your mouse for about a twentieth of a second, longer for
   scrolling and dragging, and puts it back. Typing key by key still needs its window in front.
-- **Answers** are shown larger. Say or type `bigger`, `make that smaller` or `hide that`. This needs no model, and the
-  size you choose stays until you quit. An answer goes away by itself, later for longer text. Without one on screen, these words are ordinary orders, so `hide this` then minimises the window.
+- **Answers** are shown larger. Say or type `bigger`, `make that smaller` or `hide that`. An answer goes away by itself,
+  later for longer text. Without one on screen, these words are ordinary orders, so `hide this` then minimises the window.
+- **Text size.** `make your text bubble bigger`, `your text is too small` or `I can't read your text` works at any time, with
+  or without an answer on screen. It changes all its words, needs no model, and stays for the next start.
 - **Notes** point to their element with an arrow, for example after `show me where to change my password`. `hide the
   notes` clears them.
-- **Drawings.** `draw a tree`, `circle the total`, `underline when I have to pay`, `draw a box around Save`. The green pointer
-  becomes a pen and draws over your apps. It is only ink on the glass: the apps do not receive it, and clicks go through.
+- **Drawings on the screen.** `draw a tree`, `circle the total`, `underline when I have to pay`, `draw a box around Save`. The
+  green pointer becomes a pen and draws over your apps. It is only ink on the glass: the apps do not receive it, and clicks go through.
+  A picture goes to a free place: beside your text, or else on another screen. Say where to choose yourself: `in the top right
+  corner`, `on my second screen`, `on top of this photo`.
   `clear the drawing` wipes it off. Circles also go away after 20 seconds and pictures after 2 minutes. A drawing does not
   move along when you scroll. How good a picture looks depends on the model: small local ones draw very simply.
+- **Drawings in an app** are something else. `draw a house in Paint` or `sketch a cat with the brush` uses the tools of that app
+  and moves the real mouse over its canvas, so the drawing becomes part of your file. Your words decide which of the two it is:
+  naming an app, a canvas or a brush means the app, `on my screen` means the screen. When you only say `draw a house` with a drawing
+  app in front, Groundjump asks once and remembers the answer until you quit. Without one in front, it draws on the screen.
 - **Optional: stop by moving the mouse.** With `mouse_stops = true` in the settings, moving your mouse stops the running
   task. Small knocks do not count, and neither does moving it while Groundjump waits for your yes or your answer.
+
+### Several screens
+
+Groundjump knows how many screens there are, where each one is, which is the main one and which one your window is on, and tells
+the model too. `what screens do I have?` lists them. You can name a screen by its side (`left`, `right`, `top`, `bottom`, `middle`), by shape
+(`portrait`), by size (`biggest`), as `main` or `other`, or by number. The main screen is 1 and the others follow from left to right. These
+can differ from the numbers in the Windows settings. If a name fits no screen or more than one, it says so and lists them.
+
+The screens are looked up again for every order, so you can plug one in or remove it meanwhile. Drawings on the screen are wiped
+then. This works only on Windows. On macOS and Linux, Groundjump does not know the screens and cannot move windows.
+
+### What is on which system
 
 The bubble, the pointer and the drawings exist only on Windows. On macOS and Linux, a status line at the bottom of the screen and an
 answer card beside the window take their place.
@@ -104,6 +125,10 @@ Groundjump uses the processor.
 Groundjump then listens all the time. Start with its name: **"Groundjump, press New Game"**. For 10 seconds after
 each order, and after it asks you something or finishes a spoken task, you can leave the name out. What you say can
 also change a task that is already running. "Stop" always works, with or without the name.
+
+**You can pause in the middle of a sentence.** Groundjump looks at the words so far. A complete simple order, such as "scroll
+down", runs at once. After half a sentence, such as "put this on the" or "could you", it waits up to 2.5 seconds longer and shows what it
+has heard. Other requests get 0.4 seconds more. When you go on, it recognises the whole sentence again as one.
 
 Press **F9** to turn the microphone off and on. The bubble tells you which it is.
 
@@ -235,7 +260,8 @@ uses what the operating system says is under the action, not what the model clai
 
 **It asks you first** before it sends, posts, pays, deletes, installs, accepts terms, signs out or closes a window. It also asks
 before typing into a terminal, filling in bank or identity details, acting in a password manager, pressing a button that has no name,
-and clicking by sight where it cannot read what is under the pointer.
+clicking by sight where it cannot read what is under the pointer,
+and drawing with the mouse in an app that is not known as a drawing app.
 
 **It always refuses** to read or fill password fields, answer Windows security prompts, or type commands that
 would wipe a disk.
@@ -272,6 +298,8 @@ Watch it while it works, and keep the stop key in mind. Do not leave it alone wi
   time. If the speech was not for Groundjump, that reading is dropped.
 - **Screen text** goes to the model you chose. With a local model it stays on your computer. With a hosted one,
   the names and values of the elements in the window go to that company, and sometimes a picture of the window.
+- **Finding a place to draw:** Groundjump takes a picture of the screen, also of other windows on it, and of your other screens
+  when there is no room. It only looks for empty parts. The picture stays in memory, goes to no model and is dropped at once.
 - **Password fields** are never read into that text. A picture shows whatever the window shows.
 - **Claude models:** for Opus, Sonnet and Fable, Groundjump turns on Anthropic's server-side fallback. If one model
   wrongly refuses a request, Anthropic may answer it with another Claude model. Haiku does not use this.
@@ -341,8 +369,9 @@ Measured on 15/12/2026 in the test window, with an RTX 3090 and `gemma4:26b` alr
 | Five-step email, start to finish, with the yes given at once | 1.2 s |
 | Speech to text, after you stop (Whisper large-v3-turbo on the card, computer voice) | 130 ms |
 
-Speech also needs a pause of about 450 ms before an order is complete. The test
-window is small. Large apps and web pages take longer to read.
+Speech also needs a pause of about 450 ms before an order is complete, and 400 ms more for longer requests. Going on
+after a pause costs one more recognition: 0.13 s on the card, about 0.8 s on the processor. Finding a free place for a drawing happens once
+per drawing. The test window is small. Large apps and web pages take longer to read.
 
 ## What is tested
 
@@ -365,7 +394,10 @@ window is small. Large apps and web pages take longer to read.
 | Command box | Opens. Typing into it not tested | Never run | Never run |
 | Clicking by sight, from a picture | Simulated only, never on a real window | Never run | Never run |
 | Open a website by name or address | Simulated only, never with a real browser | Written, never run | Written, never run |
-| Move, size and minimise windows | Tested with the test window. Moving to another screen not tested | Missing | Missing |
+| Move, size and minimise windows | Tested with the test window on one screen. The test for moving it to other screens is written but has not been run. Moving between screens with different scaling is untested too | Missing | Missing |
+| Knowing the screens, and naming one | Tested on three real screens. Screens above each other, other scaling and a removed screen only simulated. Nobody has pulled out a real cable yet. The bubble's size follows the scaling of the main screen only | Missing | Missing |
+| A free place for drawings | Tested on made-up pages. The test with a real window has not been run. Not yet used over real apps. Text in very pale colours may count as empty | Missing | Missing |
+| Drawing inside an app | The test with a real mouse has not been run, and it was never used in Paint or any real drawing app. With `gemma4:26b` on a simulated Paint, it picked the right way to draw, but sometimes stopped before the picture was finished | Missing | Missing |
 | Limit it to one window, `demo`, `bench` | Works | Missing | Missing |
 
 On every system:
@@ -377,6 +409,8 @@ On every system:
 | Ollama | Tested with real models |
 | Claude subscription | Tested with a real subscription and `claude:haiku`, on a simulated desktop. By hand on a real desktop |
 | OpenAI, Anthropic, Gemini, LM Studio, vLLM | Tested against a simulated server only, never the real service |
+| Pauses in a sentence | Tested with made-up sound, and one British computer voice with pauses of 0.8 s. Not yet with a real person |
+| Text size | Tested automatically, and with `gemma4:26b` for unusual words |
 | Speech recognition and the name | Tested with three British computer voices, clean and with added noise and echo. Not yet measured with a real accent |
 | Choosing and opening a microphone | By hand on Windows with three real microphones. Two gave sound, one opened but stayed silent, and Groundjump warns about that |
 | MCP | Tested with a small real server |

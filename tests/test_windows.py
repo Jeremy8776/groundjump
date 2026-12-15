@@ -5,6 +5,7 @@ import asyncio
 import sys
 import threading
 import time
+from dataclasses import replace
 
 import pytest
 
@@ -13,8 +14,10 @@ if sys.platform != "win32":
 
 from groundjump.core.arrange import placed
 from groundjump.core.cancel import Cancelled, CancelToken
+from groundjump.core.elements import Rect
 from groundjump.core.engine import Engine
 from groundjump.core.events import Events
+from groundjump.core.space import free_place
 from groundjump.demo.window import DemoWindow
 from groundjump.models.registry import create_model, pick_local_model
 from groundjump.platform.base import KeyBindings, KeyHandlers, PlatformError
@@ -183,7 +186,7 @@ def test_moving_the_window(platform, demo):
         for place in ("left", "bottom_right"):
             platform.arrange_window(window, place)
             time.sleep(0.2)
-            goal = placed(layout._work_area(layout.user32.MonitorFromWindow(demo.hwnd, 2)), place)
+            goal = placed(platform.snapshot().screen.work, place)
             now = win32.frame_of(demo.hwnd)
             assert abs(now.x - goal.x) <= 2 and abs(now.y - goal.y) <= 2 and abs(now.w - goal.w) <= 2
         platform.arrange_window(window, "minimise")
@@ -194,6 +197,77 @@ def test_moving_the_window(platform, demo):
     finally:
         layout._restore(demo.hwnd)
         layout._move(demo.hwnd, before)
+
+
+@pytest.mark.desktop
+def test_the_window_goes_to_every_screen_by_number_and_back(platform, demo):
+    screens, before = platform.screens(), win32.frame_of(demo.hwnd)
+    if len(screens) < 2:
+        pytest.skip("only one screen")
+    window = platform.current_window()
+    try:
+        for screen in screens[1:]:
+            for place in ("", "top_left", "maximise"):
+                platform.arrange_window(window, place, screen)
+                time.sleep(0.3)
+                snap = platform.snapshot()
+                assert snap.screen == screen and screen.rect.contains(win32.rect_of(demo.hwnd))
+                assert f"(screen {screens.index(screen) + 1})" in snap.render()
+        platform.arrange_window(window, "next_screen")
+        assert layout.user32.IsZoomed(demo.hwnd) and platform.snapshot().screen != screens[-1]  # still full size
+        gone = replace(screens[1], id=12345)
+        with pytest.raises(PlatformError, match="not connected"):
+            platform.arrange_window(window, "left", gone)
+    finally:
+        layout._restore(demo.hwnd)
+        layout._move(demo.hwnd, before)
+
+
+@pytest.mark.desktop
+def test_a_drawing_finds_the_blank_part_of_a_window(platform):
+    """The window of the test only: with `pin`, no other window is looked at."""
+    snap = platform.snapshot()
+    sight = platform.sight(snap.screen)
+    assert sight.rect == snap.window.rect and sight.image.size == (sight.rect.w, sight.rect.h)
+    place = free_place(sight, sight.rect.center, 400)
+    assert place is None or not any(
+        e.rect and e.rect.shared(place) for e in snap.elements if e.role in {"button", "edit", "text", "checkbox"}
+    )
+
+
+@pytest.mark.desktop
+def test_the_mouse_draws_in_an_app_and_stays_on_the_canvas():
+    """On a canvas of this test, which comes to the front for about a second."""
+    import tkinter as tk
+
+    from groundjump.core.drawing import within
+    from groundjump.platform.windows import keyboard
+
+    win32.make_dpi_aware()
+    root, seen = tk.Tk(), []
+    try:
+        root.geometry("420x320+300+300")
+        root.attributes("-topmost", True)
+        canvas = tk.Canvas(root, width=400, height=300, bg="white")
+        canvas.pack()
+        for event, kind in (("<Button-1>", "down"), ("<B1-Motion>", "move"), ("<ButtonRelease-1>", "up")):
+            canvas.bind(event, lambda e, kind=kind: seen.append((kind, e.x_root, e.y_root)))
+        root.update()
+        area = Rect(canvas.winfo_rootx() + 5, canvas.winfo_rooty() + 5, 390, 290)
+        strokes = within("M100 100 L900 100 M100 300 L5000 300", area)
+        before, done = keyboard.pointer(), threading.Event()
+        thread = threading.Thread(target=lambda: (keyboard.paint(strokes, GO, lambda: None), done.set()))
+        thread.start()
+        while not done.is_set():
+            root.update()
+            time.sleep(0.001)
+        root.update()
+        assert [kind for kind, *_ in seen if kind != "move"] == ["down", "up"] * 2
+        assert sum(kind == "move" for kind, *_ in seen) > 20
+        assert all(area.contains(Rect(x, y, 1, 1)) for _, x, y in seen)
+        assert keyboard.pointer()[:2] == before[:2]
+    finally:
+        root.destroy()
 
 
 @pytest.mark.desktop

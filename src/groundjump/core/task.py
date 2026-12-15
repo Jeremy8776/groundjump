@@ -41,6 +41,8 @@ class Task:
     idle: int = 0  # consecutive turns in which nothing was done and nothing changed
     closing: str = ""
     stopped_by: str = ""  # why, when it was not a plain stop
+    surface: str = ""  # where a drawing has to go, see surface.py. "" when that does not matter
+    painted: int = 0  # lines drawn inside an app
     tried: set[tuple[str, int]] = field(default_factory=set)  # (what was done, screen it was done on)
 
     def __post_init__(self) -> None:

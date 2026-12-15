@@ -33,6 +33,7 @@ class Speech:
     detail: str = ""
     step: int | None = None
     calm: bool = False  # it has to be read, so it should stand still
+    size: int = 2  # how large the user wants captions, 0 to 6
 
 
 def words(

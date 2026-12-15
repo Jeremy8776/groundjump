@@ -3,6 +3,11 @@
 In open mode the microphone stays open until it is muted, and `accept` decides what was meant
 for us. In push mode it is only open while the talk key is held. Audio stays in memory and is
 dropped after recognition.
+
+A pause ends a piece, not always a sentence. `patience` says how long to wait for more after the
+words so far. When more comes, the sound of both is recognised again as one, because a speech model
+hears a whole sentence better than its halves. Waiting is counted in sound, not on a clock, so that
+slow recognition cannot use up the time the user has to go on.
 """
 
 from __future__ import annotations
@@ -17,8 +22,12 @@ from typing import Any
 
 import numpy as np
 
+from ..core.fastpath import is_stop
 from .base import SAMPLE_RATE, Transcriber, VoiceError
+from .endings import unfinished
 from .segmenter import Segmenter
+
+LONGEST = 25.0  # seconds. Whisper hears 30 at a time
 
 log = logging.getLogger("groundjump")
 _FLUSH, _DROP = "flush", "drop"
@@ -36,11 +45,19 @@ class Listener:
         hints: Callable[[], list[str]] = list,
         accept: Callable[[str], str | None] = lambda text: text,
         on_speech: Callable[[], None] = lambda: None,
+        patience: Callable[[str], float] = lambda order: 0.0,
+        starts_over: Callable[[str], bool] = lambda text: False,
+        on_waiting: Callable[[str], None] = lambda order: None,
         device: int | None = None,
     ) -> None:
         self.transcriber = transcriber
         self._on_order, self._on_state, self._hints = on_order, on_state, hints
         self._accept, self._on_speech = accept, on_speech
+        self._patience, self._starts_over, self._on_waiting = patience, starts_over, on_waiting
+        self._held: np.ndarray | None = None  # the sound of a sentence that may go on
+        self._order = ""  # what it says so far
+        self._took = 0.0
+        self._wait = 0.0  # seconds of sound still to wait
         self._device = device
         self._stream: Any = None
         self.receiving = False  # has any sound arrived since the microphone was opened?
@@ -130,6 +147,20 @@ class Listener:
                     self._recognise(piece)
                 except Exception:  # noqa: BLE001  (one bad piece must not end listening)
                     log.exception("speech recognition failed")
+            if self._held is None:
+                continue
+            if isinstance(item, str):
+                self._let_go(item != _DROP)  # the key was released, or the microphone turned off
+            elif not pieces:
+                self._wait -= len(item) / SAMPLE_RATE
+                if self._wait <= 0 and not self._segmenter.hearing:
+                    self._let_go()
+
+    def _let_go(self, give: bool = True) -> None:
+        """The sentence is complete, or the user has had time enough."""
+        order, self._held, self._order = self._order, None, ""
+        if give:
+            self._on_order(order, self._took)
 
     def _recognise(self, piece: np.ndarray) -> None:
         started = time.perf_counter()
@@ -137,7 +168,25 @@ class Listener:
             return
         self._on_speech()
         text = self.transcriber.transcribe(piece, self._hints())
-        took = (time.perf_counter() - started) * 1000
-        order = self._accept(text) if re.search(r"\w", text) else None
-        if order and re.search(r"\w", order):
-            self._on_order(order, took)
+        if not re.search(r"\w", text):
+            return
+        if self._held is not None and (is_stop(text) or self._starts_over(text)):
+            self._let_go(give=not is_stop(text) and not unfinished(self._order))
+        before = self._order
+        if self._held is not None:
+            piece = np.concatenate([self._held, piece])
+            whole = self.transcriber.transcribe(piece, self._hints())
+            order = self._accept(whole) if re.search(r"\w", whole) else None
+            order = order or f"{before.rstrip(' .,!?…-')} {text}"  # the name was lost, so keep what was heard
+        else:
+            order = self._accept(text)
+        self._took = (time.perf_counter() - started) * 1000
+        if not order or not re.search(r"\w", order):
+            return
+        self._wait = self._patience(order)
+        if self._wait <= 0 or len(piece) > LONGEST * SAMPLE_RATE:
+            self._held, self._order = None, ""
+            self._on_order(order, self._took)
+            return
+        self._held, self._order = piece, order
+        self._on_waiting(order)

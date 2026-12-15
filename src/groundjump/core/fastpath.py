@@ -13,6 +13,7 @@ from .actions import Action
 from .arrange import find_window, spoken_place
 from .elements import Snapshot
 from .matching import find
+from .screens import asks_about_screens, describe, find_screen
 from .web import named_site
 
 _POLITE = re.compile(
@@ -40,7 +41,7 @@ _SET = re.compile(r"^(?:set|change)\s+(?P<field>.+?)\s+to\s+(?P<text>.+)$", re.I
 _FOCUS = re.compile(r"^(?:focus|go to|switch to|jump to|bring up|show me|show)\s+(?P<what>.+)$", re.I)
 _MARK = re.compile(
     r"^(?:(?P<v>circle|ring|underline|cross out)|(?:draw|put) (?:a |an )?(?P<n>circle|ring|box|line|cross)"
-    r" (?:around|round|under|through|over|on))\s+(?P<what>.+)$", re.I)  # fmt: skip
+    r" (?:around|round|under|through|over))\s+(?P<what>.+)$", re.I)  # fmt: skip
 _SHAPES = {"ring": "circle", "cross out": "cross", "line": "underline"}
 
 _KEYS = {
@@ -117,6 +118,8 @@ def plan(
     if match := _SCROLL.match(words):
         amount = {"a lot": 10, "a bit": 1, "a little": 1}.get((match["more"] or "").strip(), 4)
         return [Action("scroll", dir=match["d"], amount=amount)]
+    if asks_about_screens(words):
+        return [Action("say", text=describe(snapshot.screens, snapshot.screen))]
     if found := spoken_place(words):
         return _arrange(*found, snapshot)
     if words in _SHORTCUTS:
@@ -171,11 +174,13 @@ def _focus(what: str, snapshot: Snapshot) -> list[Action] | None:
     return [Action("click", id=element.id)] if element else None
 
 
-def _arrange(place: str, what: str, snapshot: Snapshot) -> list[Action] | None:
-    if not what:
-        return [Action("window", to=place)] if snapshot.window else None
-    window = find_window(what, snapshot.windows)
-    return [Action("window", to=place, title=window.title)] if window else None
+def _arrange(place: str, what: str, screen: str, snapshot: Snapshot) -> list[Action] | None:
+    window = find_window(what, snapshot.windows) if what else snapshot.window
+    if window is None:
+        return None
+    if screen and snapshot.screens and not find_screen(screen, snapshot.screens, snapshot.screen):
+        return [Action("say", text=f"I am not sure which screen you mean. {describe(snapshot.screens, snapshot.screen)}")]
+    return [Action("window", to=place, title=window.title if what else "", screen=screen)]
 
 
 def _chord(what: str) -> str | None:

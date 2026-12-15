@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import contextlib
 import ctypes
 import time
 from ctypes import wintypes as w
 
-from ...core.arrange import carried, placed
+from ...core.arrange import PARTS, carried, placed
 from ...core.elements import Rect
+from ...core.screens import Screen, after, ordered
 from ..base import PlatformError
 from . import win32
 
@@ -30,19 +32,22 @@ class _MonitorInfo(ctypes.Structure):
 
 
 user32.GetMonitorInfoW.argtypes = [w.HMONITOR, ctypes.POINTER(_MonitorInfo)]
+_shcore = ctypes.WinDLL("shcore")
+_shcore.GetDpiForMonitor.argtypes = [w.HMONITOR, ctypes.c_int, *[ctypes.POINTER(w.UINT)] * 2]
 
 
-def _work_area(monitor: int) -> Rect:
-    """The screen without the taskbar."""
-    info = _MonitorInfo(size=ctypes.sizeof(_MonitorInfo))
+def _screen(monitor: int) -> Screen | None:
+    """None when it was unplugged just now."""
+    info, dpi, same = _MonitorInfo(size=ctypes.sizeof(_MonitorInfo)), w.UINT(96), w.UINT()
     if not user32.GetMonitorInfoW(monitor, ctypes.byref(info)):
-        raise PlatformError("Windows did not say how big that screen is")
-    box = info.work
-    return Rect(box.left, box.top, box.right - box.left, box.bottom - box.top)
+        return None
+    _shcore.GetDpiForMonitor(monitor, 0, ctypes.byref(dpi), ctypes.byref(same))
+    whole, work = (Rect(b.left, b.top, b.right - b.left, b.bottom - b.top) for b in (info.whole, info.work))
+    return Screen(whole, work, bool(info.flags & 1), dpi.value / 96, monitor)
 
 
-def _monitors() -> list[int]:
-    """Left to right."""
+def screens() -> list[Screen]:
+    """As they are now."""
     found: list[int] = []
 
     @_MONITOR_ENUM
@@ -51,7 +56,7 @@ def _monitors() -> list[int]:
         return True
 
     user32.EnumDisplayMonitors(None, None, visit, 0)
-    return sorted(found, key=lambda m: (_work_area(m).x, _work_area(m).y))
+    return ordered([screen for monitor in found if (screen := _screen(monitor))])
 
 
 def _until(test, what: str) -> None:
@@ -66,6 +71,11 @@ def _restore(hwnd: int) -> None:
     if user32.IsIconic(hwnd) or user32.IsZoomed(hwnd):
         user32.ShowWindowAsync(hwnd, _RESTORE)
         _until(lambda: not user32.IsIconic(hwnd) and not user32.IsZoomed(hwnd), "go back to its normal size")
+
+
+def _maximise(hwnd: int) -> None:
+    user32.ShowWindowAsync(hwnd, _MAXIMISE)
+    _until(lambda: user32.IsZoomed(hwnd), "maximise")
 
 
 def _move(hwnd: int, to: Rect) -> None:
@@ -89,27 +99,38 @@ def _move(hwnd: int, to: Rect) -> None:
     _until(moved, "move")
 
 
-def arrange(hwnd: int, place: str) -> None:
+def _put(hwnd: int, to: Rect, there: Screen, here: Screen) -> None:
+    _move(hwnd, to)
+    if there.scale != here.scale:  # the app resizes itself when it meets another scaling, so once more
+        time.sleep(0.15)
+        with contextlib.suppress(PlatformError):  # its own smallest size may not allow it
+            _move(hwnd, to)
+
+
+def arrange(hwnd: int, place: str, screen: Screen | None = None) -> None:
     if win32.is_elevated(win32.pid_of(hwnd)) and not win32.is_elevated():
         raise PlatformError("that app runs as administrator, so Windows does not let me move it")
     if place == "minimise":
         user32.ShowWindowAsync(hwnd, _MINIMISE)
         return _until(lambda: user32.IsIconic(hwnd), "minimise")
-    if place == "maximise":
-        user32.ShowWindowAsync(hwnd, _MAXIMISE)
-        return _until(lambda: user32.IsZoomed(hwnd), "maximise")
     if place == "restore":
         return _restore(hwnd)
-    here = user32.MonitorFromWindow(hwnd, _NEAREST)
-    if place != "next_screen":
-        _restore(hwnd)
-        return _move(hwnd, placed(_work_area(here), place))
-    monitors = _monitors()
-    if len(monitors) < 2:
+    now = screens()
+    monitor = user32.MonitorFromWindow(hwnd, _NEAREST)
+    here = next((s for s in now if s.id == monitor), None)
+    if here is None:
+        raise PlatformError("the screens are changing just now")
+    there = after(here, now) if place == "next_screen" else screen or here
+    if there is None:
         raise PlatformError("there is only one screen")
-    there = monitors[(monitors.index(here) + 1) % len(monitors)]
+    if there not in now:
+        raise PlatformError("that screen has changed or is not connected any more")
+    if place in PARTS:
+        _restore(hwnd)
+        return _put(hwnd, placed(there.work, place), there, here)
     full = bool(user32.IsZoomed(hwnd))
-    _restore(hwnd)
-    _move(hwnd, carried(win32.frame_of(hwnd), _work_area(here), _work_area(there)))
-    if full:
-        arrange(hwnd, "maximise")
+    if there != here:
+        _restore(hwnd)
+        _put(hwnd, carried(win32.frame_of(hwnd), here.work, there.work), there, here)
+    if full or place == "maximise":
+        _maximise(hwnd)

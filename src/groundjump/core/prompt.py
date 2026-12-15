@@ -22,10 +22,11 @@ Actions:
 {"do":"scroll","dir":"down","amount":3}  dir: up, down, left, right, top, bottom. Optional "id". End your reply after it
 {"do":"read","id":7}  get the full text of an element whose value is cut short. End your reply after it
 {"do":"focus_window","title":"..."}  switch to another open window
-{"do":"window","to":"left","title":"..."}  move a window. to: left, right, top, bottom, top_left, top_right, bottom_left, bottom_right, maximise, minimise, restore, next_screen. Without "title": the window in front
+{"do":"window","to":"left","title":"..."}  move a window. to: left, right, top, bottom, top_left, top_right, bottom_left, bottom_right, maximise, minimise, restore, next_screen. Without "title": the window in front. "screen":2 puts it on that screen, with or without "to"
 {"do":"open","app":"Notepad"}  start an app
 {"do":"browse","url":"https://..."}  open a web page in the user's browser. Use it for websites instead of clicking through a browser
 {"do":"wait","ms":500}  only when something is loading
+{"do":"text_size","to":"bigger"}  bigger or smaller: the size of your own words on the screen, in the bubble, for when the user finds them hard to read
 {"do":"label","id":7,"text":"..."}  draw a note next to an element, when the user wants to be shown something
 {"do":"say","text":"..."}  tell the user something. It is shown large on the screen, so use a few short lines at most
 {"do":"ask","text":"..."}  ask, only when you cannot continue without an answer
@@ -34,10 +35,25 @@ Actions:
 
 _DRAWING = """\
 {"do":"mark","id":7,"shape":"circle"}  draw around an element on the user's screen, to point it out. shape: circle, box, underline, cross. Marks fade, so do it again whenever the user asks
-{"do":"draw","path":"M400 450 L400 300 L600 300 L600 450 Z","colour":"saddlebrown","fill":"wheat","width":6}  draw on the user's screen with a pen, over the apps. "path" is an SVG path in the drawing area, whose size is given with the screen. y goes down. One line per part. This is the wall of a house, and its roof, which touches the wall, follows as "M380 300 L500 200 L620 300 Z" with its own colours
-  Plan a picture first: 3 to 8 closed, filled parts that touch or overlap, from back to front, curves (C, A) for living things, about half the area high, in the middle unless the user says where
+{"do":"draw","path":"M300 600 L300 350 L700 350 L700 600 Z","colour":"saddlebrown","fill":"wheat","width":6}  draw on the user's screen with a pen, over the apps. No app gets it. "path" is an SVG path on a sheet of paper, whose size is given with the screen. y goes down. One line per part. This is the wall of a house, and its roof, which touches the wall, follows as "M260 350 L500 120 L740 350 Z" with its own colours
+  Plan a picture first: 3 to 8 closed, filled parts that touch or overlap, from back to front, curves (C, A) for living things. Fill most of the paper and stay on it
+  The paper is put in a free place by itself, so that it hides nothing the user reads. Only when the user says where, add "at": left, right, top, bottom, top_left, top_right, bottom_left, bottom_right, middle, or "screen":2 for one of the screens. "at":"window" draws over the window in front, only for lines that belong to something in it. Use the same "at" and "screen" for every part
 {"do":"erase"}  remove everything you drew
 """
+_PAINTING = """\
+{"do":"paint","id":7,"path":"M100 100 L900 100"}  draw INSIDE the app in front, with the tool that is selected there: the mouse really follows the path over the canvas, which is element 7. The canvas is 1000 wide, whatever its size, and everything stays in it
+  First click a pencil or brush, then a colour, then draw everything in that colour, then the next colour. "paint" only draws lines: to fill a shape, click the app's fill tool and then click_at inside the shape
+"""
+_PAINT_SEEN = """\
+{"do":"paint","x":10,"y":20,"to_x":900,"to_y":800,"path":"M100 100 L900 100"}  the same when the canvas is not in the list: x, y, to_x and to_y are its corners in the picture
+"""
+_TWO_WAYS = """\
+Drawing in an app and drawing on the screen are different things. "Draw a house in Paint" or "with the brush": use the app's own tools and "paint". "Draw a house on my screen", or just "draw a house" while no drawing app is in front: use "draw". Never use one in place of the other. If the app has no way to draw, say so in "done".
+"""
+SURFACE_HINTS = {
+    "app": 'This drawing belongs in the app itself: use its tools and "paint", never "draw".',
+    "screen": 'This drawing belongs on the screen, over the apps: use "draw", and do not touch any app for it.',
+}
 _MARK_SEEN = """\
 {"do":"mark","x":10,"y":20,"to_x":30,"to_y":40,"shape":"circle"}  the same around a part of the picture, from its top left to its bottom right corner
 """
@@ -62,6 +78,7 @@ Rules:
 - Check the screen and the history: never repeat a step that has already worked.
 - When the screen shows the task is complete, reply only with "done".
 - If you cannot do what the user asked, say why in "done". Do not try something else instead.
+- The line "screens:" says which screens there are. Their numbers are the ones to use in "screen".
 - The newest message from the user wins over older ones.
 - The user is asked automatically before anything is sent, paid or deleted. Do not ask yourself, just write the action.
 - Passwords are typed by the user, never by you.
@@ -70,13 +87,17 @@ Rules:
 
 
 def system_prompt(
-    caps: ModelCaps, commands: list[CommandSpec], os_name: str, notes: str = "", *, drawing: bool = False
+    caps: ModelCaps, commands: list[CommandSpec], os_name: str, notes: str = "", *, drawing: bool = False, painting: bool = False
 ) -> str:
     parts = [_CORE]
     if drawing:
         parts.append(_DRAWING)
+    if painting:
+        parts.append(_PAINTING)
+    if drawing and painting:
+        parts.append(_TWO_WAYS)
     if caps.vision:
-        parts += [_VISION, _MARK_SEEN if drawing else "", _COORDS[caps.coordinates]]
+        parts += [_VISION, _MARK_SEEN if drawing else "", _PAINT_SEEN if painting else "", _COORDS[caps.coordinates]]
     if commands:
         parts.append('{"do":"call","tool":"name","args":{}}  run a direct command. Prefer it when one fits:\n')
         parts += [f"  {c.name}: {c.summary} args: {c.args}\n" for c in commands]

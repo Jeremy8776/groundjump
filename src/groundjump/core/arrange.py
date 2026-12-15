@@ -11,6 +11,7 @@ from collections.abc import Sequence
 
 from .elements import Rect, Window
 from .matching import normalise
+from .screens import NAME
 
 # place -> (left, top, right, bottom) as parts of the screen
 PARTS: dict[str, tuple[float, float, float, float]] = {
@@ -25,18 +26,36 @@ _SHOW = re.compile(r"^(?P<v>minimi[sz]e|hide|maximi[sz]e|restore|unminimi[sz]e)(
 _FULL = re.compile(r"^(?:make|put|set)\s+(?P<what>.+?)\s+(?:to\s+|into\s+)?(?:maximi[sz]ed|full\s?(?:width|screen|size))$")
 _SIDE = r"(?P<side>(?:(?:top|bottom|upper|lower)\s+)?(?:left|right)|top|bottom)(?:\s+(?:half|side|corner|quarter))?"
 _PUT = re.compile(rf"^(?:put|move|snap|make|dock|bring|place)\s+(?P<what>.+?)\s+(?:(?:on|in|to|into|at)\s+)?(?:the\s+)?{_SIDE}(?:\s+of the screen)?$")  # fmt: skip
-_SCREEN = re.compile(r"^(?:put|move|send|bring)\s+(?P<what>.+?)\s+(?:on|to|onto)\s+(?:the\s+|my\s+)?(?:other|next|second)\s+(?:screen|display|monitor)$")  # fmt: skip
+_ON_SCREEN = re.compile(rf"^(?P<rest>.+?) (?:(?:over |across )?(?:on|to|onto|in|into|of) )(?:the |my )?(?P<screen>{NAME})$")
+_CARRY = re.compile(r"^(?:put|move|send|bring|throw|drag|place|shift|show) (?P<what>.+)$")
+_OTHER = re.compile(r"(?:other|next) (?:screen|display|monitor)")
 _VERBS = {"minimi": "minimise", "hide": "minimise", "maximi": "maximise", "restor": "restore", "unmini": "restore"}
 
 
-def spoken_place(words: str) -> tuple[str, str] | None:
-    """Plain lower-case words -> (place, which window). The window is "" for the one in front."""
+def spoken_place(words: str) -> tuple[str, str, str] | None:
+    """Plain lower-case words -> (place, which window, which screen). The window is "" for the one in
+    front, and the screen "" for the one it is on. The place is "" when only a screen was named."""
+    if (match := _ON_SCREEN.match(words)) and (found := _on_screen(match["rest"], match["screen"])):
+        return found
+    place = _place(words)
+    return (*place, "") if place else None
+
+
+def _on_screen(rest: str, screen: str) -> tuple[str, str, str] | None:
+    """ "put this", "maximise this" or "put this on the left half", and then the name of a screen."""
+    if found := _place(rest):
+        return (*found, screen) if found[0] not in {"minimise", "restore"} else None
+    if match := _CARRY.match(rest):
+        what = "" if match["what"] in _THIS else match["what"]
+        return ("next_screen", what, "") if _OTHER.fullmatch(screen) else ("", what, screen)
+    return None
+
+
+def _place(words: str) -> tuple[str, str] | None:
     if match := _SHOW.match(words):
         place = _VERBS[match["v"][:6]]
     elif match := _FULL.match(words):
         place = "maximise"
-    elif match := _SCREEN.match(words):
-        place = "next_screen"
     elif match := _PUT.match(words):
         place = match["side"].replace("upper", "top").replace("lower", "bottom").replace(" ", "_")
     else:

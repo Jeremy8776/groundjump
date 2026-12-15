@@ -20,14 +20,16 @@ from ..models.base import Model, ModelError, Request
 from ..platform.base import Platform, PlatformError
 from . import fastpath
 from .actions import Action, ActionError, ActionStream
-from .drawing import height
+from .drawing import PAPER, height
 from .elements import Snapshot
 from .events import Events
 from .executor import Executor
 from .latency import Trace, TraceLog
 from .picture import encode
-from .prompt import system_prompt, user_prompt
+from .prompt import SURFACE_HINTS, system_prompt, user_prompt
+from .screens import spoken_names
 from .shown import Shown
+from .surface import surface
 from .task import Outcome, Task
 from .worker import Worker
 
@@ -278,6 +280,7 @@ class Engine:
                 actions = fastpath.plan(step, snap, self.platform.shortcuts, self.platform.has_app)
             if actions is None:
                 task.goals.append(text)
+                task.surface = surface(text, snap, drawing=bool(task.surface)) or task.surface
                 return Outcome.NEXT, snap
             task.trace.used("fast")
             task.moved = False
@@ -366,7 +369,7 @@ class Engine:
     def _system(self, model: Model) -> str:
         caps = self.platform.caps
         notes = " ".join(part for part in (f"The user calls you {self.called}." if self.called else "", caps.notes) if part)
-        return system_prompt(model.caps, self.commands.specs(), caps.name, notes, drawing=self.shown.can_draw)
+        return system_prompt(model.caps, self.commands.specs(), caps.name, notes, drawing=self.shown.can_draw, painting=caps.painting)
 
     async def _request(self, task: Task, snap: Snapshot) -> Request:
         assert self.model
@@ -382,9 +385,14 @@ class Engine:
             notes.append("This window shows few elements, and you cannot see pictures. If you cannot go on, say so.")
         task.want_picture = False
         if self.shown.can_draw:
-            notes.append(f"The drawing area is 1000 wide and {height(snap.window.rect if snap.window else None)} high.")
+            tall = height(snap.window.rect if snap.window else None)
+            notes.append(f'The paper for "draw" is {PAPER[0]} wide and {PAPER[1]} high. With "at":"window" it is 1000 wide and {tall} high.')
             if drawn := self.shown.drawn:
-                notes.append("Your drawing that is on the screen now: " + drawn)
+                notes.append("Your drawing that is on the screen now. Erase it first, unless the user wants to add to it: " + drawn)
+        if hint := SURFACE_HINTS.get(task.surface):
+            notes.append(hint)
+        if names := spoken_names(fastpath.normalise_words(task.goals[-1]), snap.screens, snap.screen):
+            notes.append(names)
         return Request(
             system=self._system(self.model),
             user=user_prompt(
@@ -408,11 +416,20 @@ class Engine:
             self._warm = asyncio.ensure_future(self.worker.run(self.platform.snapshot))
             self._warm.add_done_callback(lambda f: f.cancelled() or f.exception())
 
+    def _seen(self) -> Snapshot | None:
+        """The prewarmed screen, once it is there. Any thread may ask."""
+        warm = self._warm
+        return warm.result() if warm and warm.done() and not warm.cancelled() and not warm.exception() else None
+
     def screen_names(self) -> list[str]:
         """Names on the prewarmed screen, to help speech recognition."""
-        if not (self._warm and self._warm.done()) or self._warm.cancelled() or self._warm.exception():
-            return []
-        return [e.name for e in self._warm.result().elements if e.clickable and 2 < len(e.name) < 30]
+        snap = self._seen()
+        return [e.name for e in snap.elements if e.clickable and 2 < len(e.name) < 30] if snap else []
+
+    def knows(self, text: str) -> bool:
+        """Whether this is a simple order that can be carried out as it is. Any thread may ask."""
+        snap = self._seen() or Snapshot(None)
+        return fastpath.plan(text, snap, self.platform.shortcuts, self.platform.has_app) is not None
 
     async def _first_look(self, task: Task) -> tuple[Snapshot, bool]:
         """(snapshot, whether it was taken before the order came in)."""

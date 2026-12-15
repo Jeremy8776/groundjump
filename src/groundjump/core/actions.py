@@ -15,7 +15,7 @@ from dataclasses import dataclass, fields, replace
 from typing import Any
 
 from .arrange import PLACES
-from .drawing import SHAPES, DrawingError, strokes
+from .drawing import SHAPES, SPOTS, DrawingError, strokes
 
 # do -> (required fields, optional fields)
 SPECS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
@@ -26,7 +26,7 @@ SPECS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
     "scroll": (("dir",), ("id", "amount")),
     "read": (("id",), ()),
     "focus_window": (("title",), ()),
-    "window": (("to",), ("title",)),
+    "window": ((), ("to", "title", "screen")),
     "open": (("app",), ()),
     "browse": (("url",), ()),
     "look": ((), ()),
@@ -34,7 +34,9 @@ SPECS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
     "drag": (("x", "y", "to_x", "to_y", "label"), ()),
     "label": (("text",), ("id", "x", "y")),
     "mark": ((), ("shape", "id", "x", "y", "to_x", "to_y")),
-    "draw": (("path",), ("colour", "fill", "width")),
+    "draw": (("path",), ("colour", "fill", "width", "at", "screen")),
+    "paint": (("path",), ("id", "x", "y", "to_x", "to_y")),
+    "text_size": (("to",), ()),
     "erase": ((), ()),
     "wait": ((), ("ms",)),
     "say": (("text",), ()),
@@ -44,9 +46,10 @@ SPECS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
 }
 
 # These never touch the computer, so they skip pacing and screen checks.
-PASSIVE = frozenset({"label", "mark", "draw", "erase", "wait", "say", "ask", "done", "look", "read"})
+PASSIVE = frozenset({"label", "mark", "draw", "erase", "text_size", "wait", "say", "ask", "done", "look", "read"})
 HOWS = ("left", "double", "right")
 DIRS = ("up", "down", "left", "right", "top", "bottom")
+SIZE_WAYS = ("bigger", "smaller")
 MAX_TEXT = 20_000
 
 
@@ -68,6 +71,8 @@ class Action:
     app: str = ""
     url: str = ""
     to: str = ""
+    screen: str = ""  # a number or a name, see screens.find_screen
+    at: str = ""  # where a drawing goes, see drawing.SPOTS
     label: str = ""
     x: float | None = None
     y: float | None = None
@@ -126,23 +131,35 @@ def parse_action(raw: Any) -> Action:
     if do == "scroll" and action.dir not in DIRS:
         raise ActionError(f"dir must be one of {DIRS}")
     if do == "window":
-        place = re.sub(r"[\s-]+", "_", action.to.strip().casefold()).replace("ize", "ise")
-        if place not in PLACES:
-            raise ActionError(f"to must be one of {PLACES}")
+        place = _place(action.to)
+        if action.screen and place == "next_screen":
+            place = ""
+        if place not in PLACES and (place or not action.screen):
+            raise ActionError(f"to must be one of {PLACES}, or name a screen")
         return replace(action, to=place)
+    if do == "text_size" and action.to not in SIZE_WAYS:
+        raise ActionError(f"to must be one of {SIZE_WAYS}")
     if do == "label" and action.id is None and (action.x is None or action.y is None):
         raise ActionError("label needs an id, or x and y")
-    if do == "mark":
+    if do in {"mark", "paint"}:
         if action.shape not in SHAPES:
             raise ActionError(f"shape must be one of {SHAPES}")
         if action.id is None and None in (action.x, action.y, action.to_x, action.to_y):
-            raise ActionError("mark needs an id, or x, y, to_x and to_y")
-    if do == "draw":
+            raise ActionError(f"{do} needs an id, or x, y, to_x and to_y")
+    if do in {"draw", "paint"}:
         try:
             strokes(action.path)
         except DrawingError as exc:
-            raise ActionError(f"draw.path: {exc}") from exc
+            raise ActionError(f"{do}.path: {exc}") from exc
+        place = _place(action.at)
+        if place and place not in SPOTS:
+            raise ActionError(f"at must be one of {SPOTS}")
+        return replace(action, at=place)
     return action
+
+
+def _place(words: str) -> str:
+    return re.sub(r"[\s-]+", "_", words.strip().casefold()).replace("ize", "ise")
 
 
 def _coerce(do: str, name: str, value: Any) -> Any:

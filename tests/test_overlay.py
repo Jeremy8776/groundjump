@@ -199,10 +199,36 @@ def _film(overlay, seconds, until=lambda: False):
 
 @windows_only
 @pytest.mark.desktop
+def test_it_covers_the_new_desktop_when_a_screen_is_plugged_in_or_removed(monkeypatch):
+    """The desktop is pretended to be smaller first."""
+    from groundjump.platform.windows.win32 import make_dpi_aware
+
+    make_dpi_aware()
+    monkeypatch.setattr(Overlay, "_read", lambda self: None)
+    real = Overlay._desktop
+    monkeypatch.setattr(Overlay, "_desktop", lambda self: (0, 0, 800, 600))
+    before = native.front()
+    overlay = Overlay()
+    try:
+        overlay.root.update()
+        native.give_back(before)
+        overlay.handle({"type": "label", "rect": [10, 10, 50, 20], "text": "Here", "seconds": 60})
+        _film(overlay, 0.3)
+        assert overlay.window.winfo_width() == 800 and overlay.labels
+        monkeypatch.setattr(Overlay, "_desktop", real)
+        _film(overlay, 1.5)
+        assert (overlay.left, overlay.top, overlay.window.winfo_width(), overlay.window.winfo_height()) == real(overlay)
+        assert overlay.window.winfo_rootx() == overlay.left and not overlay.labels
+    finally:
+        overlay.root.destroy()
+
+
+@windows_only
+@pytest.mark.desktop
 def test_the_bubble_is_beside_the_cursor_on_every_screen_and_never_in_the_way(monkeypatch):
     """With a pretend cursor, because the real one is the user's."""
     from groundjump.overlay.layout import inside, overlap
-    from groundjump.platform.windows.layout import _monitors, _work_area
+    from groundjump.platform.windows.layout import screens
     from groundjump.platform.windows.win32 import foreground, make_dpi_aware, pid_of
 
     make_dpi_aware()
@@ -217,8 +243,8 @@ def test_the_bubble_is_beside_the_cursor_on_every_screen_and_never_in_the_way(mo
         overlay.root.update()
         native.give_back(before)
         bubble = overlay.bubble
-        for monitor in _monitors():
-            area = _work_area(monitor)
+        for monitor in screens():
+            area = monitor.work
             screen = (area.x, area.y, area.w, area.h)
             for part in ((0.5, 0.3), (0.99, 0.99), (0.01, 0.5)):  # also where there is little room
                 cursor[:] = area.x + int(area.w * part[0]), area.y + int(area.h * part[1])

@@ -11,6 +11,8 @@ import time
 from dataclasses import dataclass, field
 from typing import Any
 
+from .screens import Screen, for_model, screen_at
+
 CLICKABLE = frozenset({"click", "toggle", "select", "expand"})
 MAX_NAME = 120
 MAX_VALUE = 200
@@ -112,6 +114,7 @@ class Snapshot:
     elements: list[Element] = field(default_factory=list)
     windows: list[Window] = field(default_factory=list)
     truncated: bool = False
+    screens: list[Screen] = field(default_factory=list)  # in the order of their numbers. Empty: not known
     taken_at: float = field(default_factory=time.monotonic)
 
     def by_id(self, element_id: int | None) -> Element | None:
@@ -126,6 +129,11 @@ class Snapshot:
         """Too little accessibility data to work from, so a picture is worth its cost."""
         return sum(1 for e in self.elements if e.clickable or "set" in e.actions) < 3
 
+    @property
+    def screen(self) -> Screen | None:
+        """The one with the window in front."""
+        return screen_at(self.window.rect, self.screens) if self.window else None
+
     def signature(self) -> int:
         """Changes when something a user could see changes. Positions are left out on purpose."""
         return hash(
@@ -138,15 +146,23 @@ class Snapshot:
 
     def render(self) -> str:
         lines = []
+        if self.screens:
+            lines.append(for_model(self.screens))
         if self.window:
-            lines.append(f"window {quote(self.window.title, MAX_NAME)} app={self.window.app or 'unknown'}")
-        others = [quote(w.title, 60) for w in self.windows if not self.window or w.id != self.window.id]
+            lines.append(f"window {quote(self.window.title, MAX_NAME)} app={self.window.app or 'unknown'}{self._on(self.window)}")
+        others = [quote(w.title, 60) + self._on(w) for w in self.windows if not self.window or w.id != self.window.id]
         if others:
             lines.append("other windows: " + ", ".join(others[:12]))
         lines.extend(e.line() for e in self.elements)
         if self.truncated:
             lines.append("(more elements exist: scroll, or use a more specific window)")
         return "\n".join(lines)
+
+
+    def _on(self, window: Window) -> str:
+        """Which screen it is on, when there is more than one. A minimised window is on none."""
+        screen = screen_at(window.rect, self.screens) if len(self.screens) > 1 else None
+        return f" (screen {self.screens.index(screen) + 1})" if screen else ""
 
 
 def clip(text: str, limit: int) -> str:

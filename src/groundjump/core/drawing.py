@@ -1,7 +1,7 @@
 """Reads the drawings a model writes. Pure.
 
 Models know SVG paths well, so a drawing is a path in the syntax of SVG's "d". The drawing area is
-WIDE units across the window, and as many down as fit its shape, so a circle stays round.
+WIDE units across, and as many down as fit its shape, so a circle stays round.
 A path becomes strokes: lists of points, close enough together to look curved.
 """
 
@@ -10,6 +10,7 @@ from __future__ import annotations
 import math
 import re
 
+from .arrange import PARTS
 from .elements import Rect
 
 WIDE = 1000.0
@@ -17,6 +18,8 @@ DESKTOP_HIGH = 560.0  # the area without a window, in the middle of the main scr
 MAX_POINTS = 6000
 INK = (239, 68, 68)
 SHAPES = ("circle", "box", "underline", "cross")
+PAPER = (1000, 700)  # units. What a picture is drawn on, unless it goes over the window
+SPOTS = ("window", "middle", *PARTS)
 
 Point = tuple[float, float]
 _TOKEN = re.compile(r"[MmLlHhVvCcSsQqTtAaZz]|[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?")
@@ -46,6 +49,17 @@ def strokes(path: str) -> list[list[Point]]:
     if not all(abs(part) < 1e5 for stroke in found for point in stroke for part in point):
         raise DrawingError("the path is far outside the drawing area")
     return found
+
+
+def within(path: str, area: Rect) -> list[list[tuple[int, int]]]:
+    """The strokes of a path on a canvas in an app, in screen pixels. None of them leaves the canvas,
+    because the mouse button is down all the way. Raises DrawingError."""
+    unit = area.w / WIDE
+    return [
+        [(min(max(round(area.x + x * unit), area.x), area.x + area.w - 1),
+          min(max(round(area.y + y * unit), area.y), area.y + area.h - 1)) for x, y in stroke]
+        for stroke in strokes(path)
+    ]  # fmt: skip
 
 
 def colour(name: str) -> tuple[int, int, int] | None:
