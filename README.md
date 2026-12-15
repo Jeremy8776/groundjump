@@ -394,10 +394,10 @@ per drawing. The test window is small. Large apps and web pages take longer to r
 | Command box | Opens. Typing into it not tested | Never run | Never run |
 | Clicking by sight, from a picture | Simulated only, never on a real window | Never run | Never run |
 | Open a website by name or address | Simulated only, never with a real browser | Written, never run | Written, never run |
-| Move, size and minimise windows | Tested with the test window on one screen. The test for moving it to other screens is written but has not been run. Moving between screens with different scaling is untested too | Missing | Missing |
+| Move, size and minimise windows | Tested with the test window, also to a portrait screen on the left and a third one on the right. All at 100%, so moving between screens with different scaling is written but untested | Missing | Missing |
 | Knowing the screens, and naming one | Tested on three real screens. Screens above each other, other scaling and a removed screen only simulated. Nobody has pulled out a real cable yet. The bubble's size follows the scaling of the main screen only | Missing | Missing |
-| A free place for drawings | Tested on made-up pages. The test with a real window has not been run. Not yet used over real apps. Text in very pale colours may count as empty | Missing | Missing |
-| Drawing inside an app | The test with a real mouse has not been run, and it was never used in Paint or any real drawing app. With `gemma4:26b` on a simulated Paint, it picked the right way to draw, but sometimes stopped before the picture was finished | Missing | Missing |
+| A free place for drawings | Tested on made-up pages, and by reading the test window. Not yet used over real apps. Text in very pale colours may count as empty | Missing | Missing |
+| Drawing inside an app | The mouse was tested on a canvas of the test, not in Paint or any real drawing app. With `gemma4:26b` on a simulated Paint, it picked the right way to draw, but sometimes stopped before the picture was finished | Missing | Missing |
 | Limit it to one window, `demo`, `bench` | Works | Missing | Missing |
 
 On every system:
