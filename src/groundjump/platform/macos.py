@@ -1,8 +1,13 @@
-"""macOS backend: the AX accessibility API, Quartz events and NSWorkspace.
+"""macOS backend: the AX accessibility API, Quartz events and the window server.
 
-UNTESTED: written from Apple's API without a Mac to run it on. It needs the Accessibility and
-Screen Recording permissions for the terminal it is started from. A window is identified by
-its app, because AX has no public window number.
+UNTESTED ON A MAC: written from Apple's documentation and PyObjC's calling conventions, and tested against a
+fake of those frameworks (tests/mac_fake.py). `uv run python -m groundjump.platform.macos_check` checks the
+basics on a real Mac. It needs the Accessibility and Screen Recording permissions for the terminal it runs in.
+
+Which app is in front is asked from AX and the window server, never from NSWorkspace: NSWorkspace and
+NSRunningApplication only update when the main run loop turns, and nothing runs one on the worker thread.
+A window's id is its CGWindowID, so two windows of one app are told apart.
+Every click by position is hit tested right before the press, and refused when something else lies there.
 """
 
 from __future__ import annotations
@@ -10,325 +15,326 @@ from __future__ import annotations
 import os
 import subprocess
 import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 from ..core.cancel import CancelToken
 from ..core.elements import Element, Rect, Snapshot, Window
 from ..core.matching import normalise, score
+from ..core.screens import Screen
+from . import macos_windows as wins
 from .base import Hotkeys, Platform, PlatformCaps, PlatformError, Shot
+from .macos_ax import SUCCESS, WINDOW_ATTRIBUTES, Frameworks, Handle, Reader, load
+from .macos_input import KEYCODES, Input
+from .macos_watch import Watcher
 
-ROLES = {
-    "AXButton": "button", "AXCheckBox": "checkbox", "AXRadioButton": "radiobutton", "AXTextField": "edit",
-    "AXTextArea": "document", "AXComboBox": "combobox", "AXPopUpButton": "combobox", "AXLink": "link",
-    "AXMenuItem": "menuitem", "AXMenuBarItem": "menuitem", "AXMenuButton": "button", "AXRow": "listitem",
-    "AXCell": "dataitem", "AXStaticText": "text", "AXImage": "image", "AXSlider": "slider", "AXTabGroup": "tablist",
-    "AXDisclosureTriangle": "button", "AXHeading": "text", "AXIncrementor": "spinner",
-}  # fmt: skip
-ATTRIBUTES = [
-    "AXRole", "AXSubrole", "AXTitle", "AXDescription", "AXValue", "AXEnabled", "AXFocused", "AXPosition", "AXSize",
-    "AXHelp", "AXChildren", "AXSelected",
-]  # fmt: skip
-KEYCODES = {
-    "enter": 36, "return": 36, "tab": 48, "space": 49, "backspace": 51, "delete": 117, "esc": 53, "escape": 53,
-    "left": 123, "right": 124, "down": 125, "up": 126, "home": 115, "end": 119, "pageup": 116, "pagedown": 121,
-    "a": 0, "s": 1, "d": 2, "f": 3, "h": 4, "g": 5, "z": 6, "x": 7, "c": 8, "v": 9, "b": 11, "q": 12, "w": 13,
-    "e": 14, "r": 15, "y": 16, "t": 17, "o": 31, "u": 32, "i": 34, "p": 35, "l": 37, "j": 38, "k": 40, "n": 45, "m": 46,
-}  # fmt: skip
+__all__ = ["KEYCODES", "MacPlatform"]
 SHORTCUTS = {
     "undo": "cmd+z", "redo": "cmd+shift+z", "copy": "cmd+c", "paste": "cmd+v", "select_all": "cmd+a", "save": "cmd+s",
     "back": "cmd+left", "new_tab": "cmd+t", "next_tab": "ctrl+tab",
 }  # fmt: skip
-MAX_ELEMENTS, MAX_VISITS = 250, 3000
+MAX_ELEMENTS, MAX_VISITS, MAX_WINDOWS = 250, 3000, 20
+TIMEOUT = 1.0  # seconds an app may take to answer one AX message. The default is 6
+APP_FOLDERS = (Path("/Applications"), Path("/System/Applications"), Path("/System/Applications/Utilities"))
 
 
 class MacPlatform(Platform):
-    def __init__(self) -> None:
+    def __init__(self, frameworks: Frameworks | None = None) -> None:
         super().__init__(PlatformCaps("macOS", tested=False), SHORTCUTS)
         self.own_pids = {os.getpid()}
         self.host_pid = 0
         self._esc_until = 0.0
+        self._given = frameworks
+        self._input: Input | None = None
+        self._windows: dict[int, Any] = {}  # window id -> AX window, from the last look
+        self._checked: tuple[int, int, Any] | None = None  # the last place element_at looked at, and what was there
+        self._target_pid = 0
+        self._apps: dict[str, Path] | None = None
 
     def start(self) -> None:
-        import AppKit
-        import ApplicationServices as ax
-        import Quartz
-
-        self.ax, self.quartz, self.appkit = ax, Quartz, AppKit
+        self.fw = self._given or load()
+        ax = self.fw.ax
         if not ax.AXIsProcessTrustedWithOptions({ax.kAXTrustedCheckOptionPrompt: True}):
             raise PlatformError("allow this terminal in System Settings, Privacy & Security, Accessibility")
+        self.reader = Reader(self.fw)
+        # on the system-wide element it is the timeout for every element of this process (AXUIElement.h)
+        ax.AXUIElementSetMessagingTimeout(self.reader.system, TIMEOUT)
+        self._input = Input(self.fw.quartz)
+        self.watcher = Watcher(ax, self.fw.cf)
+
+    def close(self) -> None:
+        if hasattr(self, "watcher"):
+            self.watcher.close()
 
     def use_terminal_as_host(self) -> None:
-        import AppKit
-
-        self.host_pid = AppKit.NSWorkspace.sharedWorkspace().frontmostApplication().processIdentifier()
+        """Runs before `start`, while the terminal is in front: the front window's owner is the terminal."""
+        quartz = self._given.quartz if self._given else load().quartz
+        front = wins.entries(quartz, self.own_pids)
+        self.host_pid = front[0].pid if front else 0
 
     def hotkeys(self) -> Hotkeys:
         from .pynput_hotkeys import PynputHotkeys
 
         return PynputHotkeys(lambda: time.monotonic() < self._esc_until)
 
+    def pointer(self) -> tuple[int, int, int] | None:
+        return self._input.pointer() if self._input else None
+
     # -------------------------------------------------------------- windows
 
-    def _get(self, element: Any, name: str) -> Any:
-        error, value = self.ax.AXUIElementCopyAttributeValue(element, name, None)
-        return value if error == 0 else None
+    def _entries(self) -> list[wins.Entry]:
+        return wins.entries(self.fw.quartz, self.own_pids | {self.host_pid})
 
-    def _apps(self) -> list[Any]:
-        """Apps with a window, front to back."""
-        options = self.quartz.kCGWindowListOptionOnScreenOnly | self.quartz.kCGWindowListExcludeDesktopElements
-        seen: list[int] = []
-        for info in self.quartz.CGWindowListCopyWindowInfo(options, 0) or []:
-            pid = int(info["kCGWindowOwnerPID"])
-            if info.get("kCGWindowLayer") == 0 and pid not in seen and pid not in self.own_pids | {self.host_pid}:
-                seen.append(pid)
-        found = (self.appkit.NSRunningApplication.runningApplicationWithProcessIdentifier_(p) for p in seen)
-        return [app for app in found if app]
-
-    def _window(self, app: Any) -> tuple[Window, Any] | None:
-        pid = app.processIdentifier()
-        root = self.ax.AXUIElementCreateApplication(pid)
-        self.ax.AXUIElementSetMessagingTimeout(root, 2.0)
-        handle = self._get(root, "AXFocusedWindow") or self._get(root, "AXMainWindow")
-        if handle is None:
+    def _target(self, known: list[wins.Entry] | None = None) -> tuple[Window, Any] | None:
+        """The front app's focused window, numbered as the window server numbers it."""
+        known = self._entries() if known is None else known
+        if not known:
             return None
-        rect = self._rect(self._get(handle, "AXPosition"), self._get(handle, "AXSize"))
-        name = str(app.localizedName() or "")
-        return Window(pid, str(self._get(handle, "AXTitle") or name), name.casefold(), pid, rect), handle
-
-    def _target(self) -> tuple[Window, Any] | None:
-        return next((found for app in self._apps() if (found := self._window(app))), None)
+        pid = known[0].pid
+        root = self.fw.ax.AXUIElementCreateApplication(pid)
+        ref = self.reader.get(root, "AXFocusedWindow") or self.reader.get(root, "AXMainWindow")
+        if ref is None:
+            return None
+        got = self.reader.many(ref, WINDOW_ATTRIBUTES) or {}
+        rect = self.reader.rect(got.get("AXPosition"), got.get("AXSize"))
+        title = str(got.get("AXTitle") or "")
+        entry = wins.match(pid, title, rect, known)
+        number = entry.id if entry else wins.fallback_id(self.fw.cf, ref)
+        app = entry.app if entry else known[0].app
+        self._windows[number] = ref
+        self._target_pid = pid
+        return Window(number, title or app, app.casefold(), pid, rect), ref
 
     def current_window(self) -> Window | None:
         found = self._target()
         return found[0] if found else None
 
+    def _front_pid(self) -> int:
+        """Asked from AX, live. NSWorkspace.frontmostApplication can be stale off the main thread."""
+        app = self.reader.get(self.reader.system, "AXFocusedApplication")
+        if app is not None:
+            return self.reader.pid(app)
+        front = wins.entries(self.fw.quartz, set())
+        return front[0].pid if front else 0
+
     def _bring_to_front(self) -> Window:
         found = self._target()
         if not found:
             raise PlatformError("there is no window to act on")
-        self.focus_window(found[0])
+        if self._front_pid() != found[0].pid:
+            self.focus_window(found[0])
         return found[0]
 
+    def _guard(self, pid: int) -> Callable[[], None]:
+        def check() -> None:
+            if self._front_pid() != pid:
+                raise PlatformError("another window came to the front, so I stopped")
+
+        return check
+
+    def _ax_window(self, window: Window) -> Any:
+        """The AX window for an id from an earlier look, found again by its place when it was not kept."""
+        if (ref := self._windows.get(window.id)) is not None and self.reader.pid(ref) == window.pid:
+            return ref
+        entry = next((e for e in self._entries() if e.id == window.id), None)
+        rect = entry.rect if entry else window.rect
+        root = self.fw.ax.AXUIElementCreateApplication(window.pid)
+        for ref in self.reader.get(root, "AXWindows") or []:
+            got = self.reader.many(ref, WINDOW_ATTRIBUTES) or {}
+            if self.reader.rect(got.get("AXPosition"), got.get("AXSize")) == rect:
+                return ref
+        raise PlatformError("that window has gone")
+
     def focus_window(self, window: Window) -> None:
-        app = self.appkit.NSRunningApplication.runningApplicationWithProcessIdentifier_(window.pid)
-        if app is None:
-            raise PlatformError("that app has closed")
-        app.activateWithOptions_(self.appkit.NSApplicationActivateIgnoringOtherApps)
+        """AXRaise the window and make its app frontmost. NSApplicationActivateIgnoringOtherApps has no effect from
+        macOS 14 on, so AXFrontmost does the work and activation only helps on older systems."""
+        ax = self.fw.ax
+        ref = self._ax_window(window)
+        ax.AXUIElementPerformAction(ref, "AXRaise")
+        ax.AXUIElementSetAttributeValue(ref, "AXMain", True)
+        ax.AXUIElementSetAttributeValue(ax.AXUIElementCreateApplication(window.pid), "AXFrontmost", True)
+        if self._front_pid() != window.pid:
+            app = self.fw.appkit.NSRunningApplication.runningApplicationWithProcessIdentifier_(window.pid)
+            if app is None:
+                raise PlatformError("that app has closed")
+            app.activateWithOptions_(self.fw.appkit.NSApplicationActivateAllWindows)
         deadline = time.monotonic() + 1
         while self._front_pid() != window.pid:
             if time.monotonic() > deadline:
                 raise PlatformError("macOS did not let me bring that app to the front")
             time.sleep(0.02)
 
-    def _front_pid(self) -> int:
-        return int(self.appkit.NSWorkspace.sharedWorkspace().frontmostApplication().processIdentifier())
+    def screens(self) -> list[Screen]:
+        return wins.screens(self.fw.quartz, self.fw.appkit)
+
+    def arrange_window(self, window: Window, place: str, screen: Screen | None = None) -> None:
+        wins.arrange(wins.Mover(self.reader, self._ax_window(window)), place, screen, self.screens())
 
     # -------------------------------------------------------------- looking
 
     def snapshot(self) -> Snapshot:
-        found = self._target()
-        windows = [w[0] for app in self._apps()[:20] if (w := self._window(app))]
+        known = self._entries()
+        found = self._target(known)
+        windows = [e.window() for e in known[:MAX_WINDOWS]]
+        if found:  # the AX title needs no Screen Recording permission, so it is the better one
+            windows = [found[0] if w.id == found[0].id else w for w in windows]
         if not found:
-            return Snapshot(None, [], windows)
+            return Snapshot(None, [], windows, screens=self.screens())
         window, root = found
         elements: list[Element] = []
-        stack, visits = [root], 0
+        stack, visits = [Handle(root, window.rect)], 0
         while stack and len(elements) < MAX_ELEMENTS and visits < MAX_VISITS:
             visits += 1
-            element, children = self._read(stack.pop(), len(elements) + 1)
-            if element and (element.actions or (element.role == "text" and element.title)):
-                if element.rect is None or window.rect is None or _overlaps(element.rect, window.rect):
-                    elements.append(element)
+            element, children, seen = self.reader.read(stack.pop(), len(elements) + 1)
+            if element and seen and (element.actions or (element.role == "text" and element.title)):
+                elements.append(element)
             stack.extend(reversed(children))
-        return Snapshot(window, elements, windows, truncated=bool(stack))
-
-    def _read(self, handle: Any, element_id: int) -> tuple[Element | None, list[Any]]:
-        error, values = self.ax.AXUIElementCopyMultipleAttributeValues(handle, ATTRIBUTES, 0, None)
-        if error != 0 or values is None:
-            return None, []
-        got = {k: (None if self._is_error(v) else v) for k, v in zip(ATTRIBUTES, values, strict=True)}
-        role = ROLES.get(str(got["AXRole"]), "custom")
-        password = got["AXSubrole"] == "AXSecureTextField"
-        error, names = self.ax.AXUIElementCopyActionNames(handle, None)
-        actions = {"click"} if error == 0 and "AXPress" in (names or ()) else set()
-        if role in {"edit", "document", "combobox"}:
-            error, settable = self.ax.AXUIElementIsAttributeSettable(handle, "AXValue", None)
-            actions |= {"set"} if error == 0 and settable else set()
-        value = got["AXValue"]
-        checked = bool(value) if role in {"checkbox", "radiobutton"} else None
-        name = str(got["AXTitle"] or got["AXDescription"] or (value if role == "text" else "") or "")
-        element = Element(
-            id=element_id,
-            role=role,
-            name=" ".join(name.split()),
-            value="" if password or checked is not None or value is None else str(value),
-            enabled=got["AXEnabled"] is not False,
-            focused=bool(got["AXFocused"]),
-            password=password,
-            checked=checked,
-            selected=bool(got["AXSelected"]),
-            rect=self._rect(got["AXPosition"], got["AXSize"]),
-            actions=frozenset(actions),
-            hint=str(got["AXHelp"] or ""),
-            handle=handle,
-        )
-        return element, list(got["AXChildren"] or [])
-
-    def _is_error(self, value: Any) -> bool:
-        ax = self.ax
-        is_ax_value = self.quartz.CFGetTypeID(value) == ax.AXValueGetTypeID()
-        return is_ax_value and ax.AXValueGetType(value) == ax.kAXValueAXErrorType
-
-    def _rect(self, position: Any, size: Any) -> Rect | None:
-        if position is None or size is None:
-            return None
-        ok_p, point = self.ax.AXValueGetValue(position, self.ax.kAXValueCGPointType, None)
-        ok_s, extent = self.ax.AXValueGetValue(size, self.ax.kAXValueCGSizeType, None)
-        return Rect(int(point.x), int(point.y), int(extent.width), int(extent.height)) if ok_p and ok_s else None
+        return Snapshot(window, elements, windows, truncated=bool(stack), screens=self.screens())
 
     def refresh(self, element: Element) -> Element | None:
-        return self._read(element.handle, element.id)[0]
+        found, _, seen = self.reader.read(element.handle, element.id)
+        return found if seen else None
 
     def focused(self) -> Element | None:
         window = self._bring_to_front()
-        handle = self._get(self.ax.AXUIElementCreateApplication(window.pid), "AXFocusedUIElement")
-        return self._read(handle, -1)[0] if handle is not None else None
+        ref = self.reader.get(self.fw.ax.AXUIElementCreateApplication(window.pid), "AXFocusedUIElement")
+        return self.reader.read(Handle(ref), -1)[0] if ref is not None else None
 
     def element_at(self, x: int, y: int) -> Element | None:
+        """What is really on top there, as Windows does: None when it belongs to another app."""
         window = self._bring_to_front()
-        root = self.ax.AXUIElementCreateApplication(window.pid)
-        error, handle = self.ax.AXUIElementCopyElementAtPosition(root, x, y, None)
-        return self._read(handle, -1)[0] if error == 0 and handle is not None else None
+        ref = self.reader.at(x, y)
+        if ref is None or self.reader.pid(ref) != window.pid:
+            self._checked = None
+            return None
+        self._checked = (x, y, ref)
+        return self.reader.read(Handle(ref), -1)[0]
 
     def read_text(self, element: Element) -> str:
-        return "" if element.password else str(self._get(element.handle, "AXValue") or element.name)
+        if element.password:
+            return ""
+        value = self.reader.get(element.handle.ref, "AXValue")
+        return str(value) if isinstance(value, (str, int, float)) else element.name
 
     def capture(self) -> Shot:
+        """mss asks for a rectangle in points and returns pixels, twice as many on a Retina screen. The picture's
+        own size and Shot.rect are what map a place in it back to the screen, so that is fine."""
         import mss
         from PIL import Image
 
         rect = self._bring_to_front().rect
         if rect is None or rect.area == 0:
             raise PlatformError("the window is not visible")
-        with mss.MSS() as screen:
+        with mss.MSS() as screen, self.without_overlay():
             raw = screen.grab({"left": rect.x, "top": rect.y, "width": rect.w, "height": rect.h})
         return Shot(Image.frombytes("RGB", raw.size, raw.bgra, "raw", "BGRX"), rect)
 
+    def watch(self) -> None:
+        if hasattr(self, "watcher"):
+            self.watcher.watch(self._target_pid)
+
+    def changed(self, seconds: float, cancel: CancelToken) -> bool | None:
+        return self.watcher.changed(seconds, cancel) if hasattr(self, "watcher") else None
+
     # --------------------------------------------------------------- acting
+
+    def _press(self, element: Element, action: str) -> bool:
+        return self.fw.ax.AXUIElementPerformAction(element.handle.ref, action) == SUCCESS
 
     def click(self, element: Element, how: str, cancel: CancelToken) -> None:
         cancel.check()
-        if how == "left" and "click" in element.actions:
-            if self.ax.AXUIElementPerformAction(element.handle, "AXPress") == 0:
-                return
-        if how == "left" and "set" in element.actions:
-            self.ax.AXUIElementSetAttributeValue(element.handle, "AXFocused", True)
+        if how == "left" and "click" in element.actions and self._press(element, "AXPress"):
             return
-        if element.rect is None:
+        if how == "right" and self._press(element, "AXShowMenu"):  # the context menu, without the mouse
+            return
+        if how == "left" and "set" in element.actions:
+            self.fw.ax.AXUIElementSetAttributeValue(element.handle.ref, "AXFocused", True)
+            return
+        window = self._bring_to_front()
+        fresh = self.refresh(element)  # the window may have moved when it came forward
+        if fresh is None or fresh.rect is None or fresh.rect.area == 0:
             raise PlatformError("that element is not visible")
-        self.click_at(*element.rect.center, how, cancel)
+        x, y = fresh.rect.center
+        self._hit(element.handle.ref, x, y, window.pid)
+        self._mouse().click(x, y, how, cancel, self._guard(window.pid))
+
+    def _hit(self, ref: Any, x: int, y: int, pid: int) -> None:
+        if not self.reader.lands_on(ref, x, y, pid):
+            raise PlatformError("something else lies over that element now, so I did not click")
+
+    def _mouse(self) -> Input:
+        if self._input is None:
+            raise PlatformError("the macOS backend has not started")
+        return self._input
 
     def set_text(self, element: Element, text: str, cancel: CancelToken) -> None:
         cancel.check()
-        self.ax.AXUIElementSetAttributeValue(element.handle, "AXFocused", True)
-        self.ax.AXUIElementSetAttributeValue(element.handle, "AXValue", text)
-        if self.read_text(element).strip() != text.strip():
-            self.press("cmd+a", 1, cancel)
+        ax, ref = self.fw.ax, element.handle.ref
+        ax.AXUIElementSetAttributeValue(ref, "AXFocused", True)
+        ax.AXUIElementSetAttributeValue(ref, "AXValue", text)
+        if self.read_text(element).strip() == text.strip():
+            return
+        focused = self.reader.get(ax.AXUIElementCreateApplication(self._bring_to_front().pid), "AXFocusedUIElement")
+        if focused is None or not self.reader.same(focused, ref):
+            raise PlatformError("that field would not take the focus")
+        self.press("cmd+a", 1, cancel)
+        if text:
             self.type_text(text, cancel)
-
-    def _post(self, event: Any, pid: int) -> None:
-        if self._front_pid() != pid:
-            raise PlatformError("another window came to the front, so I stopped")
-        self.quartz.CGEventPost(self.quartz.kCGHIDEventTap, event)
+        else:
+            self.press("delete", 1, cancel)
 
     def type_text(self, text: str, cancel: CancelToken) -> None:
         pid = self._bring_to_front().pid
-        for index, line in enumerate(text.split("\n")):
-            if index:
-                self.press("shift+enter", 1, cancel)
-            for start in range(0, len(line), 12):
-                cancel.check()
-                burst = line[start : start + 12]
-                for down in (True, False):
-                    event = self.quartz.CGEventCreateKeyboardEvent(None, 0, down)
-                    self.quartz.CGEventKeyboardSetUnicodeString(event, len(burst.encode("utf-16-le")) // 2, burst)
-                    self._post(event, pid)
-                cancel.sleep(0.006)
+        self._mouse().type_text(text, cancel, self._guard(pid))
 
     def press(self, keys: str, times: int, cancel: CancelToken) -> None:
-        q, pid = self.quartz, self._bring_to_front().pid
-        *mods, key = keys.casefold().replace(" ", "").split("+")
-        masks = {
-            "cmd": q.kCGEventFlagMaskCommand,
-            "ctrl": q.kCGEventFlagMaskControl,
-            "alt": q.kCGEventFlagMaskAlternate,
-            "option": q.kCGEventFlagMaskAlternate,
-            "shift": q.kCGEventFlagMaskShift,
-        }
-        if key not in KEYCODES or any(m not in masks for m in mods):
-            raise PlatformError(f"I do not know the key {keys!r}")
-        if key in {"esc", "escape"}:
+        pid = self._bring_to_front().pid
+        if keys.casefold() in {"esc", "escape"}:
             self._esc_until = time.monotonic() + 0.2
-        for _ in range(times):
-            cancel.check()
-            for down in (True, False):
-                event = q.CGEventCreateKeyboardEvent(None, KEYCODES[key], down)
-                q.CGEventSetFlags(event, sum(masks[m] for m in set(mods)))
-                self._post(event, pid)
-            cancel.sleep(0.012)
+        self._mouse().press(keys, times, cancel, self._guard(pid))
 
     def scroll(self, direction: str, amount: int, element: Element | None, cancel: CancelToken) -> None:
-        q, window = self.quartz, self._bring_to_front()
-        rect = (element.rect if element else None) or window.rect
-        if rect:
-            q.CGWarpMouseCursorPosition(rect.center)
-        lines = 200 if direction in {"top", "bottom"} else amount * 3
-        down = {"down": -lines, "bottom": -lines, "up": lines, "top": lines}.get(direction, 0)
-        across = {"right": -lines, "left": lines}.get(direction, 0)
-        cancel.check()
-        self._post(q.CGEventCreateScrollWheelEvent(None, q.kCGScrollEventUnitLine, 2, down, across), window.pid)
-
-    def _mouse(self, kind: int, x: int, y: int, button: int, pid: int, clicks: int = 1) -> None:
-        event = self.quartz.CGEventCreateMouseEvent(None, kind, (x, y), button)
-        self.quartz.CGEventSetIntegerValueField(event, self.quartz.kCGMouseEventClickState, clicks)
-        self._post(event, pid)
+        window = self._bring_to_front()
+        rect: Rect | None = (element.rect if element else None) or window.rect
+        if rect is None:
+            raise PlatformError("the window is not visible")
+        self._mouse().wheel(*rect.center, direction, amount, cancel, self._guard(window.pid))
 
     def click_at(self, x: int, y: int, how: str, cancel: CancelToken) -> None:
-        q, pid = self.quartz, self._bring_to_front().pid
+        """When element_at looked at this place, the same element must still be there."""
+        window = self._bring_to_front()
         cancel.check()
-        button = int(how == "right")
-        down = q.kCGEventRightMouseDown if button else q.kCGEventLeftMouseDown
-        up = q.kCGEventRightMouseUp if button else q.kCGEventLeftMouseUp
-        for count in range(1, 3 if how == "double" else 2):
-            self._mouse(down, x, y, button, pid, count)
-            self._mouse(up, x, y, button, pid, count)
+        if self._checked and self._checked[:2] == (x, y):
+            self._hit(self._checked[2], x, y, window.pid)
+        self._mouse().click(x, y, how, cancel, self._guard(window.pid))
 
     def drag(self, x: int, y: int, to_x: int, to_y: int, cancel: CancelToken) -> None:
-        q, pid = self.quartz, self._bring_to_front().pid
-        cancel.check()
-        self._mouse(q.kCGEventLeftMouseDown, x, y, 0, pid)
-        try:
-            for step in range(1, 21):
-                cancel.sleep(0.01)
-                at = (round(x + (to_x - x) * step / 20), round(y + (to_y - y) * step / 20))
-                self._mouse(q.kCGEventLeftMouseDragged, *at, 0, pid)
-        finally:
-            q.CGEventPost(q.kCGHIDEventTap, q.CGEventCreateMouseEvent(None, q.kCGEventLeftMouseUp, (to_x, to_y), 0))
+        window = self._bring_to_front()
+        if self._checked and self._checked[:2] == (x, y):
+            self._hit(self._checked[2], x, y, window.pid)
+        self._mouse().drag(x, y, to_x, to_y, cancel, self._guard(window.pid))
 
     # ----------------------------------------------------------------- apps
 
     def _installed(self) -> dict[str, Path]:
-        folders = [Path("/Applications"), Path("/System/Applications"), Path.home() / "Applications"]
-        return {normalise(p.stem): p for folder in folders for p in folder.glob("**/*.app") if ".app/" not in str(p)}
+        """Apps one folder deep, as the Finder shows them. Not deeper: the bundles hold thousands of folders."""
+        if self._apps is None:
+            found = [p for folder in (*APP_FOLDERS, Path.home() / "Applications") for p in folder.glob("*.app")]
+            found += [p for folder in APP_FOLDERS[:1] for p in folder.glob("*/*.app")]
+            self._apps = {normalise(p.stem): p for p in found}
+        return self._apps
 
-    def open_app(self, name: str) -> None:
+    def _find_app(self, name: str) -> Path | None:
         apps, wanted = self._installed(), normalise(name)
         best = max(apps, key=lambda known: score(wanted, known), default="")
-        if score(wanted, best) < 0.8:
+        return apps[best] if best and score(wanted, best) >= 0.8 else None
+
+    def has_app(self, name: str) -> bool:
+        return self._find_app(name) is not None
+
+    def open_app(self, name: str) -> None:
+        app = self._find_app(name)
+        if app is None:
             raise PlatformError(f"there is no installed app called {name}")
-        subprocess.run(["open", "-a", str(apps[best])], check=False, timeout=10)
-
-
-def _overlaps(a: Rect, b: Rect) -> bool:
-    return a.x < b.x + b.w and b.x < a.x + a.w and a.y < b.y + b.h and b.y < a.y + a.h
+        subprocess.run(["open", "-a", str(app)], check=False, timeout=10)
