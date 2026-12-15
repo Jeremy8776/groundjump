@@ -212,3 +212,85 @@ def test_mock_helpers():
 ])  # fmt: skip
 def test_something_to_be_written_is_left_to_the_model(order):
     assert plan(order, Snapshot(None), {}) is None
+
+
+# ------------------------------------------------------------ click batches
+
+
+def test_a_batch_of_ids_is_one_click_per_id_in_order():
+    assert feed('{"do":"click","ids":[3,4,5]}') == [Action("click", id=3), Action("click", id=4), Action("click", id=5)]
+    assert feed('{"do":"click","how":"right","ids":[3,4]}') == [Action("click", id=3, how="right"), Action("click", id=4, how="right")]
+    assert feed('{"actions":[{"do":"click","ids":[1,2]},{"do":"done"}]}') == [Action("click", id=1), Action("click", id=2), Action("done")]
+
+
+def test_ids_run_as_soon_as_each_number_is_complete_and_never_before():
+    stream = ActionStream()
+    assert stream.feed('{"do":"click","ids":[3') == []  # it may still become 35
+    assert stream.feed("5") == []
+    assert stream.feed(",") == [Action("click", id=35)]
+    assert stream.feed(" 4") == []
+    assert stream.feed("]") == [Action("click", id=4)]
+    assert stream.feed("}") == []
+    assert stream.feed('{"do":"done"}') == [Action("done")]
+
+
+@pytest.mark.parametrize("size", [1, 3, 1000])
+def test_early_ids_do_not_depend_on_chunks(size):
+    text = '{"do":"click","ids":[12, 3 ,40]}\n{"do":"click","how":"double","ids":[7,8]}'
+    items = feed(*[text[i : i + size] for i in range(0, len(text), size)])
+    assert [(a.id, a.how) for a in items] == [(12, "left"), (3, "left"), (40, "left"), (7, "double"), (8, "double")]
+
+
+def test_a_batch_that_changes_its_mind_after_the_ids_is_reported():
+    items = feed('{"do":"click","ids":[3,4],"how":"double"}')
+    assert items[:2] == [Action("click", id=3), Action("click", id=4)]
+    assert isinstance(items[2], ActionError) and "before ids" in str(items[2])
+
+
+def test_bad_batches_are_errors_and_run_nothing():
+    for text in ('{"do":"click","ids":[]}', '{"do":"click","ids":"3,4"}', '{"do":"click","how":"left","ids":[3,{}]}'):
+        items = feed(text)
+        assert len(items) == 1 and isinstance(items[0], ActionError), text
+    assert len(feed('{"do":"click","ids":[' + ",".join(["1"] * 60) + "]}")) == 51  # 50 clicks, then the error
+
+
+# ------------------------------------------------------- several presses at once
+
+ROWS = Snapshot(
+    Window(1, "Shop", "shop"),
+    [Element(i, "button", name, actions=BUTTON, rect=Rect(0, 30 * i, 80, 20)) for i, name in enumerate(
+        ["Next", "Back", "Salt and pepper", "Salt", "Pepper", "Bread", "Tea, milk", "+", "Next page", "Rock and roll"], 1)],
+)  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("press next three times", [Action("repeat", name="Next", times=3)]),
+        ("click plus 5 times", [Action("repeat", name="+", times=5)]),
+        ("press next twice", [Action("repeat", name="Next", times=2)]),
+        ("keep pressing next until finish", [Action("repeat", name="Next", until="finish", times=0)]),
+        ("Keep clicking next until it says Finish.", [Action("repeat", name="Next", until="Finish", times=0)]),
+        ("press next until you see the install button", [Action("repeat", name="Next", until="install button", times=0)]),
+        ("press back, bread and next", [Action("click", id=2), Action("click", id=6), Action("click", id=1)]),
+        ("press bread and back", [Action("click", id=6), Action("click", id=2)]),
+        ("double click bread and back", [Action("click", id=6, how="double"), Action("click", id=2, how="double")]),
+        ("press tea, milk and bread", [Action("click", id=7), Action("click", id=6)]),  # a name with a comma in it
+        ("press salt and pepper", [Action("click", id=3)]),  # the whole is a name: never split
+        ("press rock and roll", [Action("click", id=10)]),
+    ],
+)
+def test_several_presses(text, expected):
+    assert plan(text, ROWS, {}) == expected
+
+
+@pytest.mark.parametrize("text", [
+    "press next and banana",  # one name is not on the screen
+    "press salt and pepper and bread",  # "salt and pepper", or "salt" and "pepper"?
+    "press nex and back",  # only a loose match
+    "press next three",  # no "times"
+    "keep pressing banana until finish",
+    "open next and back",
+])  # fmt: skip
+def test_several_presses_only_when_clear(text):
+    assert plan(text, ROWS, {}) is None

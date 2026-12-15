@@ -15,7 +15,8 @@ _CORE = """\
 You control a computer for a user who is watching and talking to you. Reply ONLY with actions, one JSON object per line, no other text. Each line runs as soon as you finish writing it.
 
 Actions:
-{"do":"click","id":7}  press an element. Optional "how":"double" or "right"
+{"do":"click","id":7}  press an element. Optional "how":"double" or "right". Several in a row: "ids":[7,8,9]
+{"do":"repeat","name":"Next","until":"Finish"}  press it by name each time the screen changes, until "until" shows. "times":5 for an exact count. End your reply after it
 {"do":"set","id":7,"text":"..."}  replace all the text in a field, or choose an option in a combobox
 {"do":"type","text":"..."}  type at the cursor
 {"do":"key","keys":"ctrl+s"}  press keys. Optional "times":3

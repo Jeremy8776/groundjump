@@ -1,0 +1,240 @@
+"""Reflexes: one action from the model, many presses carried out here with no model call per press.
+
+`{"do":"repeat","name":"Next","until":"Finish"}` is for work where the screen changes after each press and
+no thinking is needed: keep pressing Next, click each target as it appears, accept them all. Each round
+reads the screen, finds the ONE clear match by name, checks it, presses it, and waits for a change.
+
+Invariants, each round:
+- a fresh snapshot is read, and the target is read again (refresh) right before safety.check;
+- a near tie between names ends the loop, because a guess costs more than a model call;
+- CONFIRM asks the user every time, as a single click does, and grants work the same; BLOCK ends it;
+- another window in front ends it, and the stop token is checked;
+- the same element on an unchanged screen is only pressed again after the last press visibly did
+  something, unless the order asked for a count ("press plus five times").
+Hard caps: MAX_PRESSES presses, and QUIET_S seconds without anything to press.
+The loop ends with Outcome.LOOK (or DENIED) and one history line: presses, why it stopped, what is on screen.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import time
+from dataclasses import dataclass
+from typing import TYPE_CHECKING
+
+from ..platform.base import Platform, PlatformError
+from . import safety
+from .actions import Action
+from .cancel import Cancelled, CancelToken
+from .elements import Element, Snapshot, clip
+from .matching import ACCEPT, find, normalise, score
+from .task import Outcome, Task
+
+if TYPE_CHECKING:
+    from .executor import Executor
+
+MAX_PRESSES = 50
+QUIET_S = 4.0  # without anything to press, or without any effect of the last press
+POLL_S = 0.02  # between looks, when the platform cannot say that something changed
+
+
+@dataclass
+class _Press:
+    key: tuple[object, ...]  # which element, where
+    look: int  # the whole screen when it was pressed
+    at: float
+    changed: bool = False  # the screen has looked different since, at least once
+
+
+async def repeat(ex: Executor, task: Task, action: Action, snap: Snapshot) -> Outcome:
+    loop = _Loop(ex, task, action, snap)
+    try:
+        outcome = await loop.run()
+    except Cancelled:
+        loop.why, outcome = "interrupted by the user", Outcome.LOOK
+    except PlatformError as exc:
+        loop.why, loop.failed, outcome = f"failed: {exc}", True, Outcome.LOOK
+    return loop.report(outcome)
+
+
+class _Loop:
+    def __init__(self, ex: Executor, task: Task, action: Action, snap: Snapshot) -> None:
+        self.ex, self.task, self.action, self.snap = ex, task, action, snap
+        self.platform: Platform = ex.platform
+        self.window = snap.window.id if snap.window else None
+        self.counted = bool(action.times) and not action.until  # the user wants exactly this many
+        self.cap = action.times or MAX_PRESSES
+        self.presses, self.why, self.failed, self.reached = 0, "", False, False
+        self.pressed: Element | None = None
+        self.started = snap.signature()
+
+    async def run(self) -> Outcome:
+        action, task = self.action, self.task
+        last: _Press | None = None
+        quiet_since = time.monotonic()
+        self.ex.events.status("acting", f"Press {action.name} again and again")
+        while True:
+            task.action_token.check()
+            snap = self.snap
+            if self.presses >= self.cap:
+                self.why, self.reached = f"that was {self.cap} presses", self.counted
+                return Outcome.LOOK
+            if self.window is not None and (snap.window is None or snap.window.id != self.window):
+                self.why = "a different window is in front now"
+                return Outcome.LOOK
+            if action.until and _shows(action.until, snap):
+                self.why, self.reached = f'"{clip(action.until, 60)}" is showing', True
+                return Outcome.LOOK
+            element, _ = find(action.name, snap.elements)
+            if element is None and _tied(action.name, snap):
+                self.why = f'more than one thing matches "{clip(action.name, 60)}"'
+                return Outcome.LOOK
+            look = _look(snap)
+            if last and look != last.look:
+                last.changed = True
+            stuck = bool(element and last and not self.counted and last.key == _key(element) and not last.changed)
+            if element is None or stuck:
+                since = last.at if stuck and last else quiet_since
+                if time.monotonic() - since > QUIET_S:
+                    what = "pressing it changed nothing on the screen" if stuck else f'nothing called "{clip(action.name, 60)}" to press'
+                    self.why = f"{what} for {QUIET_S:g} s"
+                    return Outcome.LOOK
+                self.snap = await self.ex.worker.run(_changed, self.platform, look, since + QUIET_S, task.action_token)
+                continue
+            outcome = await self._press(element)
+            if isinstance(outcome, Outcome):
+                return outcome
+            if not outcome:  # it changed while it was being read: wait for the screen to say how
+                if time.monotonic() - quiet_since > QUIET_S:
+                    self.why = f"{element.describe()} kept changing as it was read"
+                    return Outcome.LOOK
+                self.snap = await self.ex.worker.run(_changed, self.platform, look, quiet_since + QUIET_S, task.action_token)
+                continue
+            last = _Press(_key(element), look, time.monotonic())
+            quiet_since = last.at
+            self.snap = await self.ex.worker.run(self.platform.snapshot)
+
+    async def _press(self, element: Element) -> Outcome | bool:
+        """One press of a freshly read target. An outcome ends the loop. False: not pressed, look again."""
+        ex, task, action = self.ex, self.task, self.action
+        click = Action("click", id=element.id, how=action.how)
+        context = await self.ex.worker.run(self._read, element)
+        if context is None:
+            return False
+        verdict = safety.check(click, context)
+        if verdict.level == safety.BLOCK:
+            ex.events.emit("say", text=f"I did not do that: {verdict.reason}.")
+            self.why, self.failed = f"blocked for safety: {verdict.reason}", True
+            return Outcome.LOOK
+        target = context.target
+        assert target is not None
+        if target.rect:
+            ex.events.highlight(target.rect, f"Press {target.title}")
+        if verdict.level == safety.CONFIRM and verdict.grant not in task.grants:
+            answer = await ex._confirm(task, verdict, context.window)
+            if answer is None:
+                self.why = "the user said something else"
+                return Outcome.LOOK
+            if not answer:
+                self.why = "the user said no"
+                return Outcome.DENIED
+            again = await self.ex.worker.run(self._read, element)
+            if again is None or again.target is None or not again.target.same_target(target):
+                self.why, self.failed = "the screen changed while waiting for a yes", True
+                return Outcome.LOOK
+            context, target = again, again.target
+            if verdict.grant:
+                task.grants.add(verdict.grant)
+        elif ex.careful:
+            await asyncio.sleep(ex.pause)
+        with task.trace.span("act"):
+            await self.ex.worker.run(self._click, target, task.action_token)
+        if not self.presses:
+            task.trace.mark("first_action")
+        self.presses += 1
+        self.pressed = target
+        if target.rect:
+            ex.events.pointer(target.rect.center, action.how)
+        return True
+
+    def _read(self, element: Element) -> safety.Context | None:
+        """Worker thread. The live target and window, or None when it is not the same thing any more."""
+        window = self.platform.current_window()
+        if window is None or (self.window is not None and window.id != self.window):
+            raise PlatformError("a different window is in front now")
+        target = self.platform.refresh(element)
+        if target is None or not target.same_target(element) or not target.enabled:
+            return None
+        return safety.Context(self.snap, window, target)
+
+    def _click(self, target: Element, token: CancelToken) -> None:
+        """Worker thread."""
+        token.check()
+        self.platform.watch()
+        self.platform.click(target, self.action.how, token)
+
+    def report(self, outcome: Outcome) -> Outcome:
+        """The one history line, and whether the model has to look at what went wrong."""
+        task, action = self.task, self.action
+        what = self.pressed.describe() if self.pressed else f'"{clip(action.name, 60)}"'
+        line = f"{action.short()} -> pressed {what} {self.presses} time{'s' * (self.presses != 1)}, then stopped: {self.why}. Now: {_summary(self.snap)}"
+        if self.presses:
+            task.tried.add((f"repeat|{action}", self.started))
+        if outcome is Outcome.DENIED:
+            task.note(line)
+            return outcome
+        wanted_more = (bool(action.until) or self.counted) and not self.reached
+        if not self.presses or self.failed or wanted_more:
+            return task.trouble(line)
+        task.troubles = 0
+        task.note(line)
+        return Outcome.LOOK
+
+
+def _changed(platform: Platform, before: int, deadline: float, token: CancelToken) -> Snapshot:
+    """Worker thread. The next snapshot that looks different, or the last one at the deadline."""
+    while True:
+        token.check()
+        platform.watch()  # before the look, so nothing that happens after it is missed
+        snap = platform.snapshot()
+        left = deadline - time.monotonic()
+        if _look(snap) != before or left <= 0:
+            return snap
+        if platform.changed(left, token) is None:
+            token.sleep(min(POLL_S, left))
+
+
+def _look(snap: Snapshot) -> int:
+    """Everything that can show that a press did something, positions included."""
+    return hash((snap.signature(), tuple(e.rect for e in snap.elements)))
+
+
+def _key(element: Element) -> tuple[object, ...]:
+    return element.role, element.name, element.rect
+
+
+def _shows(text: str, snap: Snapshot) -> bool:
+    """Whether the words that end the loop are on the screen: as a name, or inside a text or value."""
+    wanted = normalise(text)
+    if not wanted:
+        return False
+    for e in snap.elements:
+        if e.clickable and not e.enabled:
+            continue  # a greyed out "Finish" is often there from the start
+        for said in (normalise(e.name), "" if e.password else normalise(e.value)):
+            if score(wanted, said) >= ACCEPT or f" {wanted} " in f" {said} ":
+                return True
+    return False
+
+
+def _tied(name: str, snap: Snapshot) -> bool:
+    """More than one element answers to the name, which is why `find` gave none."""
+    wanted = normalise(name)
+    return sum(1 for e in snap.elements if e.enabled and e.clickable and score(wanted, normalise(e.name)) >= ACCEPT) > 1
+
+
+def _summary(snap: Snapshot) -> str:
+    """What is on the screen now, in short. The next turn shows all of it."""
+    names = [e.describe() for e in snap.elements if e.clickable and e.enabled and e.title][:6]
+    window = f'window "{clip(snap.window.title, 60)}"' if snap.window else "no window"
+    return f"{window}, {len(snap.elements)} elements" + (f", such as {', '.join(names)}" if names else "")

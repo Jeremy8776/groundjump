@@ -4,6 +4,10 @@ The wire format is one JSON object per line. Plain text output is the only thing
 model and every server supports, and a line is complete (so it can run) long before the
 reply is. Invariants: text inside <think> blocks is never parsed as an action, and a
 malformed object becomes an `ActionError`, never a guess.
+
+`{"do":"click","ids":[3,4,5]}` is short for three click lines, and becomes three single clicks, so
+safety, history and stop stay per click. When the object starts with exactly `"do":"click","ids":[`,
+each id runs as soon as the comma or bracket after it is written, never while a number may still grow.
 """
 
 from __future__ import annotations
@@ -20,6 +24,7 @@ from .drawing import SHAPES, SPOTS, DrawingError, strokes
 # do -> (required fields, optional fields)
 SPECS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
     "click": (("id",), ("how",)),
+    "repeat": (("name",), ("until", "times", "how")),  # see reflex.py
     "set": (("id", "text"), ()),
     "type": (("text",), ()),
     "key": (("keys",), ("times",)),
@@ -51,6 +56,9 @@ HOWS = ("left", "double", "right")
 DIRS = ("up", "down", "left", "right", "top", "bottom")
 SIZE_WAYS = ("bigger", "smaller")
 MAX_TEXT = 20_000
+MAX_IDS = 50
+# The start of a batch that can run before it is finished: nothing but "do" comes before the ids.
+_EARLY = re.compile(r'\{\s*"do"\s*:\s*"click"\s*,\s*"ids"\s*:\s*\[\s*((?:\d+\s*,\s*)*\d+)\s*[,\]]')
 
 
 class ActionError(ValueError):
@@ -74,6 +82,8 @@ class Action:
     screen: str = ""  # a number or a name, see screens.find_screen
     at: str = ""  # where a drawing goes, see drawing.SPOTS
     label: str = ""
+    name: str = ""  # what a reflex presses, found again by name on every new screen
+    until: str = ""  # a reflex ends when this shows
     x: float | None = None
     y: float | None = None
     to_x: float | None = None
@@ -93,7 +103,7 @@ class Action:
         required, optional = SPECS[self.do]
         for name in (*required, *optional):
             value = getattr(self, name)
-            if value is None or (name in optional and value == _DEFAULTS[name]):
+            if value is None or (name in optional and value == _DEFAULTS[name]) or (name == "times" and not value):
                 continue
             if isinstance(value, str) and len(value) > 80:
                 value = value[:77] + "..."
@@ -137,6 +147,11 @@ def parse_action(raw: Any) -> Action:
         if place not in PLACES and (place or not action.screen):
             raise ActionError(f"to must be one of {PLACES}, or name a screen")
         return replace(action, to=place)
+    if do == "repeat":
+        if not action.name.strip():
+            raise ActionError("repeat needs a name to press")
+        # times: an exact count when there is no "until", else only a limit. 0: not given
+        return replace(action, times=action.times if "times" in values else 0)
     if do == "text_size" and action.to not in SIZE_WAYS:
         raise ActionError(f"to must be one of {SIZE_WAYS}")
     if do == "label" and action.id is None and (action.x is None or action.y is None):
@@ -156,6 +171,20 @@ def parse_action(raw: Any) -> Action:
             raise ActionError(f"at must be one of {SPOTS}")
         return replace(action, at=place)
     return action
+
+
+def parse_actions(raw: Any) -> list[Action]:
+    """Like parse_action, and a click with "ids" becomes one click per id, in order. All or none."""
+    if not (isinstance(raw, dict) and raw.get("do") == "click" and "ids" in raw):
+        return [parse_action(raw)]
+    ids = raw["ids"]
+    if not isinstance(ids, list) or not ids:
+        raise ActionError("click.ids must be a list of element ids")
+    if len(ids) > MAX_IDS:
+        raise ActionError(f"click.ids may have at most {MAX_IDS} ids")
+    rest = {name: value for name, value in raw.items() if name != "ids"}
+    first = [rest.pop("id")] if rest.get("id") is not None else []
+    return [parse_action({**rest, "id": element}) for element in [*first, *ids]]
 
 
 def _place(words: str) -> str:
@@ -199,6 +228,7 @@ class ActionStream:
         self._escaped = False
         self._thinking = False
         self._tail = ""
+        self._sent = 0  # ids of the batch being written that have already been handed out
 
     @property
     def drawing(self) -> bool:
@@ -227,7 +257,18 @@ class ActionStream:
                 self._depth -= 1
                 if self._depth == 0:
                     out.extend(self._finish())
+            elif char in ",]" and self._depth == 1:
+                out.extend(self._early())
         return out
+
+    def _early(self) -> list[Action]:
+        """Clicks of a batch whose ids are complete, before the rest of the object is written."""
+        found = _EARLY.fullmatch("".join(self._object))
+        if not found:
+            return []
+        ids = re.findall(r"\d+", found[1])[self._sent : MAX_IDS]
+        self._sent += len(ids)
+        return [parse_action({"do": "click", "id": element}) for element in ids]
 
     def _outside(self, char: str) -> None:
         self._tail = (self._tail + char)[-len(self._CLOSE):]
@@ -237,23 +278,28 @@ class ActionStream:
         elif self._tail.endswith(self._OPEN):
             self._thinking = True
         elif char == "{":
-            self._depth = 1
-            self._object = ["{"]
+            self._depth, self._object, self._sent = 1, ["{"], 0
 
     def _finish(self) -> list[Action | ActionError]:
-        text = "".join(self._object)
-        self._object = []
-        self._tail = ""
+        text, sent = "".join(self._object), self._sent
+        self._object, self._tail, self._sent = [], "", 0
         try:
             raw = json.loads(text, strict=False)
         except (ValueError, RecursionError):
             return [ActionError(f"not valid JSON: {text[:120]}")]
+        if sent:  # the rest of a batch that started early
+            if set(raw) != {"do", "ids"}:
+                return [ActionError(f"{sent} ids were pressed as plain clicks already. Write any other field before ids")]
+            try:
+                return list(parse_actions(raw)[sent:])
+            except ActionError as exc:
+                return [exc]
         # Some models wrap the batch: {"actions": [...]}.
         batch = raw.get("actions") if "do" not in raw else None
         out: list[Action | ActionError] = []
         for item in batch if isinstance(batch, list) else [raw]:
             try:
-                out.append(parse_action(item))
+                out.extend(parse_actions(item))
             except ActionError as exc:
                 out.append(exc)
         return out
