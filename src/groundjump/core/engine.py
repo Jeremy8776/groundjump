@@ -19,16 +19,15 @@ from ..commands.base import CommandRegistry
 from ..models.base import Model, ModelError, ReplyCut, Request
 from ..platform.base import Platform, PlatformError
 from . import fastpath
-from .actions import Action, ActionError
-from .drawing import PAPER, height
+from .actions import PASSIVE, Action, ActionError
+from .asking import build
 from .elements import Snapshot, clip
 from .events import Events
 from .executor import Executor
 from .latency import Trace, TraceLog, whereabouts
-from .picture import encode
-from .prompt import SURFACE_HINTS, system_prompt, user_prompt
+from .prompt import system_prompt
 from .reply import END, Cut, Reply
-from .screens import spoken_names
+from .settle import Look, Settler, Stale
 from .shown import Shown
 from .surface import surface
 from .task import Outcome, Task
@@ -77,6 +76,8 @@ class Engine:
         self.commands = commands or CommandRegistry()
         self.worker = Worker(platform)
         self.platform = platform
+        cfg = self.config
+        self.settler = Settler(self.worker, platform, cfg.settle_change_ms, cfg.settle_limit_ms, cfg.settle_step_ms)
         self.trace_log = trace_log or TraceLog(None)
         self.shown = Shown(events, drawing=platform.caps.drawing)
         self.executor = Executor(
@@ -243,7 +244,10 @@ class Engine:
 
     async def _work(self, task: Task) -> str:
         snap, early = await self._first_look(task)
+        look = Look(snap)
         while True:
+            if task.inbox:  # a simple order is never matched on a screen that has not held still
+                snap = await self.settler.steady(task, look)
             while task.inbox:
                 task.ready_for_orders()
                 text = task.inbox.popleft()
@@ -256,6 +260,7 @@ class Engine:
                     outcome, snap = await self._order(task, text, await self._snapshot(task))
                 if outcome is Outcome.DENIED and not task.inbox:
                     return "OK, I left it."
+                look = Look(snap)
             if not task.goals:
                 return task.closing
             if self.model is None:
@@ -267,13 +272,15 @@ class Engine:
             task.turns += 1
             task.moved = task.by_sight = False
             tried = len(task.tried)
-            outcome = await self._turn(task, snap)
+            outcome, snap = await self._think(task, look)
             if outcome is Outcome.DENIED and not task.inbox:
                 return "OK, I left it."
             if outcome is Outcome.DONE and not task.inbox:
                 return task.closing or "Done."
             steps, old = len(task.tried), snap.signature()
-            snap = await self._settle(task, snap)
+            # a paid model is never asked on a screen that may still change: a dropped request costs money
+            look = await self.settler.look(task, snap, speculate=not self.model.caps.paid)
+            snap = look.snap
             if steps == tried and snap.signature() == old:
                 task.idle += 1  # it only waited, looked or talked, and nothing happened
                 if task.idle > IDLE_TURNS:
@@ -287,7 +294,7 @@ class Engine:
         """Try the fast path, step by step. Whatever it cannot do becomes a goal for the model."""
         for index, step in enumerate(fastpath.split_steps(text)):
             if index:
-                snap = await self._settle(task, snap)
+                snap = await self.settler.settle(task, snap)
             with task.trace.span("fast_match"):
                 actions = fastpath.plan(step, snap, self.platform.shortcuts, self.platform.has_app)
             if actions is None:
@@ -298,26 +305,45 @@ class Engine:
             task.moved = False
             for action in actions:
                 before = task.troubles
-                outcome = await self.executor.perform(task, action, snap)
+                outcome = await self._perform(task, action, snap)
                 if outcome is Outcome.DENIED or task.inbox:
                     return outcome, snap
                 if task.troubles > before:  # it looked simple but did not work, so let the model look
                     if self.model is None:
                         raise PlatformError(task.history[-1].lstrip("- "))
                     task.goals.append(text)
-                    return Outcome.NEXT, await self._settle(task, snap)
+                    return Outcome.NEXT, await self.settler.settle(task, snap)
         if task.goals:
             task.note(f"the user also ordered {text!r} directly, and it is already done")
-            snap = await self._settle(task, snap)
+            snap = await self.settler.settle(task, snap)
         return Outcome.NEXT, snap
 
-    async def _turn(self, task: Task, snap: Snapshot) -> Outcome:
+    async def _perform(self, task: Task, action: Action, snap: Snapshot) -> Outcome:
+        if touches := action.do not in PASSIVE:
+            await self.settler.watch()  # from here on, a change on screen is a sign that this action shows
+        outcome = await self.executor.perform(task, action, snap)
+        if touches:
+            task.trace.acted()
+        return outcome
+
+    async def _think(self, task: Task, look: Look) -> tuple[Outcome, Snapshot]:
+        """A turn, on a look at the screen that may not have held still yet. If it did not, the turn starts
+        again on the newer screen, and nothing from the old reply is done."""
+        while True:
+            try:
+                return await self._turn(task, look), look.snap
+            except Stale as stale:
+                look = await self.settler.retry(task, look, stale)
+
+    async def _turn(self, task: Task, look: Look) -> Outcome:
         """One model reply. Its actions run while the rest of the reply is still being written."""
         assert self.model
+        snap = look.snap
         task.trace.used("model")
         self.events.status("thinking", task.goals[-1], yours=True)
-        request = await self._request(task, snap)
+        request = await build(task, snap, self.model.caps, self._system(self.model), self.worker, self.shown, list(self._earlier))
         task.trace.step(f"turn{'+picture' if request.picture else ''}")
+        task.trace.requested()
         warm = self.model.caps.paid or time.monotonic() - self._answered_at < self.config.warm_for_s
         first = min(self.config.warm_text_s, self.config.first_text_s) if warm else self.config.first_text_s
         reply = Reply(self.model, request, task.trace, first, self.config.next_text_s)
@@ -327,6 +353,9 @@ class Engine:
             while True:
                 item = await self._next(reply, task)
                 if item is None:
+                    return Outcome.LOOK
+                await look.held()  # nothing from this reply is done before the screen it read has held still
+                if task.inbox:
                     return Outcome.LOOK
                 if item is END:
                     break
@@ -341,7 +370,7 @@ class Engine:
                     continue
                 assert isinstance(item, Action)
                 acted += 1
-                outcome = await self.executor.perform(task, item, snap)
+                outcome = await self._perform(task, item, snap)
                 if outcome is not Outcome.NEXT:
                     return outcome
                 reply.ran()
@@ -377,41 +406,6 @@ class Engine:
         caps = self.platform.caps
         notes = " ".join(part for part in (f"The user calls you {self.called}." if self.called else "", caps.notes) if part)
         return system_prompt(model.caps, self.commands.specs(), caps.name, notes, drawing=self.shown.can_draw, painting=caps.painting)
-
-    async def _request(self, task: Task, snap: Snapshot) -> Request:
-        assert self.model
-        caps, notes = self.model.caps, []
-        task.picture = task.picture_rect = None
-        if (task.want_picture or snap.sparse) and caps.vision and self.platform.caps.capture and snap.window:
-            with task.trace.span("picture"):
-                shot = await self.worker.run(self.platform.capture)
-                task.picture = await asyncio.to_thread(encode, shot.image, caps)
-            task.picture_rect = shot.rect
-            notes.append("A picture of the window is attached.")
-        elif snap.sparse and not caps.vision:
-            notes.append("This window shows few elements, and you cannot see pictures. If you cannot go on, say so.")
-        task.want_picture = False
-        if self.shown.can_draw:
-            tall = height(snap.window.rect if snap.window else None)
-            notes.append(f'The paper for "draw" is {PAPER[0]} wide and {PAPER[1]} high. With "at":"window" it is 1000 wide and {tall} high.')
-            if drawn := self.shown.drawn:
-                notes.append("Your drawing that is on the screen now. Erase it first, unless the user wants to add to it: " + drawn)
-        if hint := SURFACE_HINTS.get(task.surface):
-            notes.append(hint)
-        if names := spoken_names(fastpath.normalise_words(task.goals[-1]), snap.screens, snap.screen):
-            notes.append(names)
-        return Request(
-            system=self._system(self.model),
-            user=user_prompt(
-                goals=task.goals,
-                earlier=list(self._earlier),
-                history=task.history,
-                screen=snap.render(),
-                marker=task.marker,
-                notes=notes,
-            ),
-            picture=task.picture,
-        )
 
     # --------------------------------------------------------------- screen
 
@@ -454,20 +448,3 @@ class Engine:
     async def _snapshot(self, task: Task) -> Snapshot:
         with task.trace.span("snapshot"):
             return await self.worker.run(self.platform.snapshot)
-
-    async def _settle(self, task: Task, before: Snapshot) -> Snapshot:
-        """Wait for the last action to show, then for the screen to hold still."""
-        cfg, old = self.config, before.signature()
-        with task.trace.span("settle"):
-            started = task.trace.now_ms()
-            snap = await self.worker.run(self.platform.snapshot)
-            while (waited := task.trace.now_ms() - started) < cfg.settle_limit_ms and not task.inbox:
-                if snap.signature() == old and waited >= cfg.settle_change_ms:
-                    break
-                await asyncio.sleep(cfg.settle_step_ms / 1000)
-                newer = await self.worker.run(self.platform.snapshot)
-                steady = newer.signature() == snap.signature() != old
-                snap = newer
-                if steady:
-                    break
-            return snap
