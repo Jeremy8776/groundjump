@@ -118,7 +118,7 @@ class Uia:
                 continue
             elements.append(element)
             last_name = element.name
-        return _keep_useful(elements, limit, first_id), count > limit * 4 or len(elements) > limit
+        return _keep_useful(elements, limit), count > limit * 4 or len(elements) > limit
 
     def refresh(self, element: Element) -> Element | None:
         try:
@@ -400,7 +400,7 @@ def _is_noise(element: Element, last_name: str) -> bool:
     return element.rect is not None and element.rect.area == 0
 
 
-def _keep_useful(elements: list[Element], limit: int, first_id: int) -> list[Element]:
+def _keep_useful(elements: list[Element], limit: int) -> list[Element]:
     """Over the limit, drop plain text before controls, and keep the original order and ids."""
     if len(elements) <= limit:
         return elements

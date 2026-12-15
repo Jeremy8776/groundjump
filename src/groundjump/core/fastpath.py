@@ -131,7 +131,7 @@ def plan(
     if found := spoken_place(words):
         return _arrange(*found, snapshot)
     if words in _SHORTCUTS:
-        return _whole_or_chord(words, snapshot, shortcuts)
+        return _whole_or_chord(words, shortcuts)
     if match := _ARROW.match(words):
         return [Action("key", keys=match["d"], times=_count(match["n"]))]
     if match := _PRESS.match(order):
@@ -148,7 +148,7 @@ def plan(
     return None
 
 
-def _whole_or_chord(words: str, snapshot: Snapshot, shortcuts: dict[str, str]) -> list[Action] | None:
+def _whole_or_chord(words: str, shortcuts: dict[str, str]) -> list[Action] | None:
     chord = shortcuts.get(_SHORTCUTS[words])
     return [Action("key", keys=chord)] if chord else None
 

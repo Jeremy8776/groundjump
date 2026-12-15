@@ -110,5 +110,5 @@ class WindowsHotkeys(Hotkeys):
     def _call(handler: Callable[..., None], *args: object) -> None:
         try:
             handler(*args)
-        except Exception:  # noqa: BLE001  (a broken handler must not kill the stop key)
+        except Exception:  # a broken handler must not kill the stop key
             log.exception("hotkey handler failed")

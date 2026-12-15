@@ -58,6 +58,8 @@ can see and touch only that.
   cursor, unless it has something to tell you. With "Animation effects" off in Windows, it no longer hops, wobbles or blinks.
 - **Its words** appear next to it: what it is doing, its questions and its answers. When there is something to read, it
   stands still. It steps aside when your cursor wants that place, and follows once your cursor rests far away.
+- **What it heard you say** is shown in quotes, in thin grey letters on a fainter shape, so it does not look like an answer. It goes as
+  soon as Groundjump acts, asks or answers.
 - **A green pointer** leaves the bubble, glides to each button or field Groundjump works on, and a ring shows each click. It is only a
   drawing: clicks go through it, and the work never waits for it. Afterwards it goes back into the bubble.
 - **While the model takes its time,** the bubble says what it is waiting for and how long: `Waiting for ...`, `Writing the next step` or
@@ -244,6 +246,7 @@ uv run groundjump model claude:haiku
 - Use counts towards the same limits as the rest of your Claude plan.
 - One connection is kept open, and the conversation in it is emptied after each reply. In a few runs with `claude:haiku`,
   an order needing one reply usually took 1.3 to 1.6 seconds. Now and then the service took about 5 seconds to begin.
+  For harder orders Haiku thinks first, which adds about 0.5 to 1.5 seconds to a reply. No setting was found that turns this off.
 - Claude can only write text here. It gets no tools and none of your Claude Code settings, memory or servers.
 - If Claude Code is signed in with an API key instead, Groundjump refuses, because that is billed separately. `claude auth
   login` changes the sign-in for Claude Code everywhere on your computer, and `claude auth login --console` changes it back.
@@ -429,6 +432,8 @@ On macOS, allow your terminal under Privacy & Security, in both Accessibility an
 
 ### Known weak points
 
+- Two blank windows, "tk" and "TtkMonitorWindow", were once seen on the desktop. They belong to Tk and should stay hidden. Windows is now told
+  never to draw them, but what showed them is not known.
 - In about 64 runs of the email task, one took 10 seconds to begin and got it wrong. The cause is not known. The 58
   runs after it were right, and reading the window now retries once.
 - `gemma4:26b` once pressed Send after "file it under travel". The question before sending caught it.

@@ -23,7 +23,7 @@ class Events:
         for sink in self.sinks:
             try:
                 sink(event)
-            except Exception:  # noqa: BLE001
+            except Exception:
                 log.exception("event sink failed")
 
     def status(self, state: str, text: str = "", *, yours: bool = False) -> None:

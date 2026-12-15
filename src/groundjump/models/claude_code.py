@@ -38,7 +38,7 @@ def clean_environment(source: dict[str, str]) -> dict[str, str]:
     money separately. Also without settings left by a Claude session Groundjump was started from."""
     kept = {k: v for k, v in source.items() if k in _KEEP or not k.upper().startswith(("ANTHROPIC", "CLAUDE"))}
     return kept | {
-        "CLAUDE_CODE_DISABLE_THINKING": "1",  # thinking first would cost seconds per step
+        "CLAUDE_CODE_DISABLE_THINKING": "1",  # costs time at every step. Haiku 5.5 still thinks before harder orders
         "CLAUDE_CODE_MAX_OUTPUT_TOKENS": str(Request.max_tokens),
         "CLAUDE_CODE_MAX_RETRIES": "3",  # it waits longer each time, and nobody sees that
         "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",

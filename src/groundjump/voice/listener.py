@@ -151,7 +151,7 @@ class Listener:
             for piece in pieces:
                 try:
                     self._recognise(piece)
-                except Exception:  # noqa: BLE001  (one bad piece must not end listening)
+                except Exception:  # one bad piece must not end listening
                     log.exception("speech recognition failed")
             if self._held is None:
                 continue

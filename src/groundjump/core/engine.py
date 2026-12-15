@@ -224,7 +224,7 @@ class Engine:
         except (ModelError, PlatformError) as exc:
             state, text = "error", str(exc)
             task.trace.error = whereabouts(exc)
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             log.exception("task failed")
             task.trace.error = whereabouts(exc)
             state, text = "error", f"Something went wrong: {exc}"
