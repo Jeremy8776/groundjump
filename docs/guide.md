@@ -1,0 +1,193 @@
+# Using Groundjump
+
+[Back to the README](../README.md)
+
+## On screen
+
+- **A bubble** lives beside your cursor: a small droplet with eyes. It trails your mouse, shows by movement and colour
+  what Groundjump is doing, and dozes off when there is nothing to do. It fades while you drag, or when an app hides the
+  cursor, unless it has something to tell you. With "Animation effects" off in Windows, it no longer hops, wobbles or blinks.
+- **Its words** appear next to it: what it is doing, its questions and its answers. When there is something to read, it
+  stands still. It steps aside when your cursor wants that place, and follows once your cursor rests far away.
+- **What it heard you say** is shown in quotes, in thin grey letters on a fainter shape, so it does not look like an answer. It goes as
+  soon as Groundjump acts, asks or answers.
+- **A green pointer** leaves the bubble, glides to each button or field Groundjump works on, and a ring shows each click. It is only a
+  drawing: clicks go through it, and the work never waits for it. Afterwards it goes back into the bubble.
+- **While the model takes its time,** the bubble says what it is waiting for and how long: `Waiting for ...`, `Writing the next step` or
+  `Planning the next line to draw`. A line is only drawn once it is complete.
+- **Your own mouse stays yours.** You can go on using it while Groundjump works. Most steps do not touch it. Some apps only
+  react to a real click or wheel turn. Then Groundjump borrows your mouse for about a twentieth of a second, longer for
+  scrolling and dragging, and puts it back. Typing key by key still needs its window in front.
+- **Answers** are shown larger. Say or type `bigger`, `make that smaller` or `hide that`. An answer goes away by itself,
+  later for longer text. Without one on screen, these words are ordinary orders, so `hide this` then minimises the window.
+- **Text size.** `make your text bubble bigger`, `your text is too small` or `I can't read your text` works at any time, with
+  or without an answer on screen. It changes all its words, needs no model, and stays for the next start.
+- **Notes** point to their element with an arrow, for example after `show me where to change my password`. `hide the
+  notes` clears them.
+- **Drawings on the screen.** `draw a tree`, `circle the total`, `underline when I have to pay`, `draw a box around Save`. The
+  green pointer becomes a pen and draws over your apps. It is only ink on the glass: the apps do not receive it, and clicks go through.
+  A picture goes to a free place: beside your text, or else on another screen. Say where to choose yourself: `in the top right
+  corner`, `on my second screen`, `on top of this photo`.
+  `clear the drawing` wipes it off. Circles also go away after 20 seconds and pictures after 2 minutes. A drawing does not
+  move along when you scroll. How good a picture looks depends on the model: small local ones draw very simply.
+- **Drawings in an app** are something else. `draw a house in Paint` or `sketch a cat with the brush` uses the tools of that app
+  and moves the real mouse over its canvas, so the drawing becomes part of your file. Your words decide which of the two it is:
+  naming an app, a canvas or a brush means the app, `on my screen` means the screen. When you only say `draw a house` with a drawing
+  app in front, Groundjump asks once and remembers the answer until you quit. Without one in front, it draws on the screen.
+- **Optional: stop by moving the mouse.** With `mouse_stops = true` in the settings, moving your mouse stops the running
+  task. Small knocks do not count, and neither does moving it while Groundjump waits for your yes or your answer.
+
+## Several screens
+
+Groundjump knows how many screens there are, where each one is, which is the main one and which one your window is on, and tells
+the model too. `what screens do I have?` lists them. You can name a screen by its side (`left`, `right`, `top`, `bottom`, `middle`), by shape
+(`portrait`), by size (`biggest`), as `main` or `other`, or by number. The main screen is 1 and the others follow from left to right. These
+can differ from the numbers in the Windows settings. If a name fits no screen or more than one, it says so and lists them.
+
+The screens are looked up again for every order, so you can plug one in or remove it meanwhile. Drawings on the screen are wiped
+then. This works only on Windows. On macOS and Linux, Groundjump does not know the screens and cannot move windows.
+
+## What is on which system
+
+The bubble, the pointer and the drawings exist only on Windows. On macOS and Linux, a status line at the bottom of the screen and an
+answer card beside the window take their place.
+
+Groundjump does not work on **Wayland**, where programs may not press keys or read the screen for you. On Linux, log in to an X11 session.
+Waiting until your own hands are still (see [Safety](safety.md)) works only on Windows.
+
+All of this shows up in your screenshots and screen recordings. Only the pictures Groundjump takes for its own model
+leave it out, on Windows. For each of those pictures, the drawings are missing from a recording for about 25 ms, which is
+one or two frames. You do not see that on the screen itself. Most orders need no picture.
+
+## Voice
+
+Speech is recognised on your own computer, with Whisper. The first start offers to download a model. To do that later:
+
+```powershell
+uv run groundjump voice-setup --size small
+```
+
+Groundjump uses the best model that is installed and quick enough on your computer. With an
+NVIDIA card that is `large-v3-turbo` (1.6 GB), otherwise `small` (485 MB). Thirty orders in three British computer
+voices, on a Ryzen 9 9950X3D and an RTX 3090:
+
+| Model | Wrong words, clean | Wrong words, loud noise and echo | Time |
+|---|---|---|---|
+| `base`, processor | 3% | 76% | 0.2 s |
+| `small`, processor | 0% | 35% | 0.8 s |
+| `large-v3-turbo`, NVIDIA card | 0% | 31% | 0.13 s |
+
+The card needs the cuBLAS library of CUDA 12. On Windows, the copy that comes with Ollama is enough. Without it,
+Groundjump uses the processor.
+
+Groundjump then listens all the time. Start with its name: **"Groundjump, press New Game"**. For 10 seconds after
+each order, and after it asks you something or finishes a spoken task, you can leave the name out. What you say can
+also change a task that is already running. "Stop" always works, with or without the name, also as "stop stop stop" or "okay, stop please".
+After a stop, "continue" or "carry on" goes on with the same order.
+"Thank you", "okay" and the like are not orders and do not interrupt anything, but "yeah" and "okay" do answer a question.
+
+**You can pause in the middle of a sentence.** Groundjump looks at the words so far. A complete simple order, such as "scroll
+down", runs at once. After half a sentence, such as "put this on the" or "could you", it waits up to 2.5 seconds longer and shows what it
+has heard. A single word that is no order waits as long, because it is often the misheard start of one: "draw a" can arrive as "Jewelry".
+Other requests get 0.4 seconds more. "No, open Notepad" after half a sentence starts over. When you go on, it recognises the whole sentence again as one.
+
+Press **F9** to turn the microphone off and on. The bubble tells you which it is.
+
+**Choose a microphone:**
+
+```powershell
+uv run groundjump mic
+```
+
+This lists your microphones and remembers the one you pick. You can also change it while Groundjump runs: type `mic`
+to see the list, then for example `mic 2`, or `mic default` to follow the system. `--mic` sets one for a single run.
+
+If your microphone is unplugged, Groundjump says so and looks for it, or for the default one, until sound comes in again.
+
+**If it does not react,** run this and talk for 20 seconds. It shows how loud you are, what it heard, and whether it
+caught the name. No order is carried out:
+
+```powershell
+uv run groundjump mic test
+```
+
+If it keeps mishearing the name, give it an easier one: `can I call you ...`.
+
+**If it misunderstands your accent,** install a larger model and compare. This shows what each installed model makes of
+the same words, and how long it takes:
+
+```powershell
+uv run groundjump mic compare
+```
+
+**Push to talk** is off unless you ask for it. Start with `--listen push`, or set `listen = "push"` in the
+settings, then hold F9 while you talk. `--listen off` turns voice off.
+
+## Keys
+
+| Key | What it does |
+|---|---|
+| F9 | Microphone off or on. With push to talk: hold to talk |
+| Ctrl+Alt+Backspace | Stop at once |
+| Esc | Also stops, but only while a task is running |
+| Ctrl+Alt+Enter | Open a box to type an order |
+| Ctrl+Alt+Y / Ctrl+Alt+N | Yes / no |
+
+If the stop key is already used by another program, Groundjump does not start.
+
+## Other commands
+
+| Command | What it does |
+|---|---|
+| `uv run groundjump setup` | Asks for the name, model, microphone and speech model again |
+| `uv run groundjump doctor` | Shows which models, keys, microphone and speech model it found |
+| `uv run groundjump bench` | Measures speed in the test window |
+| `uv run groundjump inspect` | Shows how well it can read the window behind the terminal. Add `--text` to list the elements |
+| `uv run groundjump --order "scroll down"` | Carries out one order, then leaves |
+
+## Settings
+
+Put a `groundjump.toml` in the folder you start from, or a `config.toml` in `~/.groundjump`. Everything is optional.
+Do not put API keys in it.
+
+```toml
+model = "ollama:gemma4:26b"
+pace = "fast"            # or "careful"
+overlay = true
+mouse_stops = false      # true: moving the mouse by hand stops the running task
+log_latency = true
+
+[voice]
+listen = "open"          # always listening, orders start with the name. Or "push": hold F9 to talk
+name = "Groundjump"      # a name you gave by asking wins
+model = ""               # tiny, base, small, medium, large-v3-turbo. Empty: the best one installed
+language = "en"
+device = "auto"          # or "cpu", "cuda" for an NVIDIA card
+microphone = ""          # part of the name. One picked with "groundjump mic" wins
+
+[keys]
+talk = "f9"
+stop = "ctrl+alt+backspace"
+command_bar = "ctrl+alt+enter"
+approve = "ctrl+alt+y"
+deny = "ctrl+alt+n"
+```
+
+## MCP servers
+
+Groundjump can call tools from [MCP](https://modelcontextprotocol.io) servers directly, which is quicker and
+safer than clicking through an app. Add them to the same file:
+
+```toml
+[mcp.calendar]
+command = "uvx"
+args = ["my-calendar-server"]
+trusted = ["list_events"]   # these run without asking. Everything else needs a yes
+
+[mcp.notes]
+url = "http://localhost:9000/mcp"
+```
+
+An MCP server given by `command` is a program that runs on your computer with your rights. Only add ones you trust.
+
+If you installed without the development tools, add MCP support with `uv sync --extra mcp`.
