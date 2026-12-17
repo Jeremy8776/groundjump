@@ -84,6 +84,7 @@ EDITORS = frozenset({
     "powerpnt", "winword", "excel", "onenote", "soffice", "soffice.bin", "libreoffice", "notepad", "wordpad", "mspub", "visio",
     "microsoft powerpoint", "microsoft word", "microsoft excel", "keynote", "pages", "numbers", "textedit", "canva",
     "wps", "wpp", "et", "onlyoffice", "desktopeditors",
+    "deckcraft", "designcraft", "figcraft", "gridcraft", "pdfcraft", "vectorcraft", "lightcraft", "cadcraft", "effectcraft", "wordcraft", "anicraft",
 })  # fmt: skip
 # Buttons that are always there above a document, at the start of their name.
 TOOLBAR = re.compile(r"(?:share|(?:add |new |insert )?comment)\b")

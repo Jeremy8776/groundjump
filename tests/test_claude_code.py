@@ -8,7 +8,7 @@ import pytest
 
 from groundjump.models import choice
 from groundjump.models.base import ModelError, Picture, ReplyCut, Request
-from groundjump.models.claude_code import ClaudeCode, clean_environment
+from groundjump.models.claude_code import HURRY, ClaudeCode, clean_environment
 
 PRETEND = r"""
 import json, os, pathlib, sys, time
@@ -79,7 +79,7 @@ async def test_the_process_is_kept_and_has_no_tools_or_keys(claude):
     assert await collect(model, "OTHER") == "ab"
     await model.close()
     first, second, third = claude.seen()
-    assert first["system"] == "SYSTEM £" and third["system"] == "OTHER" and first["pid"] == second["pid"] != third["pid"]
+    assert first["system"] == "SYSTEM £" + HURRY and third["system"] == "OTHER" + HURRY and first["pid"] == second["pid"] != third["pid"]
     assert first["keys"] == []
     assert first["args"][first["args"].index("--tools") + 1] == "" and "--safe-mode" in first["args"]
     picture, text = first["message"]["message"]["content"]

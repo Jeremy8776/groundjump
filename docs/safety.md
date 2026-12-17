@@ -17,7 +17,7 @@ would wipe a disk.
 
 Also:
 
-- **Slides, texts and tables:** in programs for making documents, such as PowerPoint, Word, Excel, LibreOffice, Figma and drawing apps, and on
+- **Slides, texts and tables:** in programs for making documents, such as PowerPoint, Word, Excel, LibreOffice, Figma, the Craft apps and drawing apps, and on
   the pages of Google Slides, Docs and Sheets, Canva and Office on the web, it asks once whether it may edit. Your yes covers typing,
   Enter, deleting on the page and clicks it cannot read. It holds until you quit: in a browser for that one document, elsewhere for
   that program. It still asks every time before it sends, shares, pays, installs, deletes a file or closes something.

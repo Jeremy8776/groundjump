@@ -8,9 +8,10 @@ from helpers import Rig, say
 
 from groundjump.core import reply
 from groundjump.core.elements import Window
+from groundjump.core.latency import Trace
 from groundjump.models.base import ModelCaps, ReplyCut
 from groundjump.models.mock import ScriptedModel
-from groundjump.platform.mock import button
+from groundjump.platform.mock import MockPlatform, button
 
 EMAIL = say(
     {"do": "set", "id": 1, "text": "andrew@example.test"},
@@ -481,3 +482,16 @@ async def test_the_same_order_given_again_is_not_listed_as_one_to_leave_alone():
         _, second, third = (r.user for r in rig.model.requests)
         assert "'tidy the list' (done" in second
         assert "'tidy the list' (done" not in third and "'sort the names' (done" in third
+
+
+async def test_a_slow_look_at_the_screen_leaves_its_size_in_the_log(monkeypatch):
+    class Slow(MockPlatform):
+        def snapshot(self):
+            time.sleep(1.1)
+            return super().snapshot()
+
+    async with Rig([say({"do": "done"})], platform=Slow([button("Secret name")])) as rig:
+        steps = []
+        monkeypatch.setattr(Trace, "step", lambda self, name: steps.append(name))
+        await rig.order("do something")
+        assert "slow_read:1" in steps and "Secret" not in " ".join(steps)
