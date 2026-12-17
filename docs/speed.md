@@ -39,16 +39,20 @@ How to read this:
   visible, models also pressed it and so left the game.
 - It is one small window on one computer. Large apps and web pages take longer to read. No hosted model was measured.
 
-**From the last word to the first action.** A computer voice was fed to the listener at the speed of speech, with Whisper on the card and
-no language model, on 17/12/2026. These are first figures from only 2 runs before and 3 after the change that starts the first step
-early. A longer comparison has not been finished. A negative time means that the action came while the sentence was still going on.
+**From the last word to the first action.** Measured on 17/12/2026 with the same script before and after the change that starts the first step
+early: a computer voice was fed to the listener at the speed of speech, with Whisper on the card and `gemma4:26b` loaded. Two rounds of 6 runs
+each, with both medians shown. A negative time means that the action came while the sentence was still going on.
 
 | Sentence | Before | Now |
 |---|---|---|
-| "press new game" | 873 ms | 395 ms (318 to 881) |
-| "scroll down and then press new game" | 928 ms | -553 ms |
-| "scroll down and then press top left and then press centre" | 935 ms | -1841 ms |
-| "scroll down and then set subject to lunch on Friday" | 1022 ms | -1790 ms |
+| "press new game" | 871 and 875 ms | 349 and 373 ms |
+| "scroll down and then press new game" | 843 and 844 ms | -692 and -654 ms |
+| "scroll down and then press top left and then press centre" | 876 and 874 ms | -1938 and -1930 ms |
+| "scroll down and then set subject to lunch on Friday" | 860 and 859 ms | -1871 and -1887 ms |
+| "scroll down and then write a short note about lunch in the message body" | 844 and 845 ms | -2745 and -2733 ms |
+
+Here the first action is the scroll, which the script only notes and does not carry out, so the time that scrolling itself takes is missing. "Press new
+game" does not start early. It is quicker because the window is now read while you speak. One run in twelve still took 874 ms.
 
 Only the first step of a longer sentence starts early, and only a harmless one. The steps after it still wait for the end of the sentence.
 
