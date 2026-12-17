@@ -65,7 +65,7 @@ def test_keys_that_close_something_need_a_yes():
 
 @pytest.mark.parametrize(
     ("url", "level"),
-    [("https://mail.google.com/", ALLOW), ("bbc.co.uk/news", ALLOW), ("https://www.google.com/search?q=tea", ALLOW),
+    [("https://mail.google.com/", ALLOW), ("bbc.co.uk/news", CONFIRM), ("https://www.google.com/search?q=tea", ALLOW),
      ("https://x.example/?d=secret", CONFIRM), ("https://x.example/" + "a" * 200, CONFIRM), ("https://x.example/#a", CONFIRM),
      ("file:///C:/x.exe", BLOCK), ("javascript:alert(1)", BLOCK), ("https://google.com@evil.example/", BLOCK),
      ("ms-settings:x", BLOCK), ("C:\\x.exe", BLOCK), ("https://a.example/x y", BLOCK), ("\\\\host\\share", BLOCK)],

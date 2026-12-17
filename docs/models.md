@@ -8,7 +8,7 @@ uv run groundjump model
 
 This lists what you can connect to on this computer and remembers the one you pick. You can also name one directly, for
 example `uv run groundjump model claude:haiku`, or use `--model` for a single run. Without a choice, Groundjump uses the
-largest suitable Ollama model that fits your graphics card. It never chooses an online service by itself, even when a
+largest suitable Ollama model that runs on your computer and fits your graphics card. It never chooses an online service by itself, even when a
 key is set.
 
 | Provider | Example | Key |
@@ -70,4 +70,18 @@ the key in the credential store of your operating system. It asks for the key an
 uv run groundjump key anthropic
 ```
 
-Groundjump never prints keys, logs them or writes them to a file.
+Groundjump never prints keys, logs them or writes them to a file. The keys of OpenAI, Anthropic and Gemini are only sent to those
+companies. For any other server, such as OpenRouter, use `custom` with its own key:
+
+```powershell
+uv run groundjump --model custom:my-model --base-url https://openrouter.ai/api/v1
+```
+
+With a key, the address has to start with https, unless the server runs on your own computer.
+
+## Where a model runs
+
+At the start, Groundjump says whether the model is on this computer. A server elsewhere on your network, and a model in
+[Ollama's cloud](https://docs.ollama.com/cloud) (its name ends in `cloud`), are not. Those get the same protection as any online model: what
+looks like a key, a card number or a one-time code is hidden from them. A tunnel or proxy on your own computer cannot be told apart
+from a local model.

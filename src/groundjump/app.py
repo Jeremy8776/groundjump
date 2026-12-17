@@ -12,6 +12,7 @@ from typing import Any
 from . import naming, textsize
 from .commands.base import CommandRegistry
 from .commands.mcp import McpProvider
+from .commands.pins import Pins
 from .config import HOME, Config, ConfigError
 from .core.engine import Engine, EngineConfig
 from .core.events import Events
@@ -43,11 +44,17 @@ class Terminal:
         elif kind == "steer":
             print(f"  changing course: {text}")
         elif kind == "confirm":
-            print(f"  ? {text}  (yes / no, or {self.keys.approve} / {self.keys.deny})")
+            print(f"  ? {event.get('full') or text}  (yes / no, or {self.keys.approve} / {self.keys.deny})")
         elif kind == "question":
             print(f"  ? {text}")
         elif kind == "finished":
             print(f"  {text or 'Done.'}\n  {event['timing']}")
+
+
+def _where(model: Model) -> str:
+    if model.caps.remote is None:
+        return "checking where it runs"
+    return "not on this computer, screen text is sent to it" if model.caps.remote else "on this computer"
 
 
 class App:
@@ -130,7 +137,8 @@ class App:
         config = self.config
         overlay = config.overlay and self._start_overlay()
         model = await self._model()
-        commands = CommandRegistry([McpProvider(s.name, s.server, trusted=s.trusted) for s in config.mcp])
+        pins = Pins(HOME / "mcp-tools.json")
+        commands = CommandRegistry([McpProvider(s.name, s.server, trusted=s.trusted, pins=pins) for s in config.mcp])
         self.engine = Engine(
             self.platform,
             model,
@@ -181,15 +189,15 @@ class App:
             spec, base_url=config.base_url, vision=config.vision, effort=config.effort,
             subscription=config.claude_subscription,
         )  # fmt: skip
-        where = "online service, screen text is sent to it" if model.caps.paid else "local or your own server"
-        print(f"  model: {model.name} ({where})")
+        print(f"  model: {model.name} ({_where(model)})")
         return model
 
     async def _prepare_model(self, model: Model) -> None:
         assert self.engine
+        unsure = model.caps.remote is None
         try:
             await self.engine.warm_up()
-            print(f"  {model.name} is ready")
+            print(f"  {model.name} is ready" + (f" ({_where(model)})" if unsure else ""))
         except ModelError as exc:
             print(f"  note: {exc}")
 

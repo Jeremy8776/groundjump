@@ -29,6 +29,7 @@ class Verdict:
     level: str = ALLOW
     category: str = ""
     reason: str = ""
+    detail: str = ""  # all of it, for the terminal, when the reason had to leave something out
     grant: str = ""  # a yes may also cover later actions with the same grant key
 
 
@@ -39,6 +40,7 @@ class Context:
     target: Element | None = None  # live element being acted on (or found under x, y)
     focused: Element | None = None  # live focused element, for typing and keys
     tool_is_safe: bool = False  # the user marked this command as not needing a yes
+    said: str = ""  # everything the user said in this task, and nothing from anywhere else
 
 
 def check(action: Action, ctx: Context) -> Verdict:
@@ -52,9 +54,7 @@ def check(action: Action, ctx: Context) -> Verdict:
     if do == "browse":
         if not web.address(action.url):
             return Verdict(BLOCK, "address", "that is not a web address I may open")
-        if web.carries_data(action.url):
-            return Verdict(CONFIRM, "address", f"open {clip(action.url, 160)}")
-        return Verdict()
+        return _visit(web.address(action.url), ctx)
     if do in {"open", "focus_window"}:
         return Verdict()
 
@@ -72,6 +72,18 @@ def check(action: Action, ctx: Context) -> Verdict:
     if verdict.level == ALLOW and app in words.GUARDED_APPS:
         return Verdict(CONFIRM, "guarded-app", f"act inside {ctx.window.title or app}")
     return verdict
+
+
+def _visit(url: str, ctx: Context) -> Verdict:
+    if web.address(url) and not web.needs_yes(url, ctx.said):
+        return Verdict()
+    short = url if len(url) <= 160 else f"{url[:160]}... ({len(url) - 160} more characters)"
+    # the grant: a yes to writing it in the address bar also covers the Enter after it
+    return Verdict(CONFIRM, "address", f"open {short}", detail=f"open {url}" if short != url else "", grant=f"visit:{url}")
+
+
+def _address_bar(field: Element | None, app: str) -> bool:
+    return bool(field and app in words.BROWSERS and field.role in _EDITABLE and words.ADDRESS_BAR.search(plain(field.title)))
 
 
 def _by_kind(action: Action, ctx: Context, app: str) -> Verdict:
@@ -172,6 +184,8 @@ def _write(text: str, field: Element | None, ctx: Context, app: str, *, pressed_
         return Verdict(CONFIRM, "terminal", f'type "{clip(text.strip(), 200)}" into a terminal')
     if field and words.PERSONAL_FIELD.search(plain(field.title)):
         return Verdict(CONFIRM, "personal", f"fill in {field.describe()}")
+    if _address_bar(field, app) and (url := web.typed(text)):  # the other way to open a page
+        return _visit(url, ctx)
     # New lines are typed as Shift+Enter, which is safe in a document but can submit a form.
     if pressed_enter and not (field and field.role == "document"):
         return _enter(field, ctx, app)
@@ -213,6 +227,8 @@ def _enter(focused: Element | None, ctx: Context, app: str) -> Verdict:
     """Enter presses something without naming it, so look at what it could press."""
     if focused and focused.role not in _EDITABLE:
         return _click(focused, ctx)
+    if focused and _address_bar(focused, app) and (url := web.typed(focused.value)):  # it may be typed in pieces
+        return _visit(url, ctx)
     if focused and words.SEARCH_FIELD.search(plain(focused.title)):
         return Verdict()
     if app in words.MESSENGERS:

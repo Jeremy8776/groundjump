@@ -185,6 +185,7 @@ class Engine:
         if line in self._earlier:
             self._earlier.remove(line)  # which lists what must not be done again
         task.goals, task.surface, task.approved = list(old.goals), old.surface, set(old.approved)
+        task.said = list(old.said)
         task.history = [*old.history, "- then it was stopped, perhaps in the middle of a step. Now the user says: continue. "
                         "Look at the screen, skip what is already done and go on from there"]  # fmt: skip
         return True
@@ -218,12 +219,13 @@ class Engine:
         if self._waiting and not self._waiting.future.done():
             self._waiting.future.set_result(value)
 
-    async def _ask_user(self, kind: str, text: str) -> str | bool | None:
+    async def _ask_user(self, kind: str, text: str, full: str = "") -> str | bool | None:
+        """`full`: what `text` had to shorten, for the terminal."""
         if self.task and self.task.inbox:
             return None
         self._waiting = _Waiting(kind, asyncio.get_running_loop().create_future())
         self.events.status("confirm" if kind == "confirm" else "asking", text)
-        self.events.emit(kind, text=text)
+        self.events.emit(kind, text=text, **({"full": full} if full else {}))
         try:
             with self.task.trace.span("waiting_for_user") if self.task else contextlib.nullcontext():
                 return await self._waiting.future
@@ -318,6 +320,7 @@ class Engine:
 
     async def _order(self, task: Task, text: str, snap: Snapshot) -> tuple[Outcome, Snapshot]:
         """Try the fast path, step by step. Whatever it cannot do becomes a goal for the model."""
+        task.said.append(text)
         for index, step in enumerate(fastpath.split_steps(text)):
             if index:
                 snap = await self.settler.settle(task, snap)

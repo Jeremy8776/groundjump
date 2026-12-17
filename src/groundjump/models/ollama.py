@@ -18,6 +18,7 @@ from typing import Any
 
 import httpx
 
+from ..addresses import HERE, NETWORK, place
 from .base import Model, ModelCaps, ModelError, ReplyCut, Request
 from .http import BadRequest, new_client, post_stream
 
@@ -40,11 +41,16 @@ class Ollama(Model):
         self.name = f"Ollama {model}"
         self.base = (base_url or BASE_URL).rstrip("/").removesuffix("/v1")
         self.effort = effort
-        self.caps = ModelCaps(vision=bool(vision), tools=True)
+        self._where, self._cloud = place(self.base), online({"name": model})
+        self.caps = self._caps(bool(vision), True, None if self._where == HERE and not self._cloud else True)
         self._vision = vision
         self._can_think = False
         self._version = ""
         self._client = client or new_client()
+
+    def _caps(self, vision: bool, tools: bool, remote: bool | None) -> ModelCaps:
+        """A model in Ollama's cloud is used through this computer, but what it is sent goes there."""
+        return ModelCaps(vision=vision, tools=tools, remote=remote, paid=bool(remote) and (self._where != NETWORK or self._cloud))
 
     @property
     def identity(self) -> str:
@@ -96,7 +102,8 @@ class Ollama(Model):
         except (httpx.HTTPError, ValueError) as exc:
             raise ModelError(f"Ollama could not describe {self.model}: {type(exc).__name__}") from exc
         vision = "vision" in abilities if self._vision is None else self._vision
-        self.caps = ModelCaps(vision=vision, tools="tools" in abilities)
+        self._cloud = online({**about, "name": self.model})
+        self.caps = self._caps(vision, "tools" in abilities, self._cloud or self._where != HERE)
         self._can_think = "thinking" in abilities
 
     async def close(self) -> None:
@@ -115,6 +122,14 @@ def _text_of(line: str) -> str:
     return (event.get("message") or {}).get("content") or ""
 
 
+def online(entry: dict[str, Any]) -> bool:
+    """Does this model run in Ollama's cloud? `entry` is from /api/tags or /api/show, with its "name".
+
+    The fields come from api/types.go in Ollama's source, the endings from docs.ollama.com/cloud/models. Checked 17/12/2026."""
+    tag = str(entry.get("name", "")).rpartition(":")[2].casefold()
+    return bool(entry.get("remote_host") or entry.get("remote_model")) or tag == "cloud" or tag.endswith("-cloud")
+
+
 async def list_models(client: httpx.AsyncClient | None = None) -> list[dict[str, Any]]:
     """Models on this machine, or [] when Ollama is not running."""
     own = client or httpx.AsyncClient(timeout=2)
@@ -130,13 +145,13 @@ async def list_models(client: httpx.AsyncClient | None = None) -> list[dict[str,
 
 
 def choose(models: list[dict[str, Any]], gpu_bytes: int) -> str:
-    """The best model to start with: the largest that fits the graphics card with room to
+    """The best model on this computer to start with, never one in the cloud: the largest that fits the graphics card with room to
     spare, because the smallest ones lose track of longer tasks. Without a known card, the
     smallest. Models that can see come first."""
     usable = [
         (("vision" in abilities), entry.get("size", 0), entry["name"])
         for entry in models
-        if {"completion", "tools"} <= set(abilities := entry.get("capabilities") or [])
+        if {"completion", "tools"} <= set(abilities := entry.get("capabilities") or []) and not online(entry)
     ]
     if not usable:
         return ""

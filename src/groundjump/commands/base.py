@@ -22,6 +22,7 @@ class CommandSpec:
     summary: str
     args: str = "{}"  # short description of the arguments, for the prompt
     trusted: bool = False
+    changed: str = ""  # how the command describes itself now, when that is not what the user knows it by
 
 
 class CommandProvider(ABC):
@@ -33,6 +34,9 @@ class CommandProvider(ABC):
 
     @abstractmethod
     def specs(self) -> list[CommandSpec]: ...
+
+    def accept(self, name: str) -> None:
+        """The user said yes to a command that had changed."""
 
     @abstractmethod
     async def call(self, name: str, args: dict[str, Any]) -> str: ...

@@ -32,7 +32,7 @@ class Gemini(Model):
     ) -> None:
         self.model = model
         self.name = f"Gemini {model}"
-        self.caps = ModelCaps(vision=True, tools=True, paid=True, coordinates="norm1000", points=True, **LARGE)
+        self.caps = ModelCaps(vision=True, tools=True, paid=True, remote=True, coordinates="norm1000", points=True, **LARGE)
         self.base = base_url.rstrip("/")
         self._key = key
         self._client = client or new_client()

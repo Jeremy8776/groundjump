@@ -47,7 +47,7 @@ def test_one_time_codes_are_hidden_only_where_they_are_codes():
 @pytest.mark.parametrize("paid", [True, False])
 async def test_only_an_online_model_gets_holes(paid):
     screen = MockPlatform([button("Copy"), Element(0, "text", "Key " + SECRETS[0])], title="Keys " + SECRETS[1])
-    async with Rig([say({"do": "read", "id": 2}), say({"do": "done"})], platform=screen, caps=ModelCaps(paid=paid)) as rig:
+    async with Rig([say({"do": "read", "id": 2}), say({"do": "done"})], platform=screen, caps=ModelCaps(remote=paid)) as rig:
         screen.read_text = lambda element: SECRETS[0]
         await rig.order("what is this for?")
         assert len(rig.model.requests) == 2

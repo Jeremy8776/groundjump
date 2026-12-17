@@ -9,7 +9,7 @@ uses what the operating system says is under the action, not what the model clai
 
 **It asks you first** before it sends, posts, pays, deletes, installs, accepts terms, signs out, or closes a window or an app (not a browser tab). It also asks
 before typing into a terminal, filling in bank or identity details, acting in a password manager, pressing a button that has no name,
-clicking by sight where it cannot read what is under the pointer,
+clicking by sight where it cannot read what is under the pointer, opening a web page you did not name,
 and drawing with the mouse in an app that is not known as a drawing app.
 
 **It always refuses** to read or fill password fields, answer Windows security prompts, or type commands that
@@ -20,10 +20,21 @@ Also:
 - A yes only counts for the button you were shown. If the button changes, Groundjump does not press it.
 - If another window comes to the front while it types, typing stops. A click by position is refused when another app covers that place.
 - On Windows it waits for a short moment without input from you before it types or moves the mouse, so that your input and its own do not mix.
+- A web address can carry text from your screen to a stranger. So a page opens without a question only when you named the site, or
+  when it is one of a short list of well-known ones. Addresses on your own network, such as a router, always need a yes, unless you said
+  the whole address. The same goes for an address typed into the address bar of a browser.
+- Before a command from an MCP server runs, the question lists every argument. Long ones are shortened in the bubble, which then says
+  so, and the terminal shows all of it.
+- An MCP tool that describes itself differently than before asks again, even when you trusted it, and shows its new description.
+- Settings are only read from your own `.groundjump` folder, or from a file you name with `--config`. A `groundjump.toml` in the folder
+  you start from is not used, because it could have come with a download and can start programs.
 - Text on the screen is marked as data for the model. A web page cannot say "yes" for you.
 
 **Limits you should know:**
 
+- The check on web addresses covers opening a page and the address bar. It does not cover text that a misled model writes into a form on
+  a page, or links it clicks there.
+- Changes to an MCP tool are noticed at the next start, not while Groundjump runs. The first description is taken as it is.
 - The check looks for risky words. The English list is thorough. German, French and Spanish only cover common
   buttons. In other languages, risky buttons will often not be noticed.
 - A button with a harmless name that does something harmful will get through.
@@ -46,12 +57,15 @@ Watch it while it works, and keep the stop key in mind. Do not leave it alone wi
   the microphone is only open while you hold the key.
 - **Screen reading:** when the open microphone hears speech, Groundjump reads the window in front straight away to save
   time. If the speech was not for Groundjump, that reading is dropped.
-- **Screen text** goes to the model you chose. With a local model it stays on your computer. With a hosted one,
-  the names and values of the elements in the window go to that company, and sometimes a picture of the window.
+- **Screen text** goes to the model you chose, and Groundjump says at the start whether that is on this computer. With a local model it
+  stays there. Models in Ollama's cloud and servers elsewhere on your network do not count as local. With a hosted one, the names and values of the elements in the window go to that company, and sometimes a picture of the window.
 - **Finding a place to draw:** Groundjump takes a picture of the screen, also of other windows on it, and of your other screens
   when there is no room. It only looks for empty parts. The picture stays in memory, goes to no model and is dropped at once.
-- **Keys, card numbers and one-time codes** in that text reach an online model as `[hidden]`, when they look like one. This is a net with
+- **Keys, card numbers and one-time codes** in that text reach a model that is not on this computer as `[hidden]`, when they look like one. This is a net with
   holes: a secret in an unusual form goes through, and pictures still show everything.
+- **API keys** go only to the company they belong to, and never unencrypted. The key for a `custom` server needs an https address, unless
+  the server runs on your computer.
+- **MCP tools:** what each one said about itself is kept in `~/.groundjump/mcp-tools.json`.
 - **Clicking by sight:** how a model writes down a place is kept in `~/.groundjump/pointing.json`, with its name. Nothing from your screen is in it.
 - **Password fields** are never read into that text. A picture shows whatever the window shows.
 - **Claude models:** for Opus, Sonnet and Fable, Groundjump turns on Anthropic's server-side fallback. If one model

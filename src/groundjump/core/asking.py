@@ -60,7 +60,7 @@ async def build(
     if names := spoken_names(fastpath.normalise_words(task.goals[-1]), snap.screens, snap.screen):
         notes.append(names)
     screen, history = snap.render(), task.history
-    if caps.paid:  # it leaves this computer
+    if caps.remote is not False:  # it leaves this computer, or nobody knows yet
         order = " ".join(task.goals)
         screen = private.hide(screen, order)
         history, earlier = ([private.hide(line, order) for line in lines] for lines in (history, earlier))

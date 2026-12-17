@@ -32,6 +32,7 @@ class Outcome(Enum):
 class Task:
     trace: Trace
     goals: list[str] = field(default_factory=list)  # orders that need the model, oldest first
+    said: list[str] = field(default_factory=list)  # every word from the user: orders, also simple ones, and answers
     history: list[str] = field(default_factory=list)
     inbox: deque[str] = field(default_factory=deque)  # new orders not looked at yet
     grants: set[str] = field(default_factory=set)
