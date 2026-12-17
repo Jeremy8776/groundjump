@@ -161,7 +161,7 @@ class _Loop:
         assert target is not None
         if target.rect:
             ex.events.highlight(target.rect, f"Press {target.title}")
-        if verdict.level == safety.CONFIRM and verdict.grant not in task.grants:
+        if verdict.level == safety.CONFIRM and not ex.granted(task, verdict):
             answer = await ex._confirm(task, verdict, context.window)
             if answer is None:
                 self.why = "the user said something else"
@@ -174,8 +174,7 @@ class _Loop:
                 self.why, self.failed = "the screen changed while waiting for a yes", True
                 return Outcome.LOOK
             context, target = again, again.target
-            if verdict.grant:
-                task.grants.add(verdict.grant)
+            ex.remember(task, verdict)
         elif ex.careful:
             await asyncio.sleep(ex.pause)
         with task.trace.span("act"):

@@ -8,10 +8,10 @@ verdict stricter. `block` cannot be overridden. `confirm` needs a yes from the u
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
+from . import editing, web
 from . import safety_words as words
-from . import web
 from .actions import Action
 from .elements import Element, Rect, Snapshot, Window, clip
 
@@ -31,6 +31,8 @@ class Verdict:
     reason: str = ""
     detail: str = ""  # all of it, for the terminal, when the reason had to leave something out
     grant: str = ""  # a yes may also cover later actions with the same grant key
+    edit: bool = False  # an ordinary edit, if this is a program for documents. See editing.py
+    lasting: bool = False  # the grant holds until Groundjump ends, not only for this order
 
 
 @dataclass(frozen=True)
@@ -71,6 +73,9 @@ def check(action: Action, ctx: Context) -> Verdict:
     verdict = _by_kind(action, ctx, app)
     if verdict.level == ALLOW and app in words.GUARDED_APPS:
         return Verdict(CONFIRM, "guarded-app", f"act inside {ctx.window.title or app}")
+    if verdict.level == CONFIRM and verdict.edit and (document := editing.document(app, ctx.window, ctx.snapshot)):
+        reason = f'edit "{ctx.window.title}" without asking each time, until you quit (I still ask before I send, share or close)'
+        return replace(verdict, category="edit", reason=reason, grant=f"edit:{document}", lasting=True)
     return verdict
 
 
@@ -109,9 +114,9 @@ def _click(target: Element | None, ctx: Context) -> Verdict:
     if target is None:
         return Verdict(BLOCK, "missing", "the target is gone")
     if not target.title and target.role in _NEEDS_NAME:
-        return Verdict(CONFIRM, "unnamed", f"press an {target.describe()} that does not say what it does")
+        return Verdict(CONFIRM, "unnamed", f"press an {target.describe()} that does not say what it does", edit=True)
     if category := risky(target.title, target.role):
-        return Verdict(CONFIRM, category, f"press {target.describe()}")
+        return Verdict(CONFIRM, category, f"press {target.describe()}", edit=bool(words.PAGE_EDIT.fullmatch(plain(target.title))))
     if _closes_window(target, ctx.window):
         return Verdict(CONFIRM, "close", f'close "{clip(ctx.window.title if ctx.window else "", 60)}"')
     if plain(target.title) in words.GENERIC_YES and (found := _dialog_risk(ctx.snapshot)):
@@ -147,6 +152,7 @@ def _point(action: Action, ctx: Context) -> Verdict:
             "unverified",
             f'click by sight in "{clip(title, 60)}", where I cannot read what is under the pointer',
             grant=f"sight:{ctx.window.id if ctx.window else 0}",
+            edit=True,
         )
     return _click(target, ctx)
 
@@ -168,7 +174,7 @@ def _paint(ctx: Context, app: str) -> Verdict:
     if any(app.startswith(name) for name in words.DRAWING_APPS):
         return Verdict()
     grant = f"paint:{ctx.window.id if ctx.window else 0}"
-    return Verdict(CONFIRM, "unverified", f'draw with the mouse in "{title}"', grant=grant)
+    return Verdict(CONFIRM, "unverified", f'draw with the mouse in "{title}"', grant=grant, edit=True)
 
 
 # ----------------------------------------------------------------- keyboard
@@ -215,7 +221,7 @@ def _key(keys: str, ctx: Context, app: str) -> Verdict:
         return _click(focused, ctx)
     if parts & {"delete", "backspace"} and not (focused and focused.role in _EDITABLE):
         what = f" with {focused.describe()} selected" if focused else ""
-        return Verdict(CONFIRM, "delete", f"press {keys}{what}")
+        return Verdict(CONFIRM, "delete", f"press {keys}{what}", edit=True)
     if len(parts) == 2 and "alt" in parts and "s" in parts:
         return Verdict(CONFIRM, "send", f"press {keys}, which often sends")
     if focused and focused.password and not (single and parts <= _NAVIGATION):
@@ -235,10 +241,16 @@ def _enter(focused: Element | None, ctx: Context, app: str) -> Verdict:
         return Verdict(CONFIRM, "send", "press Enter, which sends a message in this app")
     if _is_run_box(ctx.window):
         return Verdict(CONFIRM, "system", "run this command")
-    for element in ctx.snapshot.elements:
-        if element.enabled and element.role in {"button", "splitbutton"} and (found := risky(element.title, "button")) not in {"", "close"}:
-            return Verdict(CONFIRM, found, f"press Enter, which may press {element.describe()}")
-    return Verdict()
+    found = [
+        (category, element) for element in ctx.snapshot.elements
+        if element.enabled and element.role in {"button", "splitbutton"} and (category := risky(element.title, "button")) not in {"", "close"}
+    ]  # fmt: skip
+    if not found:
+        return Verdict()
+    # A toolbar always shows Share and Delete, and Enter does not press them. A dialog with Send is another matter.
+    edit = all(category == "delete" or words.TOOLBAR.match(plain(element.title)) for category, element in found)
+    category, element = next((pair for pair in found if pair[0] != "delete" and not words.TOOLBAR.match(plain(pair[1].title))), found[0])
+    return Verdict(CONFIRM, category, f"press Enter, which may press {element.describe()}", edit=edit)
 
 
 # ------------------------------------------------------------------ helpers
