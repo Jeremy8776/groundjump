@@ -36,6 +36,11 @@ def test_edits_in_a_document_share_one_question():
     assert verdict(Action("type", text="Sales")).level == ALLOW
 
 
+def test_an_unnamed_button_in_deckcraft_is_an_edit():
+    found = verdict(Action("click", id=1), app="deckcraft", title="DeckCraft", target=Element(1, "custom", "", actions=B))
+    assert found.lasting and found.grant == "edit:deckcraft:5"
+
+
 @pytest.mark.parametrize("name", ["Send", "Share", "Publish", "Delete", "Don't save", "Delete file", "Install", "Pay now", "Close all"])
 def test_what_is_no_edit_still_asks_every_time(name):
     found = verdict(Action("click", id=1), target=Element(1, "button", name, actions=B))

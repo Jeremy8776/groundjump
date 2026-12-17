@@ -30,6 +30,9 @@ SIGN_IN = "Run: claude auth login"
 _KEEP = {"CLAUDE_CONFIG_DIR", "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_GIT_BASH_PATH"}
 _NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 _LONGEST_LINE = 8 * 1024 * 1024
+# Haiku 5.5 thinks before most replies here, and no setting stops it. Measured on 17/12/2026 while making slides, 16 replies
+# each: the first action came after 2.1 instead of 2.5 seconds with this, and at worst after 2.7 instead of 3.5.
+HURRY = "\n\nAnswer at once, without reasoning first. If you must think, at most one short sentence."
 REST_SECONDS = 1.5  # for the end of a reply that nobody reads any more. A new process costs more than that
 
 
@@ -38,7 +41,7 @@ def clean_environment(source: dict[str, str]) -> dict[str, str]:
     money separately. Also without settings left by a Claude session Groundjump was started from."""
     kept = {k: v for k, v in source.items() if k in _KEEP or not k.upper().startswith(("ANTHROPIC", "CLAUDE"))}
     return kept | {
-        "CLAUDE_CODE_DISABLE_THINKING": "1",  # costs time at every step. Haiku 5.5 still thinks before harder orders
+        "CLAUDE_CODE_DISABLE_THINKING": "1",  # costs time at every step. Haiku 5.5 still thinks, see HURRY
         "CLAUDE_CODE_MAX_OUTPUT_TOKENS": str(Request.max_tokens),
         "CLAUDE_CODE_MAX_RETRIES": "3",  # it waits longer each time, and nobody sees that
         "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
@@ -154,7 +157,7 @@ class ClaudeCode(Model):
 
     async def _open(self, system: str) -> asyncio.subprocess.Process:
         instructions = Path(self._folder.name) / "instructions.txt"
-        instructions.write_text(system, encoding="utf-8")
+        instructions.write_text(system + HURRY, encoding="utf-8")
         return await self._start([
             "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
             "--include-partial-messages", "--model", self.model, "--effort", self.effort,

@@ -500,8 +500,12 @@ class Engine:
         return await self._snapshot(task), False
 
     async def _snapshot(self, task: Task) -> Snapshot:
+        started = time.monotonic()
         with task.trace.span("snapshot"):
-            return await self.worker.run(self.platform.snapshot)
+            snap = await self.worker.run(self.platform.snapshot)
+        if time.monotonic() - started > 1:  # only how much there was, never what
+            task.trace.step(f"slow_read:{len(snap.elements)}{'+' if snap.truncated else ''}")
+        return snap
 
 
 def _as_listed(goal: str) -> str:

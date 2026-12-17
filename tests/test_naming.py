@@ -107,7 +107,7 @@ async def test_the_claude_plan_is_only_offered_when_the_user_allowed_it(monkeypa
     monkeypatch.setattr(choice, "get_key", lambda provider: ("", ""))
     monkeypatch.setattr(choice.shutil, "which", lambda name: "claude")
     assert await choice.offers() == []
-    assert [o.spec for o in await choice.offers(subscription=True)] == ["claude:haiku", "claude:sonnet"]
+    assert [o.spec for o in await choice.offers(subscription=True)] == ["claude:haiku", "claude:sonnet", "claude:opus"]
 
 
 def test_the_best_speech_model_that_is_there_is_used():

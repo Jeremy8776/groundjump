@@ -56,7 +56,10 @@ uv run groundjump model claude:haiku
 - Use counts towards the same limits as the rest of your Claude plan.
 - One connection is kept open, and the conversation in it is emptied after each reply. In a few runs with `claude:haiku`,
   an order needing one reply usually took 1.3 to 1.6 seconds. Now and then the service took about 5 seconds to begin.
-  For harder orders Haiku thinks first, which adds about 0.5 to 1.5 seconds to a reply. No setting was found that turns this off.
+- **"Waiting for Claude haiku"** is mostly Haiku thinking, at every step of a longer order. No setting was found that turns this off, so
+  Groundjump asks it to keep that short. `claude:opus` thinks less. Measured on 17/12/2026 with two steps of making slides, 16 replies
+  each, before that request was added: the first action came after 2.5 seconds with Haiku and 1.1 with Opus. With it, 2.1 with Haiku.
+  Opus uses up more of your plan's limits.
 - Claude can only write text here. It gets no tools and none of your Claude Code settings, memory or servers.
 - If Claude Code is signed in with an API key instead, Groundjump refuses, because that is billed separately. `claude auth
   login` changes the sign-in for Claude Code everywhere on your computer, and `claude auth login --console` changes it back.

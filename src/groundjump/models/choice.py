@@ -32,8 +32,9 @@ async def offers(*, subscription: bool = False) -> list[Offer]:
     ]
     if subscription and shutil.which("claude"):
         found += [
-            Offer("claude:haiku", "your Claude subscription, fastest"),
-            Offer("claude:sonnet", "your Claude subscription, slower and more able"),
+            Offer("claude:haiku", "your Claude subscription, uses the least of it"),
+            Offer("claude:sonnet", "your Claude subscription, more able"),
+            Offer("claude:opus", "your Claude subscription, waits least between steps, uses the most of it"),
         ]
     for provider, spec in (
         ("anthropic", "anthropic:claude-haiku-5-5"), ("openai", "openai:gpt-6-luna"), ("gemini", "gemini:gemini-3.5-flash-lite"),
