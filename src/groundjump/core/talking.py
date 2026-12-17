@@ -27,6 +27,7 @@ from .ahead import early_plan, first_step
 from .elements import Snapshot
 from .latency import Trace
 from .live import Live
+from .settle import Stale
 from .task import Outcome, Task
 
 if TYPE_CHECKING:
@@ -166,7 +167,8 @@ class Talking:
             with contextlib.suppress(TimeoutError):
                 await asyncio.wait_for(task.redirected.wait(), REST_SECONDS)
             self.live.leave()
-            snap = self.live.snap
+            if self.live.snap.signature() != snap.signature():  # the look may be from the middle of a change
+                snap = (await self.settler.after(task, Stale(self.live.snap, 0.0), speculate=False)).snap
         task.talking = False
         if task.rest:
             task.inbox.appendleft(task.rest)
