@@ -8,7 +8,7 @@ Every action passes a check just before it runs. The check is plain code. It doe
 uses what the operating system says is under the action, not what the model claims.
 
 **It asks you first** before it sends, posts, pays, deletes, installs, accepts terms, signs out, or closes a window or an app (not a browser tab). It also asks
-before typing into a terminal, filling in bank or identity details, acting in a password manager, pressing a button that has no name,
+before typing into a terminal or another place that runs commands, opening a program, changing a security setting, filling in bank or identity details, acting in a password manager, pressing a button that has no name,
 clicking by sight where it cannot read what is under the pointer, opening a web page you did not name,
 and drawing with the mouse in an app that is not known as a drawing app.
 
@@ -21,6 +21,13 @@ Also:
   the pages of Google Slides, Docs and Sheets, Canva and Office on the web, it asks once whether it may edit. Your yes covers typing,
   Enter, deleting on the page and clicks it cannot read. It holds until you quit: in a browser for that one document, elsewhere for
   that program. It still asks every time before it sends, shares, pays, installs, deletes a file or closes something.
+- **Commands:** the address bar of Explorer, the Run box and the Start menu run commands too, so what goes there needs a yes, and one
+  covers writing it and the Enter after it. The name of an app in the Start menu needs none. In code editors such as VS Code it asks
+  before typing into the terminal, and wherever the editor does not say which part has the keyboard.
+- **Files:** opening a program, script, installer or shortcut from a file manager needs a yes, and so does opening a download in a browser.
+  Explorer hides file endings, and only its Details view says what a file is. In the other views it asks about every file
+  or folder that you did not name yourself.
+- **Security settings:** switches such as real-time protection, the firewall or remote desktop need a yes, on or off.
 - Otherwise a yes only counts for the button you were shown. If the button changes, Groundjump does not press it.
 - If another window comes to the front while it types, typing stops. A click by position is refused when another app covers that place.
 - On Windows it waits for a short moment without input from you before it types or moves the mouse, so that your input and its own do not mix.
@@ -38,6 +45,9 @@ Also:
 
 - The check on web addresses covers opening a page and the address bar. It does not cover text that a misled model writes into a form on
   a page, or links it clicks there.
+- Code typed into the developer tools of a browser is not recognised as a command.
+- A security setting is recognised by its name. In the Windows Security app, every switch counts. Commands in the Run box and in Explorer
+  are recognised in common European languages only.
 - Changes to an MCP tool are noticed at the next start, not while Groundjump runs. The first description is taken as it is.
 - The check looks for risky words. The English list is thorough. German, French and Spanish only cover common
   buttons. In other languages, risky buttons will often not be noticed.
