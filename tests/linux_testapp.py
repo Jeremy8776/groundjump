@@ -9,10 +9,15 @@ on top without ever taking the focus, and counts clicks, for the test that the m
 
 from __future__ import annotations
 
+import faulthandler
 import json
 import os
 import random
 import sys
+
+# Before GTK is loaded, because that can be the slow part: a start that hangs says in the log where it is.
+# It must come before START_SECONDS in test_linux.py is over.
+faulthandler.dump_traceback_later(25)
 
 import gi
 
@@ -182,7 +187,13 @@ def main() -> None:
         window = mail_window(record)
     window.connect("destroy", Gtk.main_quit)
     window.show_all()
-    GLib.idle_add(lambda: record.set(ready=True) and False)
+
+    def ready() -> bool:
+        faulthandler.cancel_dump_traceback_later()
+        record.set(ready=True)
+        return False
+
+    GLib.idle_add(ready)
     Gtk.main()
 
 

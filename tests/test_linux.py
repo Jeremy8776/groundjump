@@ -35,6 +35,7 @@ pytestmark = pytest.mark.linuxdesktop
 GO = CancelToken()
 APP = Path(__file__).with_name("linux_testapp.py")
 XVFB = os.environ.get("GROUNDJUMP_XVFB") == "1"
+START_SECONDS = 30.0  # to load GTK on a cold CI machine. What the window does after that gets 5 s
 
 
 def _logs() -> str:
@@ -51,7 +52,7 @@ class GtkWindow:
         with self.log.open("wb") as log:
             self.process = subprocess.Popen([sys.executable, str(APP), str(self.path), *extra], stdout=log, stderr=log)
         GtkWindow.made.append(self)
-        self.wait_for(lambda s: s["ready"])
+        self.wait_for(lambda s: s["ready"], START_SECONDS)
         time.sleep(0.3)  # the window manager still has to show it
 
     def state(self) -> dict:
