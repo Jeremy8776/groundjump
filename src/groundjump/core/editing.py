@@ -33,7 +33,7 @@ def document(app: str, window: Window | None, snapshot: Snapshot) -> str:
     if app not in words.BROWSERS:
         return ""
     for e in snapshot.elements:
-        if e.role in {"edit", "combobox"} and words.ADDRESS_BAR.search(" ".join(re.sub(r"\W+", " ", e.name).casefold().split())):
+        if e.role in {"edit", "combobox"} and words.ADDRESS_BAR.search(words.plain(e.name)):
             parts = urlsplit(web.typed(e.value))
             page = f"{(parts.hostname or '').casefold()}{parts.path}"
             return f"{app}:{'/'.join(page.split('/')[:4])}" if _PAGES.match(page) else ""

@@ -1,12 +1,17 @@
 """Word lists for the safety check. Data only, so it can be reviewed and extended on its own.
 
-All patterns run against casefolded text with punctuation removed. English is the list that
+All patterns run against `plain` text, unless they say otherwise. English is the list that
 has been thought through. The other languages cover the most common buttons only.
 """
 
 from __future__ import annotations
 
 import re
+
+
+def plain(text: str) -> str:
+    """Small letters and single spaces, without punctuation."""
+    return " ".join(re.sub(r"[^\w\s]", " ", text.casefold().replace("'", "").replace("’", "")).split())
 
 
 def _words(*items: str) -> re.Pattern[str]:
@@ -35,7 +40,8 @@ RISKY: dict[str, re.Pattern[str]] = {
     "commit": _words(
         "accept", "agree", "i agree", "allow", "authorise", "authorize", "grant", "approve", "sign", "install",
         "run anyway", "merge", "deploy", "release", "log out", "sign out", "shut down", "shutdown", "restart", "reboot",
-        "turn off", "disable", "zustimmen", "akzeptieren", "accepter", "aceptar",
+        "turn off", "disable", "run as administrator", "run as admin", "run as different user", "run with powershell",
+        "als administrator ausführen", "exécuter en tant quadministrateur", "ejecutar como administrador", "zustimmen", "akzeptieren", "accepter", "aceptar",
     ),
     "close": _words("quit", "exit", "close all", "close window", "close program", "close app", "beenden", "quitter", "salir"),
 }  # fmt: skip
@@ -53,9 +59,18 @@ GENERIC_YES = frozenset({"ok", "yes", "confirm", "continue", "proceed", "done", 
 BROWSERS = frozenset({"chrome", "msedge", "firefox", "brave", "opera", "vivaldi", "arc", "zen", "google chrome", "safari",
     "chromium", "google-chrome", "microsoft edge", "microsoft-edge", "brave browser", "brave-browser", "firefox-esr", "librewolf"})
 
-SEARCH_FIELD = _words("search", "find", "filter", "address", "address bar", "url", "location", "go to")
+# Enter in these looks something up. Not a bare "address", which is also where a parcel goes.
+SEARCH_FIELD = _words(
+    "search", "find", "filter", "address bar", "go to", "suchen", "suche", "suchleiste", "rechercher", "recherche", "buscar", "búsqueda",
+)  # fmt: skip
 
-ADDRESS_BAR = _words("address", "url", "location", "smart search field")  # of a browser
+# Of a browser: "Address and search bar", "Search with Google or enter address", and the same in other languages.
+# A bare "address" counts only as the whole name, so not "Email address" and "Delivery address" on a page.
+ADDRESS_BAR = re.compile(
+    r"^(?:address|url|location)$|\baddress (?:and search )?(?:bar|field)\b|\bsearch\b.*\bor enter (?:an |web )*address\b"
+    r"|\bsmart search field\b|\badress und suchleiste\b|\badresse eingeben\b|\bbarre dadresse\b|\bsaisir une adresse\b"
+    r"|\bbarra de direcciones\b|\bintroducir (?:la |una )?dirección\b"
+)
 
 SECRET_FIELD = _words(
     "password", "passcode", "passphrase", "pin", "pin code", "secret key", "private key", "recovery phrase",
@@ -70,7 +85,56 @@ PERSONAL_FIELD = _words(
 TERMINALS = frozenset({
     "cmd", "powershell", "pwsh", "windowsterminal", "openconsole", "conhost", "wezterm-gui", "alacritty", "mintty",
     "wsl", "putty", "terminal", "iterm2", "kitty", "ghostty", "gnome-terminal-server", "konsole", "xterm", "warp",
+    "powershell_ise", "wt", "tabby", "hyper", "conemu", "conemu64", "cmder", "wezterm", "tilix", "terminator", "ptyxis", "kgx",
+    "xfce4-terminal", "foot", "rio",
 })  # fmt: skip
+# They have a terminal inside. Only the name of what has the keyboard tells it from the text being edited.
+CODE_EDITORS = frozenset({
+    "code", "visual studio code", "code - insiders", "codium", "vscodium", "cursor", "windsurf", "zed", "devenv", "idea64", "idea",
+    "pycharm64", "pycharm", "webstorm64", "webstorm", "rider64", "rider", "studio64", "android studio", "intellij idea",
+})  # fmt: skip
+TERMINAL_PANE = re.compile(r"terminal(?: \d+\b| input\b|$)")  # "Terminal 1, powershell", not the file "terminal.py"
+# What finds apps by name. What is typed there can also be a whole command.
+LAUNCHERS = frozenset({
+    "searchhost", "searchapp", "searchui", "startmenuexperiencehost", "powertoys.powerlauncher", "microsoft.cmdpal.ui", "flow.launcher",
+    "spotlight", "raycast", "alfred", "krunner", "rofi", "ulauncher", "albert",
+})  # fmt: skip
+RUN_BOX = frozenset({
+    "run", "ausführen", "exécuter", "ejecutar", "esegui", "uitvoeren", "executar", "uruchamianie", "kör", "kør", "kjør", "выполнить",
+})  # fmt: skip
+FOLDER_BAR = re.compile(r"address(?: bar)?|adresse|adressleiste|barre dadresse|dirección|barra de direcciones")  # of Explorer
+
+FILE_MANAGERS = frozenset({"explorer", "finder", "nautilus", "org.gnome.nautilus", "nemo", "thunar", "dolphin", "caja", "pcmanfm"})
+PROGRAM_ENDINGS = frozenset({
+    "exe", "msi", "msix", "msixbundle", "appx", "appxbundle", "appinstaller", "bat", "cmd", "com", "ps1", "vbs", "vbe", "js", "jse",
+    "wsf", "wsh", "hta", "scr", "pif", "cpl", "msc", "reg", "lnk", "url", "jar", "py", "pyw", "app", "dmg", "pkg", "command", "sh", "run",
+    "deb", "rpm", "appimage", "desktop", "iso", "img",
+})  # fmt: skip
+# In a browser, against small letters only. Not "app.py" or "main.js", which are pages on a site for code.
+PROGRAM_NAME = re.compile(
+    r"[\w)\]-]\.(?:exe|msi|msixbundle|msix|appxbundle|appx|appinstaller|bat|cmd|ps1|vbs|hta|scr|dmg|pkg|deb|rpm|appimage)(?![\w/.-])"
+)
+DOWNLOADED = re.compile(
+    r"open file|keep|keep anyway|download anyway|always open files of this type|datei öffnen|ouvrir(?: le)? fichier|abrir archivo"
+)
+TYPE_COLUMN = frozenset({"type", "typ", "tipo"})  # of Explorer
+PROGRAM_TYPE = _words(
+    "application", "windows installer package", "batch file", "command script", "powershell script", "script file",
+    "registration entries", "screen saver", "jar file", "python file", "disc image file", "msix", "appx", "control panel item",
+    "anwendung", "stapelverarbeitungsdatei", "batchdatei", "aplicación",
+)  # fmt: skip
+SHORTCUT_TYPE = _words("shortcut", "verknüpfung", "raccourci", "acceso directo")
+
+# Switches that protect the computer, or that let others in.
+PROTECTION = _words(
+    "real time protection", "cloud delivered protection", "tamper protection", "dev drive protection", "automatic sample submission",
+    "firewall", "defender", "smartscreen", "reputation based protection", "check apps and files", "potentially unwanted app blocking",
+    "phishing protection", "controlled folder access", "ransomware protection", "core isolation", "memory integrity", "stack protection",
+    "vulnerable driver blocklist", "local security authority protection", "smart app control", "device encryption", "bitlocker", "filevault",
+    "gatekeeper", "user account control", "safe browsing", "enhanced protection", "standard protection", "no protection", "remote desktop",
+    "remote login", "developer mode", "echtzeitschutz", "manipulationsschutz", "protection en temps réel", "protección en tiempo real",
+)  # fmt: skip
+SECURITY_APPS = frozenset({"sechealthui"})  # every switch in these counts
 MESSENGERS = frozenset({
     "slack", "teams", "ms-teams", "discord", "whatsapp", "telegram", "signal", "messenger", "skype", "messages",
     "element", "zoom",

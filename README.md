@@ -124,7 +124,7 @@ itself, even when a key is set.
 
 | | |
 |---|---|
-| **Asks you first** | Before it sends, posts, pays, deletes, installs, accepts terms, signs out, or closes a window or an app. Also before it opens a web page you did not name, types into a terminal, or fills in bank or identity details |
+| **Asks you first** | Before it sends, posts, pays, deletes, installs, accepts terms, signs out, or closes a window or an app. Also before it opens a web page you did not name, types a command, opens a program, changes a security setting, or fills in bank or identity details |
 | **Always refuses** | To read or fill password fields, answer Windows security prompts, or type commands that would wipe a disk |
 | **Can miss** | Risky buttons with a harmless name, and many in languages other than English. Hostile text on a web page may still mislead a model into harmless-looking steps |
 

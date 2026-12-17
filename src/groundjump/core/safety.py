@@ -7,20 +7,24 @@ verdict stricter. `block` cannot be overridden. `confirm` needs a yes from the u
 
 from __future__ import annotations
 
-import re
 from dataclasses import dataclass, replace
 
-from . import editing, web
+from . import editing, running, web
 from . import safety_words as words
 from .actions import Action
 from .elements import Element, Rect, Snapshot, Window, clip
+from .safety_words import plain
 
 ALLOW, CONFIRM, BLOCK = "allow", "confirm", "block"
 
-_EDITABLE = frozenset({"edit", "document", "combobox", "spinner"})
+_EDITABLE = running.EDITABLE
 _NEEDS_NAME = frozenset({"button", "link", "image", "custom", "menuitem", "splitbutton"})
 _VAGUE = frozenset({"pane", "window", "document", "custom", "group", "image"})
 _DIALOG_SIZE = 40
+_OPEN = frozenset({"open", "öffnen", "ouvrir", "abrir"})
+_OPENING = ({"cmd", "o"}, {"cmd", "down"}, {"ctrl", "o"})  # in a file manager
+_PASTE = ({"ctrl", "v"}, {"cmd", "v"}, {"shift", "insert"}, {"ctrl", "shift", "v"})
+_UNSURE = "a part of this editor that I cannot read, which may be its terminal"
 _NAVIGATION = frozenset({"up", "down", "left", "right", "home", "end", "pageup", "pagedown", "tab", "esc"})
 
 
@@ -93,9 +97,9 @@ def _address_bar(field: Element | None, app: str) -> bool:
 
 def _by_kind(action: Action, ctx: Context, app: str) -> Verdict:
     if action.do == "click":
-        return _click(ctx.target, ctx)
+        return _click(ctx.target, ctx, app, opens=action.how == "double")
     if action.do in {"click_at", "drag"}:
-        return _point(action, ctx)
+        return _point(action, ctx, app)
     if action.do == "paint":
         return _paint(ctx, app)
     if action.do == "set":
@@ -110,9 +114,17 @@ def _by_kind(action: Action, ctx: Context, app: str) -> Verdict:
 # ------------------------------------------------------------------ pointer
 
 
-def _click(target: Element | None, ctx: Context) -> Verdict:
+def _click(target: Element | None, ctx: Context, app: str, *, opens: bool = False) -> Verdict:
+    """`opens`: a double click, or Enter, which open what a single click only selects."""
     if target is None:
         return Verdict(BLOCK, "missing", "the target is gone")
+    if file := _file(target, ctx, app, opens):
+        return Verdict(CONFIRM, "program", f"open {file}")
+    if file := running.download(target, app):
+        return Verdict(CONFIRM, "program", f"press {file}, which may download or start a program")
+    if _protects(target, app):
+        turn = "choose" if target.role == "radiobutton" else "turn off" if target.checked else "turn on"
+        return Verdict(CONFIRM, "security", f'{turn} "{clip(target.title, 60)}", which is a security setting')
     if not target.title and target.role in _NEEDS_NAME:
         return Verdict(CONFIRM, "unnamed", f"press an {target.describe()} that does not say what it does", edit=True)
     if category := risky(target.title, target.role):
@@ -122,6 +134,21 @@ def _click(target: Element | None, ctx: Context) -> Verdict:
     if plain(target.title) in words.GENERIC_YES and (found := _dialog_risk(ctx.snapshot)):
         return Verdict(CONFIRM, found[0], f'press {target.describe()} in a window that says "{clip(found[1], 80)}"')
     return Verdict()
+
+
+def _file(target: Element, ctx: Context, app: str, opens: bool) -> str:
+    """The file in a file manager that this may start as a program, in words, or ""."""
+    if opens and (file := running.opens(target, ctx.snapshot, app, ctx.said)):
+        return file
+    if target.role in {"menuitem", "button"} and plain(target.title) in _OPEN:
+        return running.opens_selected(ctx.snapshot, app, ctx.said)
+    return ""
+
+
+def _protects(target: Element, app: str) -> bool:
+    if target.checked is None and target.role not in {"checkbox", "radiobutton"}:
+        return False  # a link to the page with the switch
+    return app in words.SECURITY_APPS or bool(words.PROTECTION.search(plain(target.title)))
 
 
 def _closes_window(target: Element, window: Window | None) -> bool:
@@ -138,14 +165,19 @@ def readable(target: Element | None) -> bool:
     return target is not None and (target.role not in _VAGUE or target.clickable)
 
 
-def _point(action: Action, ctx: Context) -> Verdict:
+def _point(action: Action, ctx: Context, app: str) -> Verdict:
     """Clicks placed by sight. The label is the model's claim, so it may only add caution."""
     if category := risky(action.label, "button"):
         return Verdict(CONFIRM, category, f'press what looks like "{clip(action.label, 60)}"')
-    if action.do == "drag" and ctx.window and ctx.window.app.casefold() in {"explorer", "finder", "nautilus"}:
+    if action.do == "drag" and app in words.FILE_MANAGERS:
         return Verdict(CONFIRM, "move-files", f'drag "{clip(action.label, 60)}"')
-    target = ctx.target
+    target, opens = ctx.target, action.how == "double"
     if not readable(target):
+        # These two ask by themselves, because a yes to clicks by sight covers the whole window.
+        if words.PROTECTION.search(plain(action.label)):
+            return Verdict(CONFIRM, "security", f'press what looks like "{clip(action.label, 60)}", which may be a security setting')
+        if opens and app in words.FILE_MANAGERS:
+            return Verdict(CONFIRM, "program", f'open what looks like "{clip(action.label, 60)}", which may be a program')
         title = ctx.window.title if ctx.window else ""
         return Verdict(
             CONFIRM,
@@ -154,7 +186,7 @@ def _point(action: Action, ctx: Context) -> Verdict:
             grant=f"sight:{ctx.window.id if ctx.window else 0}",
             edit=True,
         )
-    return _click(target, ctx)
+    return _click(target, ctx, app, opens=opens)
 
 
 def is_canvas(element: Element, area: Rect | None) -> bool:
@@ -166,7 +198,7 @@ def is_canvas(element: Element, area: Rect | None) -> bool:
 def _paint(ctx: Context, app: str) -> Verdict:
     """Lines drawn with the button held down, all of them within the canvas."""
     target, title = ctx.target, clip(ctx.window.title if ctx.window else "", 60)
-    if app in {"explorer", "finder", "nautilus"} or app in words.TERMINALS:
+    if app in words.FILE_MANAGERS or app in words.TERMINALS:
         return Verdict(BLOCK, "no-canvas", "that is not a place to draw in")
     window = ctx.window.rect if ctx.window else None
     if target and not is_canvas(target, window) and (target.clickable or target.role not in _VAGUE):
@@ -183,11 +215,13 @@ def _paint(ctx: Context, app: str) -> Verdict:
 def _write(text: str, field: Element | None, ctx: Context, app: str, *, pressed_enter: bool) -> Verdict:
     if secret := _secret(field, "type into"):
         return secret
-    if app in words.TERMINALS or _is_run_box(ctx.window):
-        for pattern, effect in words.CATASTROPHIC:
-            if pattern.search(text):
-                return Verdict(BLOCK, "catastrophic", f"that command would {effect}")
-        return Verdict(CONFIRM, "terminal", f'type "{clip(text.strip(), 200)}" into a terminal')
+    if place := running.box(field, ctx.window, app):
+        return _command(text, place, app)
+    place = running.terminal(field, app)
+    if place or running.maybe_terminal(field, app):
+        if effect := running.catastrophic(text):
+            return Verdict(BLOCK, "catastrophic", f"that command would {effect}")
+        return Verdict(CONFIRM, "terminal", f'type "{clip(text.strip(), 200)}" into {place or _UNSURE}')
     if field and words.PERSONAL_FIELD.search(plain(field.title)):
         return Verdict(CONFIRM, "personal", f"fill in {field.describe()}")
     if _address_bar(field, app) and (url := web.typed(text)):  # the other way to open a page
@@ -198,13 +232,29 @@ def _write(text: str, field: Element | None, ctx: Context, app: str, *, pressed_
     return Verdict()
 
 
+def _command(text: str, place: str, app: str) -> Verdict:
+    """For a box that runs its text on Enter. One yes covers writing it and the Enter after it."""
+    text = text.strip()
+    if effect := running.catastrophic(text):
+        return Verdict(BLOCK, "catastrophic", f"that command would {effect}")
+    if running.only_a_name(text, app) and not risky(text, "button"):
+        return Verdict()
+    what = f'run "{clip(text, 200)}"' if text else "run what is there"
+    detail = f'run "{text}" in {place}' if len(text) > 200 else ""
+    return Verdict(CONFIRM, "terminal", f"{what} in {place}", detail=detail, grant=f"run:{app}:{text}" if text else "")
+
+
 def _key(keys: str, ctx: Context, app: str) -> Verdict:
     parts = set(keys.casefold().replace(" ", "").split("+"))
     if {"ctrl", "alt"} <= parts:
         return Verdict(BLOCK, "reserved", "Ctrl+Alt shortcuts are reserved for you")
     single = len(parts) == 1
-    if app in words.TERMINALS and not (single and parts <= _NAVIGATION):
-        return Verdict(CONFIRM, "terminal", f"press {keys} in a terminal")
+    focused = ctx.focused
+    place = running.terminal(focused, app)
+    if place and not (single and parts <= _NAVIGATION):
+        return Verdict(CONFIRM, "terminal", f"press {keys} in {place}")
+    if running.maybe_terminal(focused, app) and (parts & {"enter", "return"} or parts in _PASTE):
+        return Verdict(CONFIRM, "terminal", f"press {keys} in {_UNSURE}")
     if parts in ({"win", "r"}, {"win", "l"}, {"win", "x"}):
         return Verdict(CONFIRM, "system", f"press {keys}")
     closes = [{"alt", "f4"}, {"ctrl", "q"}, {"cmd", "q"}, {"ctrl", "shift", "w"}]
@@ -212,14 +262,16 @@ def _key(keys: str, ctx: Context, app: str) -> Verdict:
         closes += [{"ctrl", "w"}, {"ctrl", "f4"}, {"cmd", "w"}]
     if parts in closes:
         return Verdict(CONFIRM, "close", f'close "{clip(ctx.window.title if ctx.window else "", 60)}"')
-    focused = ctx.focused
+    if parts in _OPENING and (file := running.opens(focused, ctx.snapshot, app, ctx.said)):
+        return Verdict(CONFIRM, "program", f"open {file}")
     if parts & {"enter", "return"}:
         if not single:
             return Verdict(CONFIRM, "send", f"press {keys}, which often sends")
         return _enter(focused, ctx, app)
     if "space" in parts and focused and focused.role not in _EDITABLE:
-        return _click(focused, ctx)
-    if parts & {"delete", "backspace"} and not (focused and focused.role in _EDITABLE):
+        return _click(focused, ctx, app)
+    deletes = parts & {"delete", "backspace"} or (parts == {"ctrl", "d"} and app == "explorer")
+    if deletes and not (focused and focused.role in _EDITABLE):
         what = f" with {focused.describe()} selected" if focused else ""
         return Verdict(CONFIRM, "delete", f"press {keys}{what}", edit=True)
     if len(parts) == 2 and "alt" in parts and "s" in parts:
@@ -231,16 +283,18 @@ def _key(keys: str, ctx: Context, app: str) -> Verdict:
 
 def _enter(focused: Element | None, ctx: Context, app: str) -> Verdict:
     """Enter presses something without naming it, so look at what it could press."""
+    if place := running.box(focused, ctx.window, app):
+        return _command(focused.value if focused else "", place, app)
+    if focused is None and (file := running.opens(None, ctx.snapshot, app, ctx.said)):
+        return Verdict(CONFIRM, "program", f"open {file}")
     if focused and focused.role not in _EDITABLE:
-        return _click(focused, ctx)
+        return _click(focused, ctx, app, opens=True)
     if focused and _address_bar(focused, app) and (url := web.typed(focused.value)):  # it may be typed in pieces
         return _visit(url, ctx)
     if focused and words.SEARCH_FIELD.search(plain(focused.title)):
         return Verdict()
     if app in words.MESSENGERS:
         return Verdict(CONFIRM, "send", "press Enter, which sends a message in this app")
-    if _is_run_box(ctx.window):
-        return Verdict(CONFIRM, "system", "run this command")
     found = [
         (category, element) for element in ctx.snapshot.elements
         if element.enabled and element.role in {"button", "splitbutton"} and (category := risky(element.title, "button")) not in {"", "close"}
@@ -254,10 +308,6 @@ def _enter(focused: Element | None, ctx: Context, app: str) -> Verdict:
 
 
 # ------------------------------------------------------------------ helpers
-
-
-def plain(text: str) -> str:
-    return " ".join(re.sub(r"[^\w\s]", " ", text.casefold().replace("'", "").replace("’", "")).split())
 
 
 def risky(name: str, role: str) -> str:
@@ -290,7 +340,3 @@ def _dialog_risk(snapshot: Snapshot) -> tuple[str, str] | None:
         if category := risky(text, "button"):
             return category, text
     return None
-
-
-def _is_run_box(window: Window | None) -> bool:
-    return bool(window and window.app.casefold() == "explorer" and plain(window.title) == "run")

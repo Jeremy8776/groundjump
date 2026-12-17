@@ -52,6 +52,9 @@ On macOS, allow your terminal under Privacy & Security, in both Accessibility an
 
 ## Known weak points
 
+- The questions before opening a file and before a command in the address bar were checked against a real Explorer window on Windows 11, in
+  English and in the Details view. Those for the Start menu, the terminal in code editors, browser downloads and security switches were only tested
+  with simulated windows.
 - The question before an address you did not name is tested automatically, but not yet in the address bar of a real browser. That a model
   runs in Ollama's cloud is recognised from Ollama's documentation and source, and was only tested against a simulated server.
 - Two blank windows, "tk" and "TtkMonitorWindow", were once seen on the desktop. They belong to Tk and should stay hidden. Windows is now told
