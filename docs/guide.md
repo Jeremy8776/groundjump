@@ -14,7 +14,8 @@
 - **A green pointer** leaves the bubble, glides to each button or field Groundjump works on, and a ring shows each click. It is only a
   drawing: clicks go through it, and the work never waits for it. Afterwards it goes back into the bubble.
 - **While the model takes its time,** the bubble says what it is waiting for and how long: `Waiting for ...`, `Writing the next step` or
-  `Planning the next line to draw`. A line is only drawn once it is complete.
+  `Planning the next line to draw`. A line is only drawn once it is complete. Before its first answer a local model often has to be loaded,
+  and then it says `Loading ...`.
 - **Your own mouse stays yours.** You can go on using it while Groundjump works. Most steps do not touch it. Some apps only
   react to a real click or wheel turn. Then Groundjump borrows your mouse for about a twentieth of a second, longer for
   scrolling and dragging, and puts it back. Typing key by key still needs its window in front.
@@ -36,6 +37,10 @@
   app in front, Groundjump asks once and remembers the answer until you quit. Without one in front, it draws on the screen.
 - **Optional: stop by moving the mouse.** With `mouse_stops = true` in the settings, moving your mouse stops the running
   task. Small knocks do not count, and neither does moving it while Groundjump waits for your yes or your answer.
+
+**It notices what changes.** While you speak and while the model thinks, Groundjump keeps watching the window in front. If a dialog opens
+meanwhile, or buttons appear or go, it drops the answer about the old screen and asks the model again, telling it what is new. A clock or
+another text that changes does not interrupt it. On a screen that never holds still, it stops doing this after a few times.
 
 ## Several screens
 
@@ -92,6 +97,12 @@ After a stop, "continue" or "carry on" goes on with the same order.
 down", runs at once. After half a sentence, such as "put this on the" or "could you", it waits up to 2.5 seconds longer and shows what it
 has heard. A single word that is no order waits as long, because it is often the misheard start of one: "draw a" can arrive as "Jewelry".
 Other requests get 0.4 seconds more. "No, open Notepad" after half a sentence starts over. When you go on, it recognises the whole sentence again as one.
+
+**It can start before you finish.** In "open Notepad and then write a poem", Notepad opens while you are still speaking. Only the first step
+does this, and only when it opens an app, switches to a window or scrolls, and when your next words show that the step is complete, such
+as "and then" or "and press". Everything else waits until you have finished. "Open Notepad, no, ..." does not start early. If you correct
+yourself after the step has run, Groundjump carries on from your whole sentence, but it does not close what it opened. "Stop" or the
+stop key also drops the rest of the sentence. With `pace = "careful"` nothing starts early.
 
 Press **F9** to turn the microphone off and on. The bubble tells you which it is.
 

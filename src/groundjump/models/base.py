@@ -73,6 +73,10 @@ class Model(ABC):
     async def prepare(self) -> None:
         """Optional: detect capabilities and load the model so the first order is not slow."""
 
+    async def loaded(self) -> bool | None:
+        """Optional: is the model in memory, so that it can answer at once? None: not known. Must be quick and free."""
+        return None
+
     async def expect(self, system: str) -> None:
         """Optional: these instructions come with the next request, so get ready. Costs nothing."""
 

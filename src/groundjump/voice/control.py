@@ -49,6 +49,7 @@ class VoiceControl:
         self.on = False  # open mode: is it listening now?
         self._spoken = False  # did the running task come from speech?
         self._watching: asyncio.Task[None] | None = None
+        self._begun = False  # a step of the sentence that is being said has been started
         self._last, self._last_at = "", 0.0  # the order that was spoken last, and when
         self.listener = Listener(
             transcriber,
@@ -65,6 +66,9 @@ class VoiceControl:
             patience=self._patience,
             starts_over=self._starts_over,
             on_waiting=lambda order: soon(self._waiting, order),
+            begins=self._begins,
+            ready=lambda: not engine.busy and not engine.config.careful,
+            on_nothing=lambda: soon(self._nothing),
         )
         events.sinks.append(self._follow)
 
@@ -235,10 +239,31 @@ class VoiceControl:
         """Only shown on screen for a moment, so the user can see why nothing happened."""
         self.events.emit("ignored", text=f'Not for me: "{text[:80]}". Say "{self.attention.name}" first.')
 
+    def _begins(self, order: str) -> bool:
+        """Voice thread. The words so far of a sentence that is still going on: start its first step if that is safe."""
+        step = self.engine.could_begin(order)
+        if step:
+            self._soon(self._begin, step)
+        return bool(step)
+
+    def _begin(self, step: str) -> None:
+        self._begun = self.engine.begin(step)
+        if self._begun:
+            self._spoken = True
+            self._waiting(step)
+
+    def _nothing(self) -> None:
+        if self._begun:
+            self._begun = False
+            self.engine.nothing_more()
+
     def _heard(self, text: str, recognition_ms: float) -> None:
         self._spoken = True
+        begun, self._begun = self._begun, False
         self.events.emit("heard", text=text)
         if only_an_opening(text) and self.engine.waiting_for != "question":
+            if begun:
+                self.engine.nothing_more()
             self._say("Yes?")
             return
         now = time.monotonic()
@@ -247,7 +272,7 @@ class VoiceControl:
         self._last, self._last_at = text, now
         trace = Trace()
         trace.add("speech_recognition", recognition_ms)
-        self.engine.submit(text, trace=trace)
+        self.engine.submit(text, trace=trace, begun=begun)
 
     def _follow(self, event: dict[str, Any]) -> None:
         """A spoken task asked something or ended, so the user may go on without the name."""

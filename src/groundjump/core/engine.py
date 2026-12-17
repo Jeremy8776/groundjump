@@ -20,6 +20,7 @@ from ..models.base import Model, ModelError, ReplyCut, Request
 from ..platform.base import Platform, PlatformError
 from . import fastpath, modes, reading
 from .actions import PASSIVE, Action, ActionError
+from .ahead import rest_of
 from .answers import ALWAYS, reply
 from .asking import build, wants_picture
 from .elements import Snapshot, clip
@@ -27,17 +28,19 @@ from .events import Events
 from .executor import Executor
 from .eyes import Eyes
 from .latency import Trace, TraceLog, whereabouts
+from .live import Changed, Live
 from .prompt import system_prompt
-from .reply import END, Cut, Reply
-from .settle import Look, Settler, Stale
+from .reply import END, FIRST_LOAD, RELOAD, Cut, Reply
+from .settle import MAX_RESTARTS, Look, Settler, Stale
 from .shown import Shown
 from .surface import surface
+from .talking import Talking
 from .task import Outcome, Task
 from .worker import Worker
 
 log = logging.getLogger("groundjump")
 IDLE_TURNS = 3  # in a row. Enough for something slow to load
-WARM_SECONDS = 6.0  # how old an early look at the screen may be
+RESTLESS = 6  # interrupted this often in one task, the screen is one that always changes
 
 
 @dataclass
@@ -62,7 +65,7 @@ class _Waiting:
     future: asyncio.Future[str | bool | None]
 
 
-class Engine:
+class Engine(Talking):
     def __init__(
         self,
         platform: Platform,
@@ -81,7 +84,8 @@ class Engine:
         self.worker = Worker(platform)
         self.platform = platform
         cfg = self.config
-        self.settler = Settler(self.worker, platform, cfg.settle_change_ms, cfg.settle_limit_ms, cfg.settle_step_ms)
+        self.live = Live(self.worker)
+        self.settler = Settler(self.worker, self.live.look, platform, cfg.settle_change_ms, cfg.settle_limit_ms, cfg.settle_step_ms)
         self.trace_log = trace_log or TraceLog(None)
         self.shown = Shown(events, drawing=platform.caps.drawing)
         self.eyes = eyes or Eyes()
@@ -100,7 +104,6 @@ class Engine:
         self._earlier: deque[str] = deque(maxlen=3)
         self._unfinished: tuple[Task, str] | None = None  # the last order that did not get done, and its line in `_earlier`
         self._loop: asyncio.AbstractEventLoop | None = None
-        self._warm: asyncio.Future[Snapshot] | None = None
         self._answered_at = float("-inf")  # when the model last finished a reply
 
     # ------------------------------------------------------------ lifecycle
@@ -127,6 +130,7 @@ class Engine:
             with contextlib.suppress(ReplyCut):  # one token is all that was asked for, so it is always cut
                 async for _ in out:
                     pass
+        self._answered_at = time.monotonic()
 
     async def close(self) -> None:
         self.stop()
@@ -147,8 +151,9 @@ class Engine:
 
     @property
     def working(self) -> bool:
-        """Busy, and not waiting for the user."""
-        return self.busy and not self.waiting_for
+        """Busy, and not waiting for the user, nor for the rest of a sentence."""
+        task = self.task
+        return task is not None and not task.talking and not self.waiting_for
 
     async def wait(self) -> None:
         """Until the current task ends."""
@@ -157,13 +162,16 @@ class Engine:
 
     # ---------------------------------------------------------------- input
 
-    def submit(self, text: str, *, trace: Trace | None = None) -> None:
-        """One order from the user, typed or spoken. Never blocks."""
+    def submit(self, text: str, *, trace: Trace | None = None, begun: bool = False) -> None:
+        """One order from the user, typed or spoken. Never blocks. `begun`: the sentence whose first step was given
+        to `begin` already."""
         text = text.strip()
         if not text:
             return
         if fastpath.is_stop(text):
             self.stop()
+            return
+        if begun and self._rest(text, trace):
             return
         if self.waiting_for != "question" and self.aside(text):
             return
@@ -225,7 +233,7 @@ class Engine:
 
     async def _ask_user(self, kind: str, text: str, full: str = "") -> str | bool | None:
         """`full`: what `text` had to shorten, for the terminal."""
-        if self.task and self.task.inbox:
+        if self.task and (self.task.inbox or self.task.ahead):
             return None
         self._waiting = _Waiting(kind, asyncio.get_running_loop().create_future())
         self.events.status("confirm" if kind == "confirm" else "asking", text)
@@ -262,13 +270,17 @@ class Engine:
             if task.goals:
                 self._earlier.append(f"{_as_listed(task.goals[-1])} ({state}: {clip(text, 300)})")
                 self._unfinished = (task, self._earlier[-1]) if state != "done" else None
+            self._hushed = task.talking and state == "stopped"
             self.task = None
+            self.live.leave()
             self.events.emit("clear")
             self.events.emit("finished", ok=state == "done", state=state, text=text, timing=task.trace.line())
             self.events.status("idle" if state == "done" else state, text)
 
     async def _work(self, task: Task) -> str:
         snap, early = await self._first_look(task)
+        if task.begun:
+            snap, early = await self._ahead(task, snap), False
         look = Look(snap)
         while True:
             if task.inbox:  # a simple order is never matched on a screen that has not held still
@@ -304,7 +316,7 @@ class Engine:
             if outcome is Outcome.DONE and not task.inbox:
                 return task.closing or "Done."
             steps, old = len(task.tried), snap.signature()
-            task.before = snap if task.touched else None
+            task.before, task.shown = (snap, None) if task.touched else (None, snap)
             # a paid model is never asked on a screen that may still change: a dropped request costs money
             if task.touched:
                 look = await self.settler.look(task, snap, speculate=not self.model.caps.paid)
@@ -325,7 +337,8 @@ class Engine:
     async def _order(self, task: Task, text: str, snap: Snapshot) -> tuple[Outcome, Snapshot]:
         """Try the fast path, step by step. Whatever it cannot do becomes a goal for the model."""
         task.said.append(text)
-        for index, step in enumerate(fastpath.split_steps(text)):
+        rest, task.begun = rest_of(text, task.begun) if task.begun else None, ""
+        for index, step in enumerate(fastpath.split_steps(text) if rest is None else rest):
             if index:
                 snap = await self.settler.settle(task, snap)
             with task.trace.span("fast_match"):
@@ -364,7 +377,8 @@ class Engine:
         """A turn, on a look at the screen that may not have held still yet. If it did not, the turn starts
         again on the newer screen, and nothing from the old reply is done."""
         assert self.model
-        picture = task.want_picture  # making a request uses it up, and the next one needs it as much
+        paid, picture = self.model.caps.paid, task.want_picture  # making a request uses it up, and the next one needs it as much
+        interrupts = 1 if paid else MAX_RESTARTS
         while True:
             if self.eyes.unsure(self.model.caps) and wants_picture(task, look.snap, self.model.caps, self.platform):
                 self.events.status("thinking", f"Learning how {self.model.name} points at pictures. Only this once")
@@ -373,7 +387,11 @@ class Engine:
                         return Outcome.LOOK, look.snap
                 look = Look(await self._snapshot(task))  # that took seconds
             try:
-                return await self._turn(task, look), look.snap
+                return await self._turn(task, look, guarded=interrupts > 0 and task.interrupted < RESTLESS), look.snap
+            except Changed as changed:
+                interrupts, task.interrupted = interrupts - 1, task.interrupted + 1
+                task.want_picture, task.shown = picture, task.shown or look.snap
+                look = await self.settler.after(task, changed, speculate=not paid)
             except Stale as stale:
                 task.want_picture = picture
                 look = await self.settler.retry(task, look, stale)
@@ -384,8 +402,9 @@ class Engine:
         again = tuple(f"{_as_listed(goal)} (" for goal in task.goals)
         return [line for line in self._earlier if not line.startswith(again)]
 
-    async def _turn(self, task: Task, look: Look) -> Outcome:
-        """One model reply. Its actions run while the rest of the reply is still being written."""
+    async def _turn(self, task: Task, look: Look, guarded: bool) -> Outcome:
+        """One model reply. Its actions run while the rest of the reply is still being written. `guarded`: until the first
+        of them, a change on screen that the reply cannot know about ends the turn, with Changed."""
         assert self.model
         snap = look.snap
         task.trace.used("model")
@@ -396,12 +415,14 @@ class Engine:
         task.trace.requested()
         warm = self.model.caps.paid or time.monotonic() - self._answered_at < self.config.warm_for_s
         first = min(self.config.warm_text_s, self.config.first_text_s) if warm else self.config.first_text_s
-        reply = Reply(self.model, request, task.trace, first, self.config.next_text_s)
+        loading = "" if warm else await self._loading(self.model)
+        reply = Reply(self.model, request, task.trace, first, self.config.next_text_s, loading)
         reader = asyncio.create_task(reply.read())
+        guard = asyncio.ensure_future(self.live.interrupt(look)) if guarded else None
         acted, unusable = 0, False
         try:
             while True:
-                item = await self._next(reply, task)
+                item = await self._next(reply, task, guard)
                 if item is None:
                     return Outcome.LOOK
                 await look.held()  # nothing from this reply is done before the screen it read has held still
@@ -423,6 +444,9 @@ class Engine:
                 if item.do == "done" and unusable:
                     return Outcome.LOOK  # it believes that the lost line was carried out
                 acted += 1
+                if guard:
+                    guard.cancel()  # what changes from here on may be the work of this reply
+                    guard = None
                 outcome = await self._perform(task, item, snap)
                 if outcome is not Outcome.NEXT:
                     return outcome
@@ -431,29 +455,44 @@ class Engine:
             if reply.started_writing:
                 self._answered_at = time.monotonic()
             reader.cancel()
-            await asyncio.gather(reader, return_exceptions=True)
+            if guard:
+                guard.cancel()
+            await asyncio.gather(reader, *([guard] if guard else []), return_exceptions=True)
         if not acted:
             return task.trouble('your reply had no action in it. Reply only with action lines, or {"do":"done"}')
         return Outcome.LOOK
 
+    async def _loading(self, model: Model) -> str:
+        """Why this model cannot answer yet, in words, or "". Only for one that has not answered for a while. A server may
+        already count a model that is still loading as loaded, so before its first answer it is not asked."""
+        if self._answered_at == float("-inf"):
+            return FIRST_LOAD
+        return RELOAD if await model.loaded() is False else ""
+
     async def _look_closer(self, task: Task, action: Action) -> Action:
         return await self.eyes.look_closer(self.model, self._system(self.model), task, action) if self.model else action
 
-    async def _next(self, reply: Reply, task: Task) -> object | None:
-        """Next item from the model, or None as soon as the user says something new."""
+    async def _next(self, reply: Reply, task: Task, guard: asyncio.Future[None] | None) -> object | None:
+        """Next item from the model, or None as soon as the user says something new. Raises what `guard` raises."""
         if task.inbox:
             return None
+        if guard and guard.done():
+            guard.result()
         if not reply.items.empty():
             return reply.items.get_nowait()
         get = asyncio.ensure_future(reply.items.get())
         redirected = asyncio.ensure_future(task.redirected.wait())
         try:
             while not (await asyncio.wait(
-                {get, redirected}, return_when=asyncio.FIRST_COMPLETED, timeout=self.config.tell_every_s
+                {get, redirected, *([guard] if guard else [])}, return_when=asyncio.FIRST_COMPLETED, timeout=self.config.tell_every_s
             ))[0]:  # fmt: skip
                 if words := reply.waiting():
                     self.events.status("thinking", words)
-            return None if redirected.done() else get.result()
+            if redirected.done():
+                return None
+            if guard and guard.done():
+                guard.result()
+            return get.result()
         finally:
             get.cancel()
             redirected.cancel()
@@ -465,48 +504,10 @@ class Engine:
 
     # --------------------------------------------------------------- screen
 
-    def prewarm(self) -> None:
-        """The talk key went down: read the screen while the user is still speaking.
-
-        Safe to act on, because every action reads its target again before it runs."""
-        if not self.busy:
-            self._warm = asyncio.ensure_future(self.worker.run(self.platform.snapshot))
-            self._warm.add_done_callback(lambda f: f.cancelled() or f.exception())
-
-    def _seen(self) -> Snapshot | None:
-        """The prewarmed screen, once it is there. Any thread may ask."""
-        warm = self._warm
-        return warm.result() if warm and warm.done() and not warm.cancelled() and not warm.exception() else None
-
-    def screen_names(self) -> list[str]:
-        """Names on the prewarmed screen, to help speech recognition."""
-        snap = self._seen()
-        return [e.name for e in snap.elements if e.clickable and 2 < len(e.name) < 30] if snap else []
-
-    def knows(self, text: str) -> bool:
-        """Whether this is a simple order that can be carried out as it is. Any thread may ask."""
-        if self._unfinished and not self.busy and fastpath.is_resume(text):
-            return True
-        snap = self._seen() or Snapshot(None)
-        return fastpath.plan(text, snap, self.platform.shortcuts, self.platform.has_app) is not None
-
-    async def _first_look(self, task: Task) -> tuple[Snapshot, bool]:
-        """(snapshot, whether it was taken before the order came in)."""
-        warm, self._warm = self._warm, None
-        if warm:
-            with task.trace.span("snapshot_wait"):
-                try:
-                    snap = await warm
-                    if time.monotonic() - snap.taken_at < WARM_SECONDS:
-                        return snap, True
-                except PlatformError:
-                    pass
-        return await self._snapshot(task), False
-
     async def _snapshot(self, task: Task) -> Snapshot:
         started = time.monotonic()
         with task.trace.span("snapshot"):
-            snap = await self.worker.run(self.platform.snapshot)
+            snap = await self.live.look()
         if time.monotonic() - started > 1:  # only how much there was, never what
             task.trace.step(f"slow_read:{len(snap.elements)}{'+' if snap.truncated else ''}")
         return snap

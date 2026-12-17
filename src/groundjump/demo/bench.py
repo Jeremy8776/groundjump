@@ -26,6 +26,7 @@ from ..voice.base import VoiceError
 from .clicks import rounds_for
 from .clicks import run as run_clicks
 from .clicks_sim import TARGET_COUNT
+from .talking import measure, show
 from .window import DemoWindow
 
 EMAIL = "write Andrew an email about lunch on Friday, his address is andrew@example.test, mark it urgent and send it"
@@ -46,7 +47,7 @@ async def run(spec: str, runs: int) -> int:
             await _with_model(window, model, _rounds(runs))
         else:
             print("No model: skipped the model part.")
-    await _speech()
+    await _speech(runs)
     await run_clicks(create_model(spec) if spec else None, runs)  # a model is closed after use, so make a new one
     return 0
 
@@ -132,7 +133,7 @@ def _is_right(mail: dict) -> bool:
     return mail["to"] == "andrew@example.test" and mail["urgent"] and "lunch" in body and "friday" in body
 
 
-async def _speech() -> None:
+async def _speech(runs: int) -> None:
     from ..voice.whisper import WhisperTranscriber
 
     print("\nSpeech, with a computer voice:")
@@ -152,6 +153,9 @@ async def _speech() -> None:
         right += "".join(c for c in heard.casefold() if c.isalnum() or c == " ").strip() == text.casefold()
     _show(f"{whisper.name}: end of sound to text", times)
     print(f"  heard word for word: {right} of {len(SPOKEN)}")
+    print("\nLast word to first action, spoken to the test window. Negative: before the sentence had ended:")
+    with DemoWindow(background=True) as window:
+        show(await measure(window, whisper, None, _rounds(runs)))
 
 
 def computer_voice(text: str) -> np.ndarray:

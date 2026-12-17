@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import asyncio
 import time
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -50,15 +51,17 @@ class Look:
         """Returns once `snap` is confirmed. Raises Stale with the newer snapshot when it was not."""
         if self.confirm is None:
             return
-        newer, took = await self.confirm
+        newer, took = await asyncio.shield(self.confirm)  # two may wait for it, and one of them may be cancelled
         self.confirm = None
         if newer.signature() != self.snap.signature():
             raise Stale(newer, took)
 
 
 class Settler:
-    def __init__(self, worker: Worker, platform: Platform, change_ms: int, limit_ms: int, step_ms: int) -> None:
-        self.worker, self.platform = worker, platform
+    def __init__(
+        self, worker: Worker, read: Callable[[], Awaitable[Snapshot]], platform: Platform, change_ms: int, limit_ms: int, step_ms: int
+    ) -> None:
+        self.worker, self.read, self.platform = worker, read, platform
         self.change_ms, self.limit_ms, self.step_s = change_ms, limit_ms, step_ms / 1000
 
     async def watch(self) -> None:
@@ -93,6 +96,12 @@ class Settler:
         task.trace.step("restart")
         look = self._again(task, look, stale)
         return look if look.restarts < MAX_RESTARTS else Look(await self.steady(task, look))
+
+    async def after(self, task: Task, stale: Stale, *, speculate: bool) -> Look:
+        """The screen changed by itself. It may still be changing, so this starts to settle anew."""
+        task.trace.step("changed")
+        look = Look(stale.newer, self._confirm(task, stale.took), task.trace.now_ms())
+        return look if speculate else Look(await self.steady(task, look))
 
     async def steady(self, task: Task, look: Look) -> Snapshot:
         """Wait for the confirmations, until two snapshots in a row agree or time is up."""
@@ -132,5 +141,5 @@ class Settler:
 
     async def _snapshot(self) -> tuple[Snapshot, float]:
         started = time.perf_counter()
-        snap = await self.worker.run(self.platform.snapshot)
+        snap = await self.read()
         return snap, time.perf_counter() - started

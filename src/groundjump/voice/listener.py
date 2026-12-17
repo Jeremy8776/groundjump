@@ -24,7 +24,7 @@ listening. When the pause completes, that early result is used if it is for the 
 
 Anything else is thrown away and recognised again. If the user goes on talking, the early try only
 costs time on the recognise thread. It calls nothing the user can see: no `accept`, no orders, no
-"hearing" text. Only `on_speech` (reading the screen early) may run for it, which is harmless.
+"hearing" text. Only `on_speech` (reading the screen early) may run for it, which is harmless, and `begins`.
 
 At most one early try per pause, none while the last one is still running, and none at all while
 the last recognition took more than SLOWEST_MS. A thrown-away try can hold up the next real
@@ -44,6 +44,11 @@ stopped, or is hesitating. Not for dictation, which waits longer anyway, and not
 on a sentence that is held.
 
 Why "stop" may be faster: stopping by mistake is cheap, and stopping late is not.
+
+Starting before the end
+-----------------------
+With `begins`, the first step of a longer sentence can run while the user is still speaking: see ahead.py. Every
+sentence for which `begins` said yes ends either in `on_order` or in `on_nothing`.
 
 The risk that is left: a hesitation of 300 to 450 ms after an order that is complete by itself,
 such as "press save ... as" or "scroll down ... to the bottom". The first part then runs before
@@ -67,6 +72,7 @@ from typing import Any
 import numpy as np
 
 from ..core.fastpath import is_stop
+from .ahead import Ahead
 from .attention import is_chatter
 from .base import SAMPLE_RATE, Transcriber, VoiceError
 from .endings import unfinished
@@ -90,6 +96,7 @@ class _Early:
     told: bool = False  # on_speech has run for it
     order: str | None = None
     previewed: bool = False
+    judged: bool = False  # ahead.py has seen the words
 
 
 class Listener:
@@ -108,10 +115,14 @@ class Listener:
         patience: Callable[[str], float] = lambda order: 0.0,
         starts_over: Callable[[str], bool] = lambda text: False,
         on_waiting: Callable[[str], None] = lambda order: None,
+        begins: Callable[[str], bool] | None = None,
+        ready: Callable[[], bool] = lambda: True,
+        on_nothing: Callable[[], None] = lambda: None,
         device: int | None = None,
         early: bool = True,
     ) -> None:
-        """`preview` is `accept` without side effects. It may be asked about words that are thrown away."""
+        """`preview` is `accept` without side effects. It may be asked about words that are thrown away.
+        `begins`, `ready` and `on_nothing`: see "Starting before the end". All three run on the voice thread."""
         self.transcriber = transcriber
         self._on_order, self._on_state, self._hints = on_order, on_state, hints
         self._accept, self._preview, self._on_speech = accept, preview, on_speech
@@ -129,6 +140,8 @@ class Listener:
         self._early: _Early | None = None
         self.last_ms = 0.0  # how long the last recognition took
         self._worker = ThreadPoolExecutor(1, thread_name_prefix="recognise")
+        self._on_nothing = on_nothing
+        self._ahead = Ahead(self._hear_soon, preview, begins, ready, on_speech) if begins else None
         self._thread = threading.Thread(target=self._run, name="voice", daemon=True)
 
     def start(self) -> None:
@@ -232,20 +245,41 @@ class Listener:
                         self._recognise(sooner)
                 except Exception:
                     log.exception("speech recognition failed")
-            if self._held is None:
-                continue
-            if isinstance(item, str):
-                self._let_go(item != _DROP)  # the key was released, or the microphone turned off
-            elif not finals:
-                self._wait -= len(item) / SAMPLE_RATE
-                if self._wait <= 0 and not self._segmenter.hearing:
-                    self._let_go()
+            if self._held is not None:
+                if isinstance(item, str):
+                    self._let_go(item != _DROP)  # the key was released, or the microphone turned off
+                elif not finals:
+                    self._wait -= len(item) / SAMPLE_RATE
+                    if self._wait <= 0 and not self._segmenter.hearing:
+                        self._let_go()
+            if self._ahead:
+                try:
+                    self._look_ahead(self._ahead)
+                except Exception:
+                    log.exception("could not start early")
+
+    def _look_ahead(self, ahead: Ahead) -> None:
+        if not self._segmenter.hearing:
+            if self._held is None and ahead.over():
+                self._on_nothing()  # else `_give` would have ended the sentence
+            return
+        early, before = self._early, self._order if self._held is not None else ""
+        if early and not early.judged and early.piece.serial == self._segmenter.serial and early.result.done():
+            early.judged = True
+            if (heard := self._ready(early)) is not None:
+                ahead.judge(*heard, before)
+        ahead.listen(self._segmenter, self.last_ms, before)
+
+    def _give(self, order: str) -> None:
+        if self._ahead:
+            self._ahead.over()
+        self._on_order(order, self._took)
 
     def _let_go(self, give: bool = True) -> None:
         """The sentence is complete, or the user has had time enough."""
         order, self._held, self._order = self._order, None, ""
         if give:
-            self._on_order(order, self._took)
+            self._give(order)
 
     # ------------------------------------------------------------ recognise thread
 
@@ -263,6 +297,9 @@ class Listener:
         if not self._is_speech(sound):
             return False, ""
         return True, self._transcribe(sound, hints)
+
+    def _hear_soon(self, piece: Piece) -> Future[tuple[bool, str]]:
+        return self._worker.submit(self._hear, piece.sound, self._hints())
 
     # ----------------------------------------------------------------- early tries
 
@@ -361,7 +398,7 @@ class Listener:
         self._wait = self._patience(order)
         if self._wait <= 0 or len(sound) > LONGEST * SAMPLE_RATE:
             self._held, self._order = None, ""
-            self._on_order(order, self._took)
+            self._give(order)
             return
         self._held, self._order = sound, order
         self._on_waiting(order)

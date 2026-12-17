@@ -26,7 +26,7 @@ class Screen(MockPlatform):
         self.after_click: list[str] | None = None  # None: the count goes up by one
         self.coming: list[str] = []
         self.log: list[str] = []
-        self.watching = self.clicks = 0
+        self.clicks = 0
 
     def click(self, element, how, cancel):
         super().click(element, how, cancel)
@@ -42,7 +42,7 @@ class Screen(MockPlatform):
         return super().snapshot()
 
     def watch(self):
-        self.watching += 1
+        self.log.append("watch")
 
     def changed(self, seconds, cancel):
         if not self.notices:
@@ -98,7 +98,7 @@ async def test_the_model_is_asked_on_the_first_look_and_acts_only_once_it_is_con
         assert (await r.order("count to three"))["ok"]
     assert snaps_before_each_request(screen.log) == [1, 1, 1]
     assert snaps_before_each_click(screen.log) == [0, 1, 1]  # the first look had settled, later ones are confirmed
-    assert screen.watching == 3  # once before each turn's first action
+    assert all(screen.log[at - 1] == "watch" for at, item in enumerate(screen.log) if item == "click")
     trace = r.engine.last_trace
     assert len(trace.stages["seen_to_action"]) == 2 and len(trace.stages["action_to_request"]) == 3
 
@@ -171,6 +171,8 @@ class Blocking(Screen):
     def changed(self, seconds, cancel):
         if not self.notices:
             return None
+        if not seconds:  # only asked whether anything has changed, see live.py
+            return False
         self.waiting.set()
         while not cancel.cancelled:
             time.sleep(0.002)

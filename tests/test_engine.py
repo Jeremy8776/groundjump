@@ -4,6 +4,7 @@ import asyncio
 import threading
 import time
 
+import pytest
 from helpers import Rig, say
 
 from groundjump.core import reply
@@ -88,7 +89,25 @@ async def test_the_user_sees_what_it_is_waiting_for(monkeypatch):
     async with Rig([line], delay=0.02, chunk=40, tell_every_s=0.01) as rig:
         await rig.order("make it heavy")
         seen = [e["text"] for e in rig.of("status") if e["state"] == "thinking"]
-        assert any(t.startswith("Waiting for scripted") for t in seen) and any(t.startswith("Planning the next line") for t in seen)
+        waited = [t for t in seen if "scripted" in t]
+        assert waited[0].startswith("Loading scripted") and waited[0].endswith("This happens once")  # before its first answer
+        assert waited[-1].startswith("Waiting for scripted") and any(t.startswith("Planning the next line") for t in seen)
+
+
+@pytest.mark.parametrize(("loaded", "words"), [(True, "Waiting for"), (None, "Waiting for"), (False, "Loading")])
+async def test_a_model_that_was_unloaded_meanwhile_is_loading_again(monkeypatch, loaded, words):
+    monkeypatch.setattr(reply, "PATIENT_SECONDS", 0)
+
+    async def answer():
+        return loaded
+
+    async with Rig([say({"do": "done"})] * 2, delay=0.03, tell_every_s=0.01) as rig:
+        await rig.order("make it heavy")
+        rig.engine.config.warm_for_s, rig.model.loaded = 0, answer
+        before = len(rig.events)
+        await rig.order("make it light")
+        seen = [e["text"] for e in rig.events[before:] if e["type"] == "status" and "scripted" in e["text"]]
+        assert seen and all(t.startswith(words) and "once" not in t for t in seen)
 
 
 async def test_a_question_and_a_wait_are_timed_and_a_wait_ends_when_the_user_speaks():

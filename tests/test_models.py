@@ -122,6 +122,13 @@ async def test_ollama_small_context_no_thinking_and_declared_abilities():
     assert body["messages"][1]["images"] == [PIXELS]
 
 
+async def test_ollama_says_whether_the_model_is_in_memory():
+    running = (200, {"models": [{"name": "gemma4:latest", "model": "gemma4:latest"}]})
+    assert await Ollama("gemma4", client=Server(running).client).loaded() is True
+    assert await Ollama("gemma4:26b", client=Server(running).client).loaded() is False
+    assert await Ollama("gemma4", client=Server((500, {})).client).loaded() is None
+
+
 async def test_ollama_missing_model():
     with pytest.raises(ModelError, match="ollama list"):
         await Ollama("m", client=Server((404, {})).client).prepare()
