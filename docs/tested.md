@@ -52,6 +52,9 @@ On macOS, allow your terminal under Privacy & Security, in both Accessibility an
 
 ## Known weak points
 
+- Very long web pages and chats are read in about half a second, where it used to take 5 or more and could come back empty. Measured on
+  17/12/2026 on local test pages in Edge. Not yet tried in other apps built on Chromium. Something visible inside a row of a long list
+  whose own place is off screen can be missed.
 - The questions before opening a file and before a command in the address bar were checked against a real Explorer window on Windows 11, in
   English and in the Details view. Those for the Start menu, the terminal in code editors, browser downloads and security switches were only tested
   with simulated windows.

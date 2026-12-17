@@ -20,8 +20,9 @@ import comtypes.client
 from ...core.elements import Element, Rect
 from ...core.matching import ACCEPT, normalise, score
 from ..base import PlatformError
-from . import classic
+from . import classic, visible
 from .press import Delivered, flip, press_without_hanging
+from .win32 import shows_web
 
 comtypes.client.GetModule("UIAutomationCore.dll")
 from comtypes.gen import UIAutomationClient as U  # noqa: E402
@@ -69,6 +70,10 @@ class Uia:
         self.cache = self.auto.CreateCacheRequest()
         for prop in _PROPERTIES:
             self.cache.AddProperty(prop)
+        self.raw_cache = self.cache.Clone()
+        for prop in (U.UIA_IsControlElementPropertyId, U.UIA_IsOffscreenPropertyId):
+            self.raw_cache.AddProperty(prop)
+        self.raw_cache.TreeFilter = self.auto.RawViewCondition
         self._wanted = self._all(
             self._is(U.UIA_IsOffscreenPropertyId, False),
             self._is(U.UIA_IsControlElementPropertyId, True),
@@ -100,9 +105,12 @@ class Uia:
 
     def window_elements(self, hwnd: int, first_id: int, limit: int) -> tuple[list[Element], bool]:
         """Visible elements in reading order, and whether the list was cut short."""
+        web = shows_web(hwnd)
         for attempt in (1, 2):  # an app that was busy for a moment must not look empty
             try:
                 root = self.auto.ElementFromHandle(hwnd)
+                if web or attempt == 2:  # too much in it for one call, perhaps
+                    return self._visible(root, first_id, limit)
                 found = root.FindAllBuildCache(U.TreeScope_Descendants, self._wanted, self.cache)
                 count = found.Length
                 break
@@ -110,6 +118,26 @@ class Uia:
                 if attempt == 2:
                     return [], False
         return finish(self.convert_all(found, min(count, limit * 4)), count, first_id, limit)
+
+    def _visible(self, root: Any, first_id: int, limit: int) -> tuple[list[Element], bool]:
+        def children(raw: Any) -> list[Any]:
+            return visible.as_list(raw.FindAllBuildCache(U.TreeScope_Children, self._true, self.raw_cache))
+
+        def shows(raw: Any) -> bool:
+            return not raw.CachedIsOffscreen
+
+        def wanted(raw: Any) -> bool:
+            return raw.CachedControlType in ROLES and bool(raw.GetCachedPropertyValue(U.UIA_IsControlElementPropertyId))
+
+        raws, whole = visible.walk(root, children, shows, wanted, limit * 4, COM_ERRORS)
+        items: list[Element | None] = []
+        for raw in raws:
+            try:
+                items.append(self._convert(raw, 0))
+            except COM_ERRORS:
+                items.append(None)
+        elements, cut = finish(items, len(items), first_id, limit)
+        return elements, cut or not whole
 
     def convert_all(self, found: Any, count: int | None = None) -> list[Element | None]:
         """One entry per element found, None where it went away while being read."""

@@ -16,6 +16,7 @@ dwmapi = ctypes.WinDLL("dwmapi")
 
 _ENUM = ctypes.WINFUNCTYPE(w.BOOL, w.HWND, w.LPARAM)
 user32.EnumWindows.argtypes = [_ENUM, w.LPARAM]
+user32.EnumChildWindows.argtypes = [w.HWND, _ENUM, w.LPARAM]
 user32.GetForegroundWindow.restype = w.HWND
 user32.GetWindow.restype = w.HWND
 user32.GetWindow.argtypes = [w.HWND, w.UINT]
@@ -182,6 +183,23 @@ def top_level() -> list[int]:
         return True
 
     user32.EnumWindows(visit, 0)
+    return found
+
+
+def shows_web(hwnd: int) -> bool:
+    """Whether Chromium draws this window or a part of it: Chrome, Edge, Electron apps, and apps with a web view.
+    UI Automation calls the window itself "Win32", so its class has to tell."""
+    if class_of(hwnd).startswith("Chrome_"):
+        return True
+    found = False
+
+    @_ENUM
+    def visit(child: int, _: int) -> bool:
+        nonlocal found
+        found = class_of(child).startswith("Chrome_")
+        return not found
+
+    user32.EnumChildWindows(hwnd, visit, 0)
     return found
 
 
