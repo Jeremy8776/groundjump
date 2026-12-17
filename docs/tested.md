@@ -52,6 +52,8 @@ On macOS, allow your terminal under Privacy & Security, in both Accessibility an
 
 ## Known weak points
 
+- The question before an address you did not name is tested automatically, but not yet in the address bar of a real browser. That a model
+  runs in Ollama's cloud is recognised from Ollama's documentation and source, and was only tested against a simulated server.
 - Two blank windows, "tk" and "TtkMonitorWindow", were once seen on the desktop. They belong to Tk and should stay hidden. Windows is now told
   never to draw them, but what showed them is not known.
 - In about 64 runs of the email task, one took 10 seconds to begin and got it wrong. The cause is not known. The 58

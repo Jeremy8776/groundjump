@@ -144,10 +144,10 @@ async def test_a_web_page_is_opened_and_the_order_ends_in_the_same_reply():
     reply = say({"do": "browse", "url": "https://maps.example/"}, {"do": "click", "id": 5}, {"do": "done"})
     done = say({"do": "browse", "url": "https://maps.example/"}, {"do": "done", "text": "Opened."})
     async with Rig([done]) as rig:
-        assert (await rig.order("show me the map"))["text"] == "Opened."
+        assert (await rig.order("show me maps.example"))["text"] == "Opened."
         assert rig.done == ["browse https://maps.example/"] and len(rig.model.requests) == 1
     async with Rig([reply, say({"do": "done"})]) as rig:  # ids from before the switch mean nothing now
-        await rig.order("show me the map")
+        await rig.order("show me maps.example")
         assert rig.done == ["browse https://maps.example/"]
 
 
@@ -165,7 +165,7 @@ async def test_several_windows_are_placed_in_one_reply():
 async def test_opening_the_same_page_again_and_again_ends():
     again = say({"do": "browse", "url": "https://maps.example/"})
     async with Rig([again] * 30) as rig:
-        await rig.order("show me the map")
+        await rig.order("show me maps.example")
         assert rig.done == ["browse https://maps.example/"] and len(rig.model.requests) < 8
 
 

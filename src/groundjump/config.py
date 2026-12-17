@@ -1,4 +1,9 @@
-"""Settings from a TOML file, with command line options on top. Keys never belong in here."""
+"""Settings from a TOML file, with command line options on top. Keys never belong in here.
+
+Only the file in the user's own folder is read, or one named with --config. A settings file can start programs
+(MCP servers) and choose where the screen text goes, so one that happens to lie in the folder Groundjump is
+started from is never read: it may have come with somebody else's download.
+"""
 
 from __future__ import annotations
 
@@ -10,7 +15,8 @@ from typing import Any
 from .platform.base import KeyBindings
 
 HOME = Path.home() / ".groundjump"
-PLACES = (Path("groundjump.toml"), HOME / "config.toml")
+PLACE = HOME / "config.toml"
+STRAY = Path("groundjump.toml")  # was read from the start folder in earlier versions
 
 
 class ConfigError(ValueError):
@@ -65,9 +71,9 @@ class Config:
 
 
 def load(path: Path | None = None) -> Config:
-    """The given file, or the first one that exists, or the defaults."""
-    chosen = path or next((p for p in PLACES if p.is_file()), None)
-    if chosen is None:
+    """The given file, or the user's own one, or the defaults."""
+    chosen = path or PLACE
+    if path is None and not chosen.is_file():
         return Config()
     try:
         raw = tomllib.loads(chosen.read_text(encoding="utf-8"))

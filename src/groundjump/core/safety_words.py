@@ -50,9 +50,12 @@ HARMLESS = _words(
 # Buttons that only mean something together with the dialog around them.
 GENERIC_YES = frozenset({"ok", "yes", "confirm", "continue", "proceed", "done", "finish", "ja", "oui", "si"})
 
-BROWSERS = frozenset({"chrome", "msedge", "firefox", "brave", "opera", "vivaldi", "arc", "zen", "google chrome", "safari"})
+BROWSERS = frozenset({"chrome", "msedge", "firefox", "brave", "opera", "vivaldi", "arc", "zen", "google chrome", "safari",
+    "chromium", "google-chrome", "microsoft edge", "microsoft-edge", "brave browser", "brave-browser", "firefox-esr", "librewolf"})
 
 SEARCH_FIELD = _words("search", "find", "filter", "address", "address bar", "url", "location", "go to")
+
+ADDRESS_BAR = _words("address", "url", "location", "smart search field")  # of a browser
 
 SECRET_FIELD = _words(
     "password", "passcode", "passphrase", "pin", "pin code", "secret key", "private key", "recovery phrase",

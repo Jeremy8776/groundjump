@@ -5,7 +5,7 @@ from __future__ import annotations
 import statistics
 import time
 
-from .models.ollama import list_models
+from .models.ollama import list_models, online
 from .platform.factory import create_platform
 from .secrets import ENV_NAMES, get_key
 
@@ -19,7 +19,7 @@ async def run() -> int:
     print(f"Ollama: {len(models)} models" if models else "Ollama: not running, or no models")
     for entry in models:
         abilities = [a for a in entry.get("capabilities") or [] if a in {"vision", "tools", "thinking", "audio"}]
-        print(f"  ollama:{entry['name']:<26} {entry.get('size', 0) / 1e9:5.1f} GB  {', '.join(abilities)}")
+        print(f"  ollama:{entry['name']:<26} {entry.get('size', 0) / 1e9:5.1f} GB  {', '.join(abilities)}{'  ONLINE, in the cloud of Ollama' * online(entry)}")
 
     print("API keys:")
     for provider in ENV_NAMES:

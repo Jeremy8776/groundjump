@@ -10,7 +10,7 @@ import sys
 from pathlib import Path
 
 from . import naming, secrets
-from .config import Config, ConfigError, load
+from .config import PLACE, STRAY, Config, ConfigError, load
 from .models import choice as model_choice
 from .models.base import ModelError
 from .platform.base import Platform, PlatformError
@@ -79,6 +79,8 @@ def _parser() -> argparse.ArgumentParser:
 
 def _config(args: argparse.Namespace) -> Config:
     config = load(args.config)
+    if args.config is None and STRAY.is_file():
+        print(f"  note: {STRAY} in this folder is not used. Move it to {PLACE}, or name it with --config")
     config.model = args.model or model_choice.remembered() or config.model
     config.voice.name = naming.remembered() or config.voice.name
     config.base_url = args.base_url or config.base_url

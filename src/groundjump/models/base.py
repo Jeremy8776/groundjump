@@ -30,6 +30,7 @@ class ModelCaps:
     streaming: bool = True
     live_audio: bool = False
     paid: bool = False
+    remote: bool | None = None  # does what it is sent leave this computer? None: not known yet, which counts as yes
     coordinates: str = "norm1000"  # how this model points at pictures: "norm1000" or "pixels"
     points: bool | None = None  # can it point at pictures? None: not known, so core/eyes.py finds out
     # As good as or better than 1280 and 1568 for the local models measured with demo/sight.py, and faster

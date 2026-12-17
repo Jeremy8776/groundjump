@@ -36,7 +36,7 @@ _KEYBOARD = frozenset({"type", "key"})
 # Doing one of these again on an unchanged screen is a model going round in circles.
 _REPEATABLE = frozenset({"click", "set", "type", "click_at", "scroll", "paint"})
 
-Ask = Callable[[str, str], Awaitable[str | bool | None]]
+Ask = Callable[..., Awaitable[str | bool | None]]  # (kind, text), and all of it when the text is shortened
 Closer = Callable[[Task, Action], Awaitable[Action]]
 
 
@@ -126,6 +126,7 @@ class Executor(OnScreen, Switching):
             answer = await self.ask("question", action.text)
             if answer is None:
                 return Outcome.LOOK
+            task.said.append(str(answer))
             task.note(f"you asked: {quote(action.text, 200)}. The user answered: {quote(str(answer), 1000)}")
             return Outcome.LOOK
         return Outcome.NEXT
@@ -267,7 +268,7 @@ class Executor(OnScreen, Switching):
         if action.do == "paint" and (button := self._button_in_the_way(task, action, snap, target, window)):
             return f"a line would start on {button.describe()}, which is not part of the canvas"
         focused = self.platform.focused() if action.do in _KEYBOARD else None
-        return safety.Context(snap, window, target, focused)
+        return safety.Context(snap, window, target, focused, said="\n".join(task.said))
 
     def _same_place(self, known: Element, live: Element, snap: Snapshot) -> bool:
         """Worker thread. A target with twins still has the same neighbours, in the same places around it."""
@@ -337,11 +338,13 @@ class Executor(OnScreen, Switching):
 
     # -------------------------------------------------------------- helpers
 
-    async def _confirm(self, task: Task, verdict: safety.Verdict, window: Window | None) -> bool | None:
+    async def _confirm(self, task: Task, verdict: safety.Verdict, window: Window | None, first: str = "") -> bool | None:
+        """`first`: what the user has to know before the question."""
         where = f' (in "{window.title}")' if window and window.title not in verdict.reason else ""
         # A model that lost its place may ask to send twice. Say so, so the user can tell.
         again = "You already said yes to this once. Do it again: " if verdict.reason in task.approved else "OK to "
-        answer = await self.ask("confirm", f"{again}{verdict.reason}{where}?")
+        full = (f"{first}{again}{verdict.detail}{where}?",) if verdict.detail else ()
+        answer = await self.ask("confirm", f"{first}{again}{verdict.reason}{where}?", *full)
         if answer is True:
             task.approved.add(verdict.reason)
         return answer if isinstance(answer, bool) else None

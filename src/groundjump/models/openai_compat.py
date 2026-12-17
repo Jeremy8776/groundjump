@@ -14,6 +14,7 @@ from typing import Any
 
 import httpx
 
+from ..addresses import HERE, ONLINE, place
 from .base import LARGE, Model, ModelCaps, ModelError, ReplyCut, Request
 from .http import BadRequest, new_client, post_stream, read_sse
 
@@ -60,8 +61,9 @@ class OpenAICompatible(Model):
         self.name = f"{preset.label} {model}"
         self.base = (base_url or preset.base_url).rstrip("/")
         self.effort = effort or preset.effort
+        where = place(self.base)
         self.caps = ModelCaps(
-            vision=preset.vision if vision is None else vision, tools=True, paid=preset.paid, coordinates="norm1000",
+            vision=preset.vision if vision is None else vision, tools=True, paid=preset.paid or where == ONLINE, remote=where != HERE, coordinates="norm1000",
             **({"points": True, **LARGE} if preset.paid else {}),
         )  # fmt: skip
         self._key = key

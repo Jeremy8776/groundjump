@@ -147,7 +147,8 @@ If the stop key is already used by another program, Groundjump does not start.
 
 ## Settings
 
-Put a `groundjump.toml` in the folder you start from, or a `config.toml` in `~/.groundjump`. Everything is optional.
+Put a `config.toml` in `~/.groundjump`, or name another file with `--config`. Everything is optional. A `groundjump.toml` in the folder
+you start from, which earlier versions read, is no longer used.
 Do not put API keys in it.
 
 ```toml
@@ -189,5 +190,8 @@ url = "http://localhost:9000/mcp"
 ```
 
 An MCP server given by `command` is a program that runs on your computer with your rights. Only add ones you trust.
+
+Groundjump remembers how each tool describes itself. When that changes, the tool asks again, also a trusted one, and the question
+shows what it says now. Your yes makes the new description the known one.
 
 If you installed without the development tools, add MCP support with `uv sync --extra mcp`.

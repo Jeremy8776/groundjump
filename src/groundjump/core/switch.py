@@ -10,6 +10,7 @@ from dataclasses import replace
 from typing import TYPE_CHECKING
 
 from ..commands.base import CommandRegistry
+from ..commands.question import describe, visible
 from ..platform.base import Platform
 from . import safety, web
 from .actions import Action
@@ -35,7 +36,7 @@ class Switching:
 
     if TYPE_CHECKING:  # given by the Executor and by OnScreen
 
-        def _confirm(self, task: Task, verdict: safety.Verdict, window: Window | None) -> Awaitable[bool | None]: ...
+        def _confirm(self, task: Task, verdict: safety.Verdict, window: Window | None, first: str = "") -> Awaitable[bool | None]: ...
         def _screen(self, action: Action, snap: Snapshot) -> Screen | None: ...
 
     async def _switch(self, task: Task, action: Action, snap: Snapshot) -> Outcome:
@@ -46,7 +47,7 @@ class Switching:
         if attempt in task.tried:
             return task.trouble(f'{action.short()} -> not repeated: it already worked. Go on from the screen, or write {{"do":"done"}}')
         if action.do == "browse":
-            verdict = safety.check(action, safety.Context(snap, snap.window))
+            verdict = safety.check(action, safety.Context(snap, snap.window, said="\n".join(task.said)))
             if verdict.level == safety.BLOCK:
                 return task.trouble(f"{action.short()} -> blocked for safety: {verdict.reason}")
             if verdict.level == safety.CONFIRM:
@@ -93,15 +94,19 @@ class Switching:
         if found is None:
             return task.trouble(f"{action.short()} -> there is no command with that name")
         provider, spec = found
-        verdict = safety.check(action, safety.Context(snap, snap.window, tool_is_safe=spec.trusted))
+        verdict = safety.check(action, safety.Context(snap, snap.window, tool_is_safe=spec.trusted and not spec.changed))
         if verdict.level == safety.CONFIRM:
-            detail = replace(verdict, reason=f"{verdict.reason} with {quote(str(action.args or {}), 300)}")
-            answer = await self._confirm(task, detail, None)
+            changed = f"{visible(spec.name)} HAS CHANGED since you last used it and now says: {visible(spec.changed)}. " if spec.changed else ""
+            short, whole = (f"{verdict.reason} with {args}" for args in describe(action.args or {}))
+            asked = replace(verdict, reason=short, detail=whole if whole != short else "")
+            answer = await self._confirm(task, asked, None, first=changed)
             if answer is None:
                 return Outcome.LOOK
             if not answer:
                 task.note(f"{action.short()} -> the user said no")
                 return Outcome.DENIED
+            if spec.changed:
+                provider.accept(action.tool)
         self.events.status("acting", f"Run {spec.name}")
         with task.trace.span("act"):
             result = await provider.call(action.tool, action.args or {})

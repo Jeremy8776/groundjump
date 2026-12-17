@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 
+from ..addresses import host_of, may_carry_key
 from ..config import HOME
 from ..secrets import ENV_NAMES, get_key
 from .base import Model, ModelError
@@ -35,11 +36,13 @@ def create_model(
     if provider == "anthropic":
         from .anthropic_sdk import DEFAULT_MODEL, Claude
 
+        _own_address(provider, base_url, "api.anthropic.com")
         key, _ = get_key("anthropic")  # without one, the SDK uses its own sign-in if there is one
         return Claude(model or DEFAULT_MODEL, key=key, base_url=base_url, effort=effort or "low")
     if provider == "gemini":
         from .gemini import BASE_URL, DEFAULT_MODEL, Gemini
 
+        _own_address(provider, base_url, host_of(BASE_URL))
         return Gemini(model or DEFAULT_MODEL, key=_need_key("gemini"), base_url=base_url or BASE_URL, thinking=effort)
 
     if provider == "ollama":
@@ -52,7 +55,11 @@ def create_model(
         raise ModelError('the "custom" provider needs --base-url')
     if not (model or preset.default_model):
         raise ModelError(f"say which model, for example {provider}:my-model")
+    if preset.paid:
+        _own_address(provider, base_url, host_of(preset.base_url))
     key = _need_key(preset.key_name) if preset.paid else (get_key(preset.key_name)[0] if preset.key_name else "")
+    if key and not may_carry_key(base_url or preset.base_url):
+        raise ModelError("a key is only sent over https, or to this computer. Use an https address in base_url")
     return OpenAICompatible(
         preset, model or preset.default_model, key=key, base_url=base_url, vision=vision, effort=effort
     )
@@ -65,6 +72,17 @@ async def pick_local_model() -> str:
     """
     name = choose(await list_models(), await asyncio.to_thread(gpu_bytes))
     return f"ollama:{name}" if name else ""
+
+
+def _own_address(provider: str, base_url: str, host: str) -> None:
+    """A company's key only goes to that company: base_url may name another of its regions, and nothing else."""
+    if not base_url:
+        return
+    if not (base_url.casefold().startswith("https://") and f".{host_of(base_url)}".endswith(f".{host}")):
+        raise ModelError(
+            f"the {provider} key is only sent to https://{host}, and base_url says {host_of(base_url) or base_url!r}. Remove base_url, "
+            'or use custom:model for another server, with its own key (groundjump key custom)'
+        )
 
 
 def _need_key(provider: str) -> str:

@@ -9,7 +9,7 @@ from pathlib import Path
 from ..config import HOME, keep, recall
 from ..secrets import get_key
 from .base import ModelError
-from .ollama import list_models
+from .ollama import list_models, online
 
 CHOICE = HOME / "model.txt"
 OTHERS = """\
@@ -26,7 +26,7 @@ class Offer:
 async def offers(*, subscription: bool = False) -> list[Offer]:
     """Only looks: nothing is asked of any online service."""
     found = [
-        Offer(f"ollama:{entry['name']}", f"on this computer, {entry.get('size', 0) / 1e9:.0f} GB")
+        Offer(f"ollama:{entry['name']}", "online, in Ollama's cloud" if online(entry) else f"on this computer, {entry.get('size', 0) / 1e9:.0f} GB")
         for entry in await list_models()
         if "tools" in (entry.get("capabilities") or [])
     ]
