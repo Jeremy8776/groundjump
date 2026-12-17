@@ -40,7 +40,8 @@
 
 **It notices what changes.** While you speak and while the model thinks, Groundjump keeps watching the window in front. If a dialog opens
 meanwhile, or buttons appear or go, it drops the answer about the old screen and asks the model again, telling it what is new. A clock or
-another text that changes does not interrupt it. On a screen that never holds still, it stops doing this after a few times.
+another text that changes does not interrupt it. On a screen that never holds still, it stops doing this after a few times. A window that is slow
+to read, such as a long web page, is not watched while the model thinks.
 
 ## Several screens
 
