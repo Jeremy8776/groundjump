@@ -23,6 +23,8 @@ OFFSET = (38.0, 34.0)  # from the cursor to the middle of the droplet
 REACH = 27.0  # from there to the words
 LEVEL = 19.0  # the first line of words is level with the droplet
 KEEP_OUT = 33.0  # the droplet's middle never comes closer to the cursor than this
+NEAR = 24.0  # this far round the tip of the cursor is kept free where there is room
+AWAY = 600.0  # the cost of a place that is not beside the cursor: as much as that of the last side
 FAR, SLOW, DWELL = 320.0, 160.0, 0.1
 JUMP = 250.0  # further than a hand moves the mouse in one frame
 _SIDES: tuple[Side, ...] = ((1, 1), (-1, 1), (1, -1), (-1, -1))
@@ -68,21 +70,29 @@ def settle(
     cursor: Point, size: Point, screen: Box, scale: float, now: Side = (1, 1), avoid: Iterable[Box] = ()
 ) -> tuple[Point, Side]:
     """The best place beside the cursor: on the screen, off the cursor, and not on top of `avoid`.
-    It stays on the side it is on (`now`) unless another one is better."""
+    It stays on the side it is on (`now`) unless another one is better.
+
+    Costs are counted as on a screen at 100%, so the choice is the same at any scaling. A place
+    that fits beside the cursor costs nothing for being near it."""
     others, best = list(avoid), None
-    near = 24 * scale
+    near = NEAR * scale
     tip = (cursor[0] - near, cursor[1] - near, 2 * near, 2 * near)
     for n, side in enumerate(_SIDES):
         wish = (cursor[0] + side[0] * OFFSET[0] * scale, cursor[1] + side[1] * OFFSET[1] * scale)
         box = whole(wish, side, size, scale)
-        places = [inside(box, screen)]
-        if places[0] != box:  # no room here, so the corners of the screen are worth a look
+        slid = inside(box, screen)
+        places = [(slid, 0.0)]
+        if slid != box:  # no room here: slide along, clear of the cursor, or else take a corner of the screen
+            x = cursor[0] + near if side[0] > 0 else cursor[0] - near - box[2]
+            y = cursor[1] + near if side[1] > 0 else cursor[1] - near - box[3]
             right, low = screen[0] + screen[2] - box[2], screen[1] + screen[3] - box[3]
-            places += [inside((x, y, *box[2:]), screen) for x in (screen[0], right) for y in (screen[1], low)]
-        for place in places:
-            moved = math.dist(place[:2], box[:2])
-            cost = 9 * overlap(place, tip) + sum(overlap(place, other) for other in others)
-            cost += moved * 4 + (0 if side == now else 300 + 100 * n)
+            spots = [(slid[0], y), (x, slid[1])]
+            spots += [(a, b) for a in (screen[0], right) for b in (screen[1], low)]
+            places += [(inside((*spot, *box[2:]), screen), AWAY) for spot in spots]
+        for place, cost in places:
+            covers = max(overlap(place, tip) - overlap(box, tip), 0)  # more than it does when it fits
+            cost += (9 * covers + 3 * sum(overlap(place, other) for other in others)) / scale**2
+            cost += math.dist(place[:2], box[:2]) / scale * 4 + (0 if side == now else 300 + 100 * n)
             if best is None or cost < best[0]:
                 best = cost, (wish[0] + place[0] - box[0], wish[1] + place[1] - box[1]), side
     assert best

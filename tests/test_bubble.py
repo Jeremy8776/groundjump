@@ -3,6 +3,8 @@
 import math
 import random
 
+import pytest
+
 from groundjump.overlay.character import HAPPY_SECONDS, SLEEPY_AFTER, Character, Speech, speech, words
 from groundjump.overlay.droplet import outline
 from groundjump.overlay.follow import KEEP_OUT, Follow, settle, speech_box, whole
@@ -105,6 +107,61 @@ def test_it_keeps_off_the_button_it_asks_about():
     button = (830, 620, 120, 40)
     middle, side = settle((800, 600), CARD, MAIN, 1.0, avoid=[button])
     assert not overlap(whole(middle, side, CARD, 1.0), button)
+
+
+@pytest.mark.parametrize("size", [(490.0, 100.0), (585.0, 130.0)])
+@pytest.mark.parametrize("now", [(1, 1), (-1, 1), (1, -1), (-1, -1)])
+def test_it_does_not_leave_for_a_corner_while_a_side_has_room(size, now):
+    middle, side = settle((430, 396), size, (0, 0, 1200, 700), 1.7, now)  # room on the right, none on the left
+    assert side[0] == 1
+    assert math.dist(middle, (430, 396)) < 60 * 1.7
+
+
+@pytest.mark.parametrize("scale", [1.0, 1.5, 1.7, 2.0])
+def test_it_is_beside_the_cursor_all_over_the_screen_at_any_scaling(scale):
+    screen, size = (-200 * scale, 0, 1200 * scale, 700 * scale), (340 * scale, 80 * scale)
+    for x in (-199, -150, 100, 253, 400, 550, 700, 950, 999):
+        for y in (1, 40, 120, 233, 350, 580, 660, 699):
+            for now in ((1, 1), (-1, 1), (1, -1), (-1, -1)):
+                cursor = x * scale, y * scale
+                middle, side = settle(cursor, size, screen, scale, now)
+                box, text = whole(middle, side, size, scale), speech_box(middle, side, size, scale)
+                assert math.dist(inside(box, screen)[:2], box[:2]) < 0.01, (cursor, now)
+                assert not overlap(text, (cursor[0] - 12 * scale, cursor[1] - 12 * scale, 24 * scale, 24 * scale))
+                assert KEEP_OUT * scale <= math.dist(middle, cursor) < 110 * scale, (cursor, now)
+
+
+@pytest.mark.parametrize("scale", [1.0, 1.5, 1.7, 2.0])
+def test_it_is_below_or_above_the_cursor_when_neither_side_has_room(scale):
+    screen, size = (0, 0, 600 * scale, 1000 * scale), (400 * scale, 80 * scale)
+    for y in (5, 300, 500, 700, 995):
+        cursor = 300 * scale, y * scale
+        middle, side = settle(cursor, size, screen, scale)
+        x, top, wide, high = whole(middle, side, size, scale)
+        gap = max(top - cursor[1], cursor[1] - top - high)
+        assert 20 * scale < gap < 30 * scale, y
+        assert inside((x, top, wide, high), screen) == pytest.approx((x, top, wide, high))
+
+
+@pytest.mark.parametrize("scale", [1.0, 1.5, 1.7, 2.0])
+def test_it_keeps_off_the_button_near_an_edge_too(scale):
+    screen, size = (0, 0, 1200 * scale, 700 * scale), (340 * scale, 80 * scale)
+    for x, y in ((253, 233), (1100, 350), (600, 660), (60, 60)):
+        for side in ((1, 1), (-1, 1), (1, -1), (-1, -1)):
+            button = ((x + side[0] * 90 - 50) * scale, (y + side[1] * 40 - 15) * scale, 100 * scale, 30 * scale)
+            middle, at = settle((x * scale, y * scale), size, screen, scale, side, [button])
+            assert not overlap(whole(middle, at, size, scale), button), (x, y, side)
+
+
+@pytest.mark.parametrize("scale", [1.0, 1.5, 1.7, 2.0])
+def test_it_leaves_most_of_the_button_free_wherever_that_is(scale):
+    size, screen, rng = (420 * scale, 110 * scale), (0, 0, 1920, 1040), random.Random(1)
+    for _ in range(3000):
+        x, y = rng.uniform(0, 1920), rng.uniform(0, 1040)
+        at = x + rng.uniform(-200, 80) * scale, y + rng.uniform(-100, 60) * scale, 120 * scale, 40 * scale
+        button = inside(at, screen)
+        middle, side = settle((x, y), size, screen, scale, rng.choice([(1, 1), (-1, 1), (1, -1), (-1, -1)]), [button])
+        assert overlap(whole(middle, side, size, scale), button) < button[2] * button[3] / 2, (x, y)
 
 
 def test_it_stays_when_groundjump_borrows_the_mouse():
