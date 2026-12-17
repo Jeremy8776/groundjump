@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 
-from . import editing, running, web
+from . import editing, modes, own, running, web
 from . import safety_words as words
 from .actions import Action
 from .elements import Element, Rect, Snapshot, Window, clip
@@ -37,6 +37,7 @@ class Verdict:
     grant: str = ""  # a yes may also cover later actions with the same grant key
     edit: bool = False  # an ordinary edit, if this is a program for documents. See editing.py
     lasting: bool = False  # the grant holds until Groundjump ends, not only for this order
+    standing: str = ""  # what "don't ask me again" covers until Groundjump ends. "": nothing, so it asks next time too
 
 
 @dataclass(frozen=True)
@@ -47,9 +48,24 @@ class Context:
     focused: Element | None = None  # live focused element, for typing and keys
     tool_is_safe: bool = False  # the user marked this command as not needing a yes
     said: str = ""  # everything the user said in this task, and nothing from anywhere else
+    mode: str = modes.EDITS  # how much to ask, see modes.py. Chosen by the user at the start
 
 
 def check(action: Action, ctx: Context) -> Verdict:
+    verdict = _check(action, ctx)
+    if (verdict.level == ALLOW or verdict.edit) and not _moves(action) and own.settings(action, ctx.window, ctx.target, ctx.snapshot):
+        if action.do == "call":
+            return Verdict(CONFIRM, "settings", f"run the command {clip(action.tool, 60)}, which may change my own settings,")
+        reason = "do a step where my own settings may be kept, which only you should change"
+        return Verdict(CONFIRM, "settings", reason, grant=f"settings:{ctx.window.id if ctx.window else 0}")
+    return verdict
+
+
+def _moves(action: Action) -> bool:
+    return action.do == "key" and action.keys.casefold() in _NAVIGATION
+
+
+def _check(action: Action, ctx: Context) -> Verdict:
     do = action.do
     if do in {"say", "ask", "done", "wait", "look", "label", "mark", "draw", "erase"}:
         return Verdict()
@@ -77,10 +93,22 @@ def check(action: Action, ctx: Context) -> Verdict:
     verdict = _by_kind(action, ctx, app)
     if verdict.level == ALLOW and app in words.GUARDED_APPS:
         return Verdict(CONFIRM, "guarded-app", f"act inside {ctx.window.title or app}")
-    if verdict.level == CONFIRM and verdict.edit and (document := editing.document(app, ctx.window, ctx.snapshot)):
+    return _ease(verdict, ctx, app) if verdict.level == CONFIRM and verdict.edit else verdict
+
+
+def _ease(verdict: Verdict, ctx: Context, app: str) -> Verdict:
+    """Fewer questions about a step that only edits, or that cannot be read, as far as the mode allows."""
+    document = editing.document(app, ctx.window, ctx.snapshot)
+    kind = (verdict.grant or verdict.category).partition(":")[0]  # "sight", "paint", "unnamed", "delete", ...
+    unreadable = kind in {"sight", "unnamed", "paint"} and not _dialog_risk(ctx.snapshot)
+    place = document or (modes.place(app, ctx.window, ctx.snapshot) if unreadable else "")
+    sure = document and (app not in words.BROWSERS or editing.address(ctx.snapshot) is not None)  # a page picks its own title
+    if ctx.mode == modes.AUTO and (sure or (place and not document and kind != "paint")):
+        return Verdict()
+    if document and ctx.mode != modes.ASK:
         reason = f'edit "{ctx.window.title}" without asking each time, until you quit (I still ask before I send, share or close)'
-        return replace(verdict, category="edit", reason=reason, grant=f"edit:{document}", lasting=True)
-    return verdict
+        return replace(verdict, category="edit", reason=reason, grant=f"edit:{document}", lasting=True, standing=f"edit:{document}")
+    return replace(verdict, standing=f"{kind}:{place}") if place else verdict
 
 
 def _visit(url: str, ctx: Context) -> Verdict:

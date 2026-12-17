@@ -85,6 +85,8 @@ each order, and after it asks you something or finishes a spoken task, you can l
 also change a task that is already running. "Stop" always works, with or without the name, also as "stop stop stop" or "okay, stop please".
 After a stop, "continue" or "carry on" goes on with the same order.
 "Thank you", "okay" and the like are not orders and do not interrupt anything, but "yeah" and "okay" do answer a question.
+"Don't ask me again" answers one too: it is a yes, and it stops more questions of that kind in that program until you quit. See
+[How much it asks](safety.md#how-much-it-asks).
 
 **You can pause in the middle of a sentence.** Groundjump looks at the words so far. A complete simple order, such as "scroll
 down", runs at once. After half a sentence, such as "put this on the" or "could you", it waits up to 2.5 seconds longer and shows what it
@@ -135,6 +137,17 @@ settings, then hold F9 while you talk. `--listen off` turns voice off.
 
 If the stop key is already used by another program, Groundjump does not start.
 
+## How much it asks
+
+| Start with | What it does |
+|---|---|
+| `uv run groundjump --permissions ask` | Asks before every risky step |
+| `uv run groundjump` | The mode `edits`: one yes covers the ordinary edits in a document, until you quit |
+| `uv run groundjump --permissions auto` | No question for those edits, and none for clicks on something it cannot read |
+
+To keep a mode, set `permissions` in the settings. Every mode still asks before it sends, pays, deletes files, installs and more. The
+full list is in [Safety](safety.md#how-much-it-asks).
+
 ## Other commands
 
 | Command | What it does |
@@ -154,6 +167,7 @@ Do not put API keys in it.
 ```toml
 model = "ollama:gemma4:26b"
 pace = "fast"            # or "careful"
+permissions = "edits"    # how much it asks: "ask", "edits" or "auto"
 overlay = true
 mouse_stops = false      # true: moving the mouse by hand stops the running task
 log_latency = true

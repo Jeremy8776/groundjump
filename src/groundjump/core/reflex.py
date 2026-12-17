@@ -195,7 +195,7 @@ class _Loop:
         target = self.platform.refresh(element)
         if target is None or not target.same_target(element) or not target.enabled:
             return None
-        return safety.Context(self.snap, window, target)
+        return safety.Context(self.snap, window, target, mode=self.ex.mode)
 
     def _click(self, target: Element, token: CancelToken) -> None:
         """Worker thread."""

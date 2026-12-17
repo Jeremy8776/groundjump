@@ -13,8 +13,9 @@ from dataclasses import replace
 
 from ..commands.base import CommandError, CommandRegistry
 from ..platform.base import Platform, PlatformError, Shot
-from . import aim, quiet, reading, reflex, safety
+from . import aim, modes, quiet, reading, reflex, safety
 from .actions import PASSIVE, Action
+from .answers import ALWAYS
 from .cancel import Cancelled
 from .drawing import within
 from .elements import Element, Rect, Snapshot, Window, anchors, quote, twins
@@ -41,12 +42,16 @@ Closer = Callable[[Task, Action], Awaitable[Action]]
 
 
 class Executor(OnScreen, Switching):
-    """`ask(kind, text)` waits for the user: True/False for "confirm", text for "question",
+    """`ask(kind, text)` waits for the user: True/False/ALWAYS for "confirm", text for "question",
     and None when the user said something else instead."""
 
     def __init__(
-        self, worker: Worker, events: Events, commands: CommandRegistry, ask: Ask, shown: Shown, *, careful: bool = False, eyes: Eyes | None = None
-    ) -> None:
+        self, worker: Worker, events: Events, commands: CommandRegistry, ask: Ask, shown: Shown, *,
+        careful: bool = False, eyes: Eyes | None = None, mode: str = modes.EDITS,
+    ) -> None:  # fmt: skip
+        if mode not in modes.MODES:
+            raise ValueError(f"unknown permission mode {mode!r}")
+        self._mode = mode
         self.worker = worker
         self.platform: Platform = worker.platform
         self.events = events
@@ -59,12 +64,18 @@ class Executor(OnScreen, Switching):
         self.pause = 0.7
         self._before: Shot | None = None  # the window just before a click by sight
         self.lasting: set[str] = set()  # what a yes covers until Groundjump ends
+        self._agreed: tuple[Task, safety.Verdict] | None = None  # the last yes
         self.surface = ""  # what the user chose the last time that it was not clear, see surface.py
 
     @property
     def convention(self) -> Convention | None:
         """How the current model points at pictures. None: it cannot."""
         return self.eyes.convention
+
+    @property
+    def mode(self) -> str:
+        """How much to ask. Only the settings and the command line choose it, so there is no setter."""
+        return self._mode
 
     async def perform(self, task: Task, action: Action, snap: Snapshot) -> Outcome:
         before = task.troubles
@@ -268,7 +279,7 @@ class Executor(OnScreen, Switching):
         if action.do == "paint" and (button := self._button_in_the_way(task, action, snap, target, window)):
             return f"a line would start on {button.describe()}, which is not part of the canvas"
         focused = self.platform.focused() if action.do in _KEYBOARD else None
-        return safety.Context(snap, window, target, focused, said="\n".join(task.said))
+        return safety.Context(snap, window, target, focused, said="\n".join(task.said), mode=self.mode)
 
     def _same_place(self, known: Element, live: Element, snap: Snapshot) -> bool:
         """Worker thread. A target with twins still has the same neighbours, in the same places around it."""
@@ -339,7 +350,7 @@ class Executor(OnScreen, Switching):
     # -------------------------------------------------------------- helpers
 
     def granted(self, task: Task, verdict: safety.Verdict) -> bool:
-        return verdict.grant in task.grants or verdict.grant in self.lasting
+        return verdict.grant in task.grants or bool({verdict.grant, verdict.standing} & self.lasting)
 
     def remember(self, task: Task, verdict: safety.Verdict) -> None:
         """The user said yes."""
@@ -353,10 +364,26 @@ class Executor(OnScreen, Switching):
         again = "You already said yes to this once. Do it again: " if verdict.reason in task.approved else "OK to "
         full = (f"{first}{again}{verdict.detail}{where}?",) if verdict.detail else ()
         answer = await self.ask("confirm", f"{first}{again}{verdict.reason}{where}?", *full)
-        if answer is True:
+        if answer is True or answer == ALWAYS:
             task.approved.add(verdict.reason)
-        return answer if isinstance(answer, bool) else None
+            self._agreed = task, verdict
+            if answer == ALWAYS:
+                self.no_more(task)
+            return True
+        return False if answer is False else None
 
+    def no_more(self, task: Task) -> bool:
+        """ "Don't ask me again", about the last yes in this order. False when there was none."""
+        if self._agreed is None or self._agreed[0] is not task:
+            return False
+        verdict = self._agreed[1]
+        if verdict.standing:
+            self.lasting.add(verdict.standing)
+            text = "OK. I will not ask about steps like that here again, until you quit."
+        else:
+            text = "OK, this once. I always ask before a step like that, so I will ask again next time."
+        self.events.emit("say", text=text)
+        return True
 
 
 def _other_name(label: str, target: Element) -> bool:

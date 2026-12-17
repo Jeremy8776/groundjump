@@ -18,8 +18,9 @@ from dataclasses import dataclass
 from ..commands.base import CommandRegistry
 from ..models.base import Model, ModelError, ReplyCut, Request
 from ..platform.base import Platform, PlatformError
-from . import fastpath, reading
+from . import fastpath, modes, reading
 from .actions import PASSIVE, Action, ActionError
+from .answers import ALWAYS, reply
 from .asking import build, wants_picture
 from .elements import Snapshot, clip
 from .events import Events
@@ -42,6 +43,7 @@ WARM_SECONDS = 6.0  # how old an early look at the screen may be
 @dataclass
 class EngineConfig:
     careful: bool = False  # show each step and look again after it
+    permissions: str = modes.EDITS  # how much to ask, see modes.py
     max_turns: int = 60  # work that has to be seen before each click takes one per click
     max_troubles: int = 4
     first_text_s: float = 180  # a local model may still have to load
@@ -84,7 +86,7 @@ class Engine:
         self.shown = Shown(events, drawing=platform.caps.drawing)
         self.eyes = eyes or Eyes()
         self.executor = Executor(
-            self.worker, events, self.commands, self._ask_user, self.shown, careful=self.config.careful, eyes=self.eyes
+            self.worker, events, self.commands, self._ask_user, self.shown, careful=cfg.careful, eyes=self.eyes, mode=cfg.permissions
         )
         self.executor.closer = self._look_closer
         if model:
@@ -169,6 +171,8 @@ class Engine:
             return  # "bigger", "hide that": a running task goes on, and a pending yes or no stays open
         if self._waiting and self._answer(text):
             return
+        if self.task and not self._waiting and reply(text, self.called) == ALWAYS and self.executor.no_more(self.task):
+            return  # said a moment after the yes: about that one, and no reason to interrupt
         if self.task:
             self.events.emit("steer", text=text)
             self.task.redirect(text)
@@ -210,10 +214,10 @@ class Engine:
         if self._waiting.kind == "question":
             self._release(text)
             return True
-        if fastpath.is_yes(text) or fastpath.is_no(text):
-            self._release(fastpath.is_yes(text))
-            return True
-        return False  # anything else is a new instruction, so the pending action is dropped
+        if (said := reply(text, self.called)) is None:
+            return False  # anything else is a new instruction, so the pending action is dropped
+        self._release(said)
+        return True
 
     def _release(self, value: str | bool | None) -> None:
         if self._waiting and not self._waiting.future.done():

@@ -33,6 +33,7 @@ class Switching:
     platform: Platform
     events: Events
     commands: CommandRegistry
+    mode: str
 
     if TYPE_CHECKING:  # given by the Executor and by OnScreen
 
@@ -47,7 +48,7 @@ class Switching:
         if attempt in task.tried:
             return task.trouble(f'{action.short()} -> not repeated: it already worked. Go on from the screen, or write {{"do":"done"}}')
         if action.do == "browse":
-            verdict = safety.check(action, safety.Context(snap, snap.window, said="\n".join(task.said)))
+            verdict = safety.check(action, safety.Context(snap, snap.window, said="\n".join(task.said), mode=self.mode))
             if verdict.level == safety.BLOCK:
                 return task.trouble(f"{action.short()} -> blocked for safety: {verdict.reason}")
             if verdict.level == safety.CONFIRM:
@@ -94,7 +95,7 @@ class Switching:
         if found is None:
             return task.trouble(f"{action.short()} -> there is no command with that name")
         provider, spec = found
-        verdict = safety.check(action, safety.Context(snap, snap.window, tool_is_safe=spec.trusted and not spec.changed))
+        verdict = safety.check(action, safety.Context(snap, snap.window, tool_is_safe=spec.trusted and not spec.changed, mode=self.mode))
         if verdict.level == safety.CONFIRM:
             changed = f"{visible(spec.name)} HAS CHANGED since you last used it and now says: {visible(spec.changed)}. " if spec.changed else ""
             short, whole = (f"{verdict.reason} with {args}" for args in describe(action.args or {}))

@@ -12,6 +12,7 @@ from dataclasses import dataclass, field, fields
 from pathlib import Path
 from typing import Any
 
+from .core.modes import EDITS, MODES
 from .platform.base import KeyBindings
 
 HOME = Path.home() / ".groundjump"
@@ -62,6 +63,7 @@ class Config:
     effort: str = ""
     vision: bool | None = None
     pace: str = "fast"  # or "careful"
+    permissions: str = EDITS  # how much it asks: "ask", "edits" or "auto", see core/modes.py
     overlay: bool = True
     mouse_stops: bool = False  # true: moving the mouse by hand stops a running task
     log_latency: bool = True
@@ -93,6 +95,8 @@ def parse(raw: dict[str, Any]) -> Config:
     config.voice, config.keys, config.mcp = voice, keys, servers
     if config.pace not in {"fast", "careful"}:
         raise ConfigError('pace must be "fast" or "careful"')
+    if config.permissions not in MODES:
+        raise ConfigError('permissions must be "ask", "edits" or "auto"')
     if voice.device not in {"auto", "cpu", "cuda"}:
         raise ConfigError('voice.device must be "auto", "cpu" or "cuda"')
     if voice.listen not in {"push", "open"}:
