@@ -14,7 +14,7 @@ The result is the same list, element for element, as one full read (tests/test_w
 Invariants:
 - The children are listed again after any coming or going on the window itself or among its
   children, a gap in the hooks, a failed flush, too many events, or a list older than _MAX_AGE.
-- Other kinds of app (WPF, browsers) are read in full as before.
+- Other kinds of app (WPF, browsers, anything with a web view) are read by Uia.window_elements.
 - Events are taken over, all at once, before any reading. Events during a read count for the next.
 """
 
@@ -32,7 +32,7 @@ from ...core.elements import Element
 from .uia import COM_ERRORS, Uia, finish
 from .uia_events import WINEVENT_FRAMEWORKS
 from .watch import ChangeWatch
-from .win32 import user32
+from .win32 import shows_web, user32
 
 _MAX_AGE = 2.0  # seconds; a belt on top of the events, in case some app moves child windows unannounced
 _MAX_EVENTS = 64  # more comings and goings than this between two reads: list the children again
@@ -82,6 +82,8 @@ class TreeCache:
         return finish(items, len(items), first_id, limit)
 
     def _reusable(self, hwnd: int) -> bool:
+        if shows_web(hwnd):  # asked each time, because a web view may come later
+            return False
         if hwnd not in self._frameworks:
             if len(self._frameworks) > 64:
                 self._frameworks.clear()
