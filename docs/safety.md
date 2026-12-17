@@ -17,7 +17,11 @@ would wipe a disk.
 
 Also:
 
-- A yes only counts for the button you were shown. If the button changes, Groundjump does not press it.
+- **Slides, texts and tables:** in programs for making documents, such as PowerPoint, Word, Excel, LibreOffice, Figma and drawing apps, and on
+  the pages of Google Slides, Docs and Sheets, Canva and Office on the web, it asks once whether it may edit. Your yes covers typing,
+  Enter, deleting on the page and clicks it cannot read. It holds until you quit: in a browser for that one document, elsewhere for
+  that program. It still asks every time before it sends, shares, pays, installs, deletes a file or closes something.
+- Otherwise a yes only counts for the button you were shown. If the button changes, Groundjump does not press it.
 - If another window comes to the front while it types, typing stops. A click by position is refused when another app covers that place.
 - On Windows it waits for a short moment without input from you before it types or moves the mouse, so that your input and its own do not mix.
 - A web address can carry text from your screen to a stranger. So a page opens without a question only when you named the site, or

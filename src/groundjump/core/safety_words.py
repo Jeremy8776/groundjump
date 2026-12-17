@@ -79,6 +79,19 @@ GUARDED_APPS = frozenset({
     "1password", "bitwarden", "keepass", "keepassxc", "lastpass", "dashlane", "protonpass", "regedit", "keychain access",
     "taskmgr", "diskmgmt", "mmc",
 })  # fmt: skip
+# Programs for making documents, see editing.py. Not mail or chat: there Enter can send.
+EDITORS = frozenset({
+    "powerpnt", "winword", "excel", "onenote", "soffice", "soffice.bin", "libreoffice", "notepad", "wordpad", "mspub", "visio",
+    "microsoft powerpoint", "microsoft word", "microsoft excel", "keynote", "pages", "numbers", "textedit", "canva",
+    "wps", "wpp", "et", "onlyoffice", "desktopeditors",
+})  # fmt: skip
+# Buttons that are always there above a document, at the start of their name.
+TOOLBAR = re.compile(r"(?:share|(?:add |new |insert )?comment)\b")
+# Buttons that take something off the page. Not a bare "Delete", which can also mean the file.
+PAGE_EDIT = re.compile(
+    r"(?:delete|remove|clear|reset|erase) (?:the |this |selected )?"
+    r"(?:slides?|text|text box|row|column|cells?|contents|table|shape|image|picture|object|background|formatting|page break|layout|animation|transition)s?"
+)
 # Where holding the mouse down and moving it draws a line. Anywhere else that could move or select things.
 DRAWING_APPS = frozenset({
     "mspaint", "paintstudio", "paintdotnet", "photoshop", "illustrator", "krita", "gimp", "inkscape", "figma", "affinity",

@@ -58,6 +58,7 @@ class Executor(OnScreen, Switching):
         self.closer: Closer = _as_it_is  # a second look before a click by sight
         self.pause = 0.7
         self._before: Shot | None = None  # the window just before a click by sight
+        self.lasting: set[str] = set()  # what a yes covers until Groundjump ends
         self.surface = ""  # what the user chose the last time that it was not clear, see surface.py
 
     @property
@@ -172,7 +173,7 @@ class Executor(OnScreen, Switching):
         if verdict.level == safety.BLOCK:
             self.events.emit("say", text=f"I did not do that: {verdict.reason}.")
             return task.trouble(f"{action.short()} -> blocked for safety: {verdict.reason}")
-        if verdict.level == safety.CONFIRM and reading.forgotten(task, what, snap):
+        if verdict.level == safety.CONFIRM and not verdict.lasting and reading.forgotten(task, what, snap):
             return task.trouble(
                 f"{asked.short()} -> not repeated: you have just done exactly this, the user said yes to it and it worked. "
                 'Write {"do":"done"} if that completes the order. Only if it has to happen twice, write it again'
@@ -184,7 +185,7 @@ class Executor(OnScreen, Switching):
             self.events.highlight(target.rect, caption)
         spot = aim.spot(task, action, target, context.window, self.convention)
         self.events.pointer(spot)
-        if verdict.level == safety.CONFIRM and verdict.grant not in task.grants:
+        if verdict.level == safety.CONFIRM and not self.granted(task, verdict):
             answer = await self._confirm(task, verdict, context.window)
             if answer is None:
                 return Outcome.LOOK
@@ -195,8 +196,7 @@ class Executor(OnScreen, Switching):
             if isinstance(again, str) or not _same(context, again):
                 return task.trouble(f"{action.short()} -> not done: the screen changed while waiting for a yes")
             context = again
-            if verdict.grant:
-                task.grants.add(verdict.grant)
+            self.remember(task, verdict)
         elif self.careful:
             await asyncio.sleep(self.pause)
 
@@ -206,7 +206,7 @@ class Executor(OnScreen, Switching):
         task.trace.mark("first_action")
         task.tried.add(attempt)
         task.fresh.append(attempt)
-        confirmed = verdict.level == safety.CONFIRM
+        confirmed = verdict.level == safety.CONFIRM and not verdict.lasting  # an edit may well come twice
         task.just_approved = reading.Approved(what, task.turns, reading.frame(snap)) if confirmed else None
         task.painted += action.do == "paint"
         if action.do == "click_at" and self._before and spot:
@@ -337,6 +337,14 @@ class Executor(OnScreen, Switching):
         return "ok"
 
     # -------------------------------------------------------------- helpers
+
+    def granted(self, task: Task, verdict: safety.Verdict) -> bool:
+        return verdict.grant in task.grants or verdict.grant in self.lasting
+
+    def remember(self, task: Task, verdict: safety.Verdict) -> None:
+        """The user said yes."""
+        if verdict.grant:
+            (self.lasting if verdict.lasting else task.grants).add(verdict.grant)
 
     async def _confirm(self, task: Task, verdict: safety.Verdict, window: Window | None, first: str = "") -> bool | None:
         """`first`: what the user has to know before the question."""
