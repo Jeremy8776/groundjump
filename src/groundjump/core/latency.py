@@ -84,6 +84,9 @@ class Trace:
     def line(self) -> str:
         first = self.marks.get("first_action")
         parts = [f"first action {first:.0f} ms" if first is not None else "no action"]
+        heard = self.marks.get("sentence_heard")  # a step may run before the sentence is complete
+        if first is not None and heard is not None and first < heard:
+            parts = [f"first action {heard - first:.0f} ms before the sentence was complete"]
         parts.append(f"total {self.marks.get('finished', self.now_ms()):.0f} ms")
         for stage, values in self.stages.items():
             count = f" x{len(values)}" if len(values) > 1 else ""

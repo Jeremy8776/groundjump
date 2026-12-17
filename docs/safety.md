@@ -47,6 +47,9 @@ of the file, so it also asks about a `config.toml` of another program.
 
 Also:
 
+- **Before you have finished speaking,** only one step can run: opening an app, switching to a window or scrolling. It passes the same check,
+  and a step that would need a question does not run early. Nothing is sent, deleted, typed, pressed or paid before the sentence has ended,
+  in any mode. Names such as "reset" or "uninstall" wait as well.
 - **Slides, texts and tables:** in the mode `edits`, in programs for making documents, such as PowerPoint, Word, Excel, LibreOffice, Figma, the Craft apps and drawing apps, and on
   the pages of Google Slides, Docs and Sheets, Canva and Office on the web, it asks once whether it may edit. Your yes covers typing,
   Enter, deleting on the page and clicks it cannot read. It holds until you quit: in a browser for that one document, elsewhere for

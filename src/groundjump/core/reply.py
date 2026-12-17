@@ -17,6 +17,7 @@ from .latency import Trace
 
 END = object()
 CHARS_PER_TOKEN = 5  # generous, so that only a reply far over its limit is cut
+FIRST_LOAD, RELOAD = "This happens once", "It was not used for a while"
 PATIENT_SECONDS = 3.0  # a shorter wait needs no explanation
 
 
@@ -33,12 +34,13 @@ class Cut:
 
 
 class Reply:
-    """`items` receives actions, ActionErrors, and at the end END, a Cut or the exception that ended it."""
+    """`items` receives actions, ActionErrors, and at the end END, a Cut or the exception that ended it.
+    `loading`: FIRST_LOAD or RELOAD when the model has to be loaded before it can answer, else ""."""
 
-    def __init__(self, model: Model, request: Request, trace: Trace, first_s: float, next_s: float) -> None:
+    def __init__(self, model: Model, request: Request, trace: Trace, first_s: float, next_s: float, loading: str = "") -> None:
         self.items: asyncio.Queue[object] = asyncio.Queue()
         self._model, self._request, self._trace = model, request, trace
-        self._first_s, self._next_s = first_s, next_s
+        self._first_s, self._next_s, self._loading = first_s, next_s, loading
         self._parser = ActionStream()
         self._idle_since = time.monotonic()  # when the last line was complete
         self.started_writing = False
@@ -48,6 +50,8 @@ class Reply:
         seconds = int(time.monotonic() - self._idle_since)
         if seconds < PATIENT_SECONDS:
             return ""
+        if not self.started_writing and self._loading:
+            return f"Loading {self._model.name}, {seconds} s. {self._loading}"
         if not self.started_writing:
             return f"Waiting for {self._model.name}, {seconds} s"
         return f"{'Planning the next line to draw' if self._parser.drawing else 'Writing the next step'}, {seconds} s"

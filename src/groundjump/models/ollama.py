@@ -4,7 +4,7 @@ The reason is `num_ctx`. The compatible API cannot set it, so Ollama reserves th
 context (262,144 tokens for gemma4:26b), which pushed part of that model off a 24 GB graphics
 card. Groundjump sends about 2,000 tokens, so a small context is enough and everything fits.
 
-Docs checked 15/12/2026: docs.ollama.com/api (chat, show, tags).
+Docs checked 15/12/2026: docs.ollama.com/api (chat, show, tags, ps).
 """
 
 from __future__ import annotations
@@ -105,6 +105,14 @@ class Ollama(Model):
         self._cloud = online({**about, "name": self.model})
         self.caps = self._caps(vision, "tools" in abilities, self._cloud or self._where != HERE)
         self._can_think = "thinking" in abilities
+
+    async def loaded(self) -> bool | None:
+        try:
+            running = (await self._client.get(f"{self.base}/api/ps", timeout=0.5)).raise_for_status().json().get("models") or []
+            names = {str(entry.get(key)) for entry in running for key in ("name", "model")}
+        except (httpx.HTTPError, ValueError, AttributeError):
+            return None
+        return bool(names & {self.model, f"{self.model}:latest"})
 
     async def close(self) -> None:
         await self._client.aclose()

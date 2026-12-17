@@ -12,6 +12,7 @@ early, and then the turn starts again on a newer one: `report` replaces what it 
 
 from __future__ import annotations
 
+from collections import Counter
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -61,7 +62,37 @@ def report(task: Task, snap: Snapshot) -> None:
     if task.before and (news := changes(task.before, snap)):
         more = f", and {len(news) - MAX_CHANGES} more" if len(news) > MAX_CHANGES else ""
         task.note("after that the screen showed: " + ", ".join(news[:MAX_CHANGES]) + more)
+    if task.shown and (news := happened(task.shown, snap) + ([] if task.before else changes(task.shown, snap))):
+        more = f", and {len(news) - MAX_CHANGES} more" if len(news) > MAX_CHANGES else ""
+        task.note("the screen changed since you were last shown it: " + ", ".join(news[:MAX_CHANGES]) + more)
     task.reported = task.history[known:]
+
+
+def matters(before: Snapshot, now: Snapshot) -> bool:
+    """Whether an answer about the screen `before` may be wrong now: another window is in front, or there are other
+    things to press and to fill in. Not when only a text, a value or a clock is different."""
+    if now.window is None:
+        return False  # between two windows, for a moment
+    return _another_window(before, now) or _usable(before) != _usable(now)
+
+
+def happened(before: Snapshot, now: Snapshot) -> list[str]:
+    """What came and went, in words. A new window is all new, so then only its title."""
+    if _another_window(before, now):
+        return [f"the window in front is {quote(now.window.title, 80)}" if now.window else "there is no window in front"]
+    if frame(before) == frame(now):
+        return []  # the same things are there, and `changes` says what is different about them
+    old, new = (Counter((e.role, timeless(e.title)) for e in snap.elements if e.title) for snap in (before, now))
+    told = [f"{role} {quote(title, 60)} appeared" for role, title in new - old]
+    return told + [f"{role} {quote(title, 60)} went away" for role, title in old - new]
+
+
+def _another_window(before: Snapshot, now: Snapshot) -> bool:
+    return (before.window and before.window.id) != (now.window and now.window.id)
+
+
+def _usable(snap: Snapshot) -> Counter[tuple[str, str]]:
+    return Counter((e.role, timeless(e.title)) for e in snap.elements if e.enabled and (e.clickable or "set" in e.actions))
 
 
 def changes(before: Snapshot, now: Snapshot) -> list[str]:

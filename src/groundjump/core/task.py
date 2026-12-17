@@ -66,8 +66,19 @@ class Task:
     forgiven: set[tuple[str, int]] = field(default_factory=set)  # see `worked`
     tried: set[tuple[str, int]] = field(default_factory=set)  # (what was done, screen it was done on)
 
+    shown: Snapshot | None = None  # what the model was shown last, when the screen may have changed without it
+    interrupted: int = 0  # how often a change on screen ended the model's turn
+    begun: str = ""  # the first step of the sentence, when it ran before the sentence had ended. See talking.py
+    talking: bool = False  # the user is still saying that sentence
+    rest: str = ""  # all of that sentence, once it is complete
+
     def __post_init__(self) -> None:
         self.action_token = CancelToken(self.stop_token)
+
+    @property
+    def ahead(self) -> bool:
+        """Still on the step that ran early, so nothing may be asked yet."""
+        return bool(self.begun) and not self.said
 
     def redirect(self, text: str) -> None:
         """The user said something new: interrupt thinking and typing, but not the task."""

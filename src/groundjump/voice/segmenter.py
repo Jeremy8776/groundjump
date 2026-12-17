@@ -67,6 +67,22 @@ class Segmenter:
         """How long the current pause has lasted so far."""
         return self._silent * 30
 
+    @property
+    def serial(self) -> int:
+        """The stretch of speech that is going on, or the next one."""
+        return self._serial
+
+    @property
+    def spoken_ms(self) -> int:
+        """How much has been said in this stretch so far, without the quiet in it."""
+        return self._voiced * 30
+
+    def so_far(self) -> Piece | None:
+        """What has been said up to now, in the middle of speech. Nothing is cut off."""
+        if self._voiced < self._min_speech:
+            return None
+        return Piece(np.concatenate(self._frames), self._serial, self._spoken * FRAME, final=False)
+
     def still(self, piece: Piece) -> bool:
         """Nothing voiced has come since this early piece, and it has not been cut off yet."""
         return piece.serial == self._serial and piece.spoken == self._spoken * FRAME and self._voiced >= self._min_speech

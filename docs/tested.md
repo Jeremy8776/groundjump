@@ -39,6 +39,9 @@ On every system:
 | OpenAI, Anthropic, Gemini, LM Studio, vLLM | Tested against a simulated server only, never the real service |
 | Pauses in a sentence | Tested with made-up sound, and one British computer voice with pauses of 0.8 s. Not yet with a real person |
 | Text size | Tested automatically, and with `gemma4:26b` for unusual words |
+| Starting the first step while you still speak | Tested automatically with made-up sounds, and in the test window with one computer voice and the real speech model, for scrolling only, in a few runs. Opening an app and switching windows early were only tested on a simulated desktop. Not yet with a real person |
+| Noticing that the screen changed while the model thinks | Tested automatically on a simulated desktop, with and without events from the system. The test for the real test window is written but has not been run yet. Not tried in real apps, on macOS or on Linux |
+| Saying that a model is loading | Tested automatically, and against a simulated Ollama server. Not yet seen with a real model that was loading |
 | Speech recognition and the name | Tested with three British computer voices, clean and with added noise and echo. Not yet measured with a real accent |
 | Choosing and opening a microphone | By hand on Windows with three real microphones. Two gave sound, one opened but stayed silent, and Groundjump warns about that |
 | MCP | Tested with a small real server |
@@ -76,7 +79,10 @@ On macOS, allow your terminal under Privacy & Security, in both Accessibility an
 Groundjump is an independent project with a similar aim to OpenAI's Skydive, and is not connected to it. It falls short in these ways:
 
 - **Not one native audio and video model.** It turns speech into text, then sends text to a model. It does not
-  hear tone or watch the screen continuously.
+  hear tone or see video. It follows the list of elements in the window instead, so it misses what changes only in a picture or a film.
+- **It starts less early.** Skydive can click, type and scroll while you are still talking
+  ([its documentation](https://learn.chatgpt.com/docs/features/skydive)). Groundjump only runs a first step that is harmless, and only once
+  your next words show that it is complete.
 - **No live audio connection** to hosted voice models, and it does not talk back. It replies in text.
 - **No second safety check that reasons.** There is only the fixed check described above.
 - **English first,** both in simple orders and in the safety word lists.

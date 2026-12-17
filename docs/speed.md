@@ -39,6 +39,19 @@ How to read this:
   visible, models also pressed it and so left the game.
 - It is one small window on one computer. Large apps and web pages take longer to read. No hosted model was measured.
 
+**From the last word to the first action.** A computer voice was fed to the listener at the speed of speech, with Whisper on the card and
+no language model, on 17/12/2026. These are first figures from only 2 runs before and 3 after the change that starts the first step
+early. A longer comparison has not been finished. A negative time means that the action came while the sentence was still going on.
+
+| Sentence | Before | Now |
+|---|---|---|
+| "press new game" | 873 ms | 395 ms (318 to 881) |
+| "scroll down and then press new game" | 928 ms | -553 ms |
+| "scroll down and then press top left and then press centre" | 935 ms | -1841 ms |
+| "scroll down and then set subject to lunch on Friday" | 1022 ms | -1790 ms |
+
+Only the first step of a longer sentence starts early, and only a harmless one. The steps after it still wait for the end of the sentence.
+
 **Pauses in speech** come on top. After a complete simple order it waits 300 ms, less for "stop", and otherwise 450 ms, plus 400 ms for longer
 requests. On the card, recognition happens inside that pause. The risk: if you hesitate for 300 to 450 ms in "press Save ... as", "press Save"
 runs. Going on after a pause costs one more recognition.
