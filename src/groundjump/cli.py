@@ -11,6 +11,7 @@ from pathlib import Path
 
 from . import naming, secrets
 from .config import PLACE, STRAY, Config, ConfigError, load
+from .core.modes import MODES
 from .models import choice as model_choice
 from .models.base import ModelError
 from .platform.base import Platform, PlatformError
@@ -39,6 +40,8 @@ def _parser() -> argparse.ArgumentParser:
     shared.add_argument("--base-url", help="address of an OpenAI-compatible server")
     shared.add_argument("--effort", help="how hard the model thinks, if it supports that")
     shared.add_argument("--pace", choices=["fast", "careful"], help="careful shows every step and pauses before it")
+    shared.add_argument("--permissions", choices=list(MODES), default=argparse.SUPPRESS, help="ask: before every risky step. edits: one yes covers the edits in a document (the default). "
+                        "auto: no question for those edits and for clicks it cannot read")  # fmt: skip
     shared.add_argument("--listen", choices=["open", "push", "off"], help="always listening (the default), push to talk, or no voice")
     shared.add_argument("--mic", help="microphone for this run: a number from 'groundjump mic', or part of its name")
     shared.add_argument("--no-overlay", action="store_true", help="show status only in the terminal")
@@ -87,6 +90,7 @@ def _config(args: argparse.Namespace) -> Config:
     config.effort = args.effort or config.effort
     config.pace = args.pace or config.pace
     config.overlay = config.overlay and not args.no_overlay
+    config.permissions = getattr(args, "permissions", config.permissions)  # not None, so that it also counts before "demo"
     if args.listen == "off" or args.order:
         config.voice.enabled = False
     elif args.listen:

@@ -15,9 +15,39 @@ and drawing with the mouse in an app that is not known as a drawing app.
 **It always refuses** to read or fill password fields, answer Windows security prompts, or type commands that
 would wipe a disk.
 
+### How much it asks
+
+You choose one of three modes, with `permissions` in the settings or `--permissions` for one run. Groundjump shows the mode when it starts.
+
+| Mode | What it does |
+|---|---|
+| `ask` | Asks before every risky step, also for each edit in a document. One yes to clicks by sight covers that window until the order is done |
+| `edits` | The default. One yes covers the ordinary edits in a document, see below |
+| `auto` | Edits in a document run without a question, and so do clicks on something without a name or that it cannot read |
+
+**No mode switches the check off.** In all three, it still asks before it sends, shares, publishes, pays, deletes files, installs, closes
+without saving, types into a terminal, acts in a password manager or a security app, opens a web address you did not name, or uses an MCP
+tool that you did not trust or that has changed. What it refuses, it refuses in every mode.
+
+In `auto`, a click it cannot read still needs a yes where it could easily be one of those things: in chat, mail, password and security
+apps, terminals, code editors, file managers, system settings and installers, in a small window that talks about paying or deleting, and
+in a browser on mail, chat and payment pages, on your own network, or when it cannot read the address.
+
+**"Don't ask me again"**, as the answer to a question, is a yes. It also stops more questions of that kind in that program, or on that website,
+until you quit. "Stop asking me", "you don't need to ask again" and "yes to all" do the same, also just after your yes. For the steps
+that always need a question it counts as one yes, and Groundjump says that it will ask again next time. That goes for deleting anything outside
+a document too.
+
+**A yes has to be the whole answer.** "Yes and open Notepad" is a new order, and the step it asked about is not done. The name
+you gave it may be in there: "yes, Bob" and "yes and then Bob" are a yes.
+
+**Only you choose the mode.** It is read once, at the start. There is no order, no action for the model and no tool that changes it, and
+text on the screen cannot either. Any step that may write to the settings of Groundjump is a question in every mode. It goes by the name
+of the file, so it also asks about a `config.toml` of another program.
+
 Also:
 
-- **Slides, texts and tables:** in programs for making documents, such as PowerPoint, Word, Excel, LibreOffice, Figma, the Craft apps and drawing apps, and on
+- **Slides, texts and tables:** in the mode `edits`, in programs for making documents, such as PowerPoint, Word, Excel, LibreOffice, Figma, the Craft apps and drawing apps, and on
   the pages of Google Slides, Docs and Sheets, Canva and Office on the web, it asks once whether it may edit. Your yes covers typing,
   Enter, deleting on the page and clicks it cannot read. It holds until you quit: in a browser for that one document, elsewhere for
   that program. It still asks every time before it sends, shares, pays, installs, deletes a file or closes something.
@@ -52,6 +82,9 @@ Also:
 - The check looks for risky words. The English list is thorough. German, French and Spanish only cover common
   buttons. In other languages, risky buttons will often not be noticed.
 - A button with a harmless name that does something harmful will get through.
+- In `auto`, so will a button without a name, in an app or on a website that is not on the lists above. If it sends or pays, nothing asks you.
+- An MCP tool you trust runs without a question. If it can write files, it could also change the settings of Groundjump. It is only asked
+  about when the folder `.groundjump` is in what it is given.
 - Hostile text on a web page may still mislead a model into harmless-looking steps.
 - A misled model could also draw something misleading over a window. Clicks go through drawings to the app below, so say
   `clear the drawing` before you click on something that is covered.

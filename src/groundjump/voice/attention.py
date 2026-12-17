@@ -13,7 +13,8 @@ import time
 from collections.abc import Callable
 from difflib import SequenceMatcher
 
-from ..core.fastpath import is_no, is_stop, is_yes, normalise_words
+from ..core import answers
+from ..core.fastpath import is_stop, normalise_words
 from .endings import only_an_opening
 
 WINDOW_SECONDS = 10.0
@@ -121,17 +122,19 @@ class Attention:
         """(order, what to do then): "" nothing, "wake", "call" (wake and say so) or "ignored"."""
         if is_stop(text):  # always counts, because stopping by mistake is cheap
             return text, ""
+        if confirming and answers.names(text, self.name) and answers.reply(text, self.name) is not None:
+            return answers.without_name(text, self.name), "wake"  # "yes and then Bob". So it is not for somebody else
         named = addressed(text, self.name)
         if named is None:
             named = called_last(text, self.name)
-        answer = (confirming or asking) and (is_yes(named or text) or is_no(named or text))
+        answer = (confirming or asking) and answers.reply(named or text) is not None
         if named is not None:
             if not named or (is_chatter(named) and not answer and not only_an_opening(named)):
                 return None, "call"
             return named, "wake"
         if is_chatter(text) and not answer:
             return None, ""
-        if (self._clock() > self._until and not awake) or (confirming and not (is_yes(text) or is_no(text))):
+        if (self._clock() > self._until and not awake) or (confirming and answers.reply(text) is None):
             return None, "ignored"
         if only_a_misheard_name(text, self.name):
             return None, "call"

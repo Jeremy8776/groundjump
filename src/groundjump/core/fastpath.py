@@ -29,10 +29,10 @@ _HALT = r"(?:stop|cancel|abort|halt|never ?mind|forget it)"
 _STOP = re.compile(
     rf"(?:(?:ok|okay|oh|no|please|just|hey|right|wait|hang on|hold on) )*{_HALT}(?: (?:{_HALT}|it|that|this|there|now|everything|please|no|wait))*"
 )
-_AGREE = r"(?:yes|yeah|yep|yup|sure|ok|okay|confirm(?:ed)?|of course|(?:please )?(?:go ahead|go on|do it|do that|send it))"
-_YES = re.compile(rf"{_AGREE}(?: (?:{_AGREE}|then|please|thanks|thank you))*")
-_REFUSE = r"(?:no|nope|nah|deny|not now|not yet|leave it|(?:please )?(?:dont|do not)(?: (?:do|send|press) (?:it|that))?)"
-_NO = re.compile(rf"{_REFUSE}(?: (?:{_REFUSE}|thanks|thank you|please))*")
+AGREE = r"(?:yes|yeah|yep|yup|sure|ok|okay|confirm(?:ed)?|of course|(?:please )?(?:go ahead|go on|do it|do that|send it))"
+_YES = re.compile(rf"{AGREE}(?: (?:{AGREE}|then|please|thanks|thank you))*")
+REFUSE = r"(?:no|nope|nah|deny|not now|not yet|leave it|(?:please )?(?:dont|do not)(?: (?:do|send|press) (?:it|that))?)"
+_NO = re.compile(rf"{REFUSE}(?: (?:{REFUSE}|thanks|thank you|please))*")
 
 _COUNTS = {"once": 1, "twice": 2, "a": 1, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "ten": 10}
 _COUNT = r"(?:\s+(?P<n>\d+|once|twice|one|two|three|four|five|ten)(?:\s+times?)?)?"

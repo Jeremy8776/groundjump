@@ -14,6 +14,7 @@ from .commands.base import CommandRegistry
 from .commands.mcp import McpProvider
 from .commands.pins import Pins
 from .config import HOME, Config, ConfigError
+from .core import modes
 from .core.engine import Engine, EngineConfig
 from .core.events import Events
 from .core.eyes import Eyes
@@ -144,10 +145,11 @@ class App:
             model,
             self.events,
             commands=commands,
-            config=EngineConfig(careful=config.pace == "careful"),
+            config=EngineConfig(careful=config.pace == "careful", permissions=config.permissions),
             trace_log=TraceLog(HOME / "latency.jsonl" if config.log_latency else None),
             eyes=Eyes(HOME / "pointing.json"),
         )
+        print(f"  permissions: {modes.described(config.permissions)}")
         self.engine.shown.visible = overlay
         if (size := textsize.remembered()) is not None:
             self.engine.shown.size = size

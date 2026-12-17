@@ -15,9 +15,10 @@ from collections.abc import Callable
 from typing import Any
 
 from ..config import Config
+from ..core.answers import reply
 from ..core.engine import Engine
 from ..core.events import Events
-from ..core.fastpath import is_no, is_stop, is_yes, opens_an_order
+from ..core.fastpath import is_stop, opens_an_order
 from ..core.latency import Trace
 from .attention import Attention, addressed
 from .base import Transcriber, VoiceError
@@ -217,7 +218,7 @@ class VoiceControl:
     def _patience(self, order: str) -> float:
         """Voice thread. An answer that was asked for is not a sentence of its own kind: "to", "the blue one"."""
         waiting = self.engine.waiting_for
-        if is_stop(order) or (waiting == "confirm" and (is_yes(order) or is_no(order))):
+        if is_stop(order) or (waiting == "confirm" and reply(order, self.attention.name) is not None):
             return 0.0
         if waiting == "question":
             return A_MOMENT

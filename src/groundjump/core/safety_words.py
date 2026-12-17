@@ -139,6 +139,15 @@ MESSENGERS = frozenset({
     "slack", "teams", "ms-teams", "discord", "whatsapp", "telegram", "signal", "messenger", "skype", "messages",
     "element", "zoom",
 })  # fmt: skip
+MAIL = frozenset({
+    "outlook", "olk", "hxoutlook", "microsoft outlook", "mail", "thunderbird", "evolution", "geary", "kmail", "spark", "mailspring", "em client",
+    "mailclient", "betterbird", "airmail", "superhuman",
+})  # fmt: skip
+# Settings of the computer, shops for apps, and the frame that Windows puts around both.
+SYSTEM_APPS = frozenset({
+    "systemsettings", "applicationframehost", "control", "system settings", "system preferences", "gnome-control-center", "systemsettings5",
+    "winstore.app", "app store", "gnome-software", "msiexec", "installer", "rundll32", "dllhost",
+})  # fmt: skip
 GUARDED_APPS = frozenset({
     "1password", "bitwarden", "keepass", "keepassxc", "lastpass", "dashlane", "protonpass", "regedit", "keychain access",
     "taskmgr", "diskmgmt", "mmc",
@@ -157,6 +166,15 @@ PAGE_EDIT = re.compile(
     r"(?:delete|remove|clear|reset|erase) (?:the |this |selected )?"
     r"(?:slides?|text|text box|row|column|cells?|contents|table|shape|image|picture|object|background|formatting|page break|layout|animation|transition)s?"
 )
+# The titles of dialogs that list files, and the words of one that is about to delete some.
+FILE_DIALOG = re.compile(
+    r"(?:save|open|browse|save (?:as|a copy|file|copy as|this file)|open file|select (?:a )?(?:file|folder)|choose (?:a )?(?:file|folder)|insert (?:picture|file|video|audio|object)|"
+    r"export(?: as)?|import|speichern unter|öffnen|enregistrer sous|ouvrir|guardar como|abrir|(?:confirm )?(?:file|folder|multiple file) delete|delete (?:file|folder)s?)"
+)
+DELETES_FILE = re.compile(
+    r"\b(?:delete|remove|erase|discard|recycle|move)\b.*\b(?:files?|folders?|permanently|recycle bin|trash|bin)\b|\bpermanently delete"
+)
+UNSAVED = re.compile(r"\b(?:dont save|without saving|discard changes|save (?:your |the )?changes|nicht speichern|ne pas enregistrer|no guardar)\b")
 # Where holding the mouse down and moving it draws a line. Anywhere else that could move or select things.
 DRAWING_APPS = frozenset({
     "mspaint", "paintstudio", "paintdotnet", "photoshop", "illustrator", "krita", "gimp", "inkscape", "figma", "affinity",
