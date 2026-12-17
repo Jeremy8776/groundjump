@@ -40,7 +40,7 @@ On every system:
 | Pauses in a sentence | Tested with made-up sound, and one British computer voice with pauses of 0.8 s. Not yet with a real person |
 | Text size | Tested automatically, and with `gemma4:26b` for unusual words |
 | Starting the first step while you still speak | Tested automatically with made-up sounds, and in the test window with one computer voice and the real speech model, with scrolling as the first step. Opening an app and switching windows early were only tested on a simulated desktop. Not yet with a real person |
-| Noticing that the screen changed while the model thinks | Tested automatically on a simulated desktop, with and without events from the system. In the test window, the model was asked again 109 ms after a new button was made to appear, in one timed run. Not tried in real apps, on macOS or on Linux |
+| Noticing that the screen changed while the model thinks | Tested automatically on a simulated desktop, with and without events from the system. In the test window, the model was asked again 109 ms after a new button was made to appear, in one timed run. Windows that take longer than 250 ms to read, such as long web pages and chats, are not watched while the model thinks. Not tried in real apps, on macOS or on Linux |
 | Saying that a model is loading | Tested automatically, and against a simulated Ollama server. Seen once with `gemma4:26b` while Ollama loaded it |
 | Speech recognition and the name | Tested with three British computer voices, clean and with added noise and echo. Not yet measured with a real accent |
 | Choosing and opening a microphone | By hand on Windows with three real microphones. Two gave sound, one opened but stayed silent, and Groundjump warns about that |

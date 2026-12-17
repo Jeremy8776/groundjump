@@ -1,6 +1,7 @@
 """Keeping up with a screen that changes by itself, and telling a running task about it."""
 
 import asyncio
+import time
 from dataclasses import replace
 
 import pytest
@@ -143,3 +144,30 @@ async def test_the_rest_of_a_sentence_meets_the_screen_as_it_is_by_then():
         await rig.until(lambda: rig.engine.live.snap.window.id == 2)
         rig.engine.submit("open notepad and then press find", begun=True)
         assert (await rig.finish())["ok"] and rig.done == ["open notepad", "click Find"]
+
+
+async def test_the_rest_of_a_sentence_waits_for_a_window_that_is_still_filling():
+    platform = Telling()
+    async with Rig(platform=platform, settle_limit_ms=400, settle_step_ms=40) as rig:
+        rig.engine.begin("open notepad")
+        await rig.until(lambda: "listening" in [e["state"] for e in rig.of("status")])
+        platform.happens(lambda: (setattr(platform, "window", replace(platform.window, id=2, title="Notepad")), platform.elements.clear()))
+        await rig.until(lambda: rig.engine.live.snap.window.id == 2)
+        asyncio.get_running_loop().call_later(0.02, platform.happens, lambda: platform.add(button("Find")))
+        rig.engine.submit("open notepad and then press find", begun=True)
+        assert (await rig.finish())["ok"] and rig.done == ["open notepad", "click Find"] and not rig.model.requests
+
+
+async def test_an_action_never_waits_behind_a_look_at_a_slow_window(monkeypatch):
+    monkeypatch.setattr(live, "SLOW_S", 0.02)
+    platform = Telling()
+    read = platform.snapshot
+    monkeypatch.setattr(platform, "snapshot", lambda: (time.sleep(0.05), read())[1])
+    async with Rig([DONE], platform=platform, delay=0.3) as rig:
+        rig.engine.submit("make it heavy")
+        await rig.until(lambda: rig.model.requests)
+        looks = platform.looks
+        platform.happens(lambda: platform.add(button("Late")))
+        await rig.finish()
+        assert platform.looks <= looks + 1  # only the one that confirms the first
+        assert len(rig.model.requests) == 1

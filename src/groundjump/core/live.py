@@ -13,6 +13,8 @@ Invariants:
   every UNTOLD_S on a system that cannot tell, and every TOLD_S on one that can, as some apps tell nobody.
 - It asks for events without waiting, because there is one worker thread and an action must never queue behind it.
 - It rests REST times as long as a look took. So a large page that never holds still cannot keep the app busy.
+- A look that has begun cannot be broken off, and an action would wait behind it. So a window that is slow to read is
+  not guarded: there, the next action finds out for itself, as each one looks up its target again.
 - `watch` comes before the snapshot, so that nothing between two looks is missed. The Settler calls `watch` again
   before each action, and neither follows nor guards while an action runs.
 - Nothing is followed while Groundjump has nothing to do.
@@ -37,6 +39,7 @@ if TYPE_CHECKING:
 STEP_S = 0.05  # between two questions whether anything has changed
 UNTOLD_S, TOLD_S = 1.0, 3.0
 REST = 4
+SLOW_S = 0.25  # a window that takes longer to read than this is not read beside the model
 
 
 class Changed(Stale):
@@ -47,15 +50,23 @@ class Live:
     def __init__(self, worker: Worker) -> None:
         self.worker = worker
         self.snap: Snapshot | None = None
+        self._took = 0.0  # seconds, for the last look
         self._following: asyncio.Future[None] | None = None
 
     async def look(self) -> Snapshot:
         self.snap = snap = await self.worker.run(self._look)
         return snap
 
+    @property
+    def slow(self) -> bool:
+        return self._took > SLOW_S
+
     def _look(self) -> Snapshot:
         self.worker.platform.watch()
-        return self.worker.platform.snapshot()
+        started = time.monotonic()
+        snap = self.worker.platform.snapshot()
+        self._took = time.monotonic() - started
+        return snap
 
     async def newer(self, known: Snapshot) -> tuple[Snapshot, float]:
         """Waits until the window shows something else than `known`. Also returns how long reading it took."""
@@ -95,10 +106,11 @@ class Live:
         await look.held()
         known = look.snap
         try:
-            while True:
+            while not self.slow:
                 known, took = await self.newer(known)
                 if matters(look.snap, known):
                     raise Changed(known, took)
         except PlatformError:  # it cannot be read just now. The next action finds that out for itself
-            await asyncio.Event().wait()
-            raise
+            pass
+        await asyncio.Event().wait()  # until it is cancelled
+        raise AssertionError
