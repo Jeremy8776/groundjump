@@ -108,7 +108,7 @@ async def test_a_question_and_a_wait_are_timed_and_a_wait_ends_when_the_user_spe
 async def test_the_simple_part_of_a_mixed_order_runs_once():
     async with Rig([say({"do": "done"})]) as rig:
         rig.engine.prewarm()
-        await rig.until(lambda: rig.engine._seen())
+        await rig.until(lambda: rig.engine.glance.seen())
         await rig.order("press urgent then write a poem about lunch")
         assert rig.done == ["click Urgent"]
 
@@ -426,7 +426,7 @@ async def test_pictures_are_only_taken_when_asked_for():
 async def test_a_prewarmed_look_at_the_screen_is_used():
     async with Rig() as rig:
         rig.engine.prewarm()
-        await rig.until(lambda: rig.engine._warm.done())
+        await rig.until(lambda: rig.engine.glance.seen() is not None)
         assert "Subject" not in rig.engine.screen_names() and "Bold" in rig.engine.screen_names()
         assert "snapshot_wait" in (await rig.order("press bold"))["timing"]
         assert rig.done == ["click Bold"]
@@ -435,7 +435,7 @@ async def test_a_prewarmed_look_at_the_screen_is_used():
 async def test_something_new_on_screen_is_found_after_a_prewarmed_miss():
     async with Rig() as rig:
         rig.engine.prewarm()
-        await rig.until(lambda: rig.engine._warm.done())
+        await rig.until(lambda: rig.engine.glance.seen() is not None)
         rig.platform.add(button("Italic"))
         await rig.order("press italic")
         assert rig.done == ["click Italic"] and not rig.model.requests

@@ -32,11 +32,11 @@ EMAIL = "write Andrew an email about lunch on Friday, his address is andrew@exam
 SPOKEN = ("press new game", "press top left", "scroll down", "set subject to lunch on Friday")
 
 
-async def run(spec: str, runs: int) -> int:
+async def run(spec: str, runs: int, click_rounds: int | None = None) -> int:
     spec = spec or await pick_local_model()
     model = create_model(spec) if spec else None
     if model and model.caps.paid:
-        requests = _rounds(runs) + 1 + rounds_for(runs) * (TARGET_COUNT + 1)  # the click parts make the most
+        requests = _rounds(runs) + 1 + rounds_for(runs, click_rounds) * (TARGET_COUNT + 1)  # the click parts make the most
         print(f"{model.name} is a paid service. This makes about {requests} requests to it.")
         if (await asyncio.to_thread(input, "Go on? (yes/no) ")).strip().casefold() != "yes":
             return 1
@@ -47,7 +47,7 @@ async def run(spec: str, runs: int) -> int:
         else:
             print("No model: skipped the model part.")
     await _speech()
-    await run_clicks(create_model(spec) if spec else None, runs)  # a model is closed after use, so make a new one
+    await run_clicks(create_model(spec) if spec else None, runs, click_rounds)  # a model is closed after use, so make a new one
     return 0
 
 

@@ -130,3 +130,11 @@ def test_the_snapshot_time_is_what_the_pretend_window_takes():
     slow = asyncio.run(clicks.simulated(snapshot_ms=400, runs=10))[1]  # targets: one look per click
     fast = asyncio.run(clicks.simulated(snapshot_ms=50, runs=10))[1]
     assert slow.median_ms > fast.median_ms
+
+
+def test_the_click_games_play_as_many_rounds_as_asked() -> None:
+    assert clicks.rounds_for(20) == 2 and clicks.rounds_for(5) == 1
+    assert clicks.rounds_for(20, 10) == 10 and clicks.rounds_for(200, 1) == 1
+    few = asyncio.run(clicks.simulated(runs=10))[0]
+    many = asyncio.run(clicks.simulated(runs=10, rounds=3))[0]
+    assert not isinstance(few, str) and not isinstance(many, str) and many.right == 3 * few.right

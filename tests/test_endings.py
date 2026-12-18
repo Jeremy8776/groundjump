@@ -132,7 +132,7 @@ async def test_it_knows_which_orders_are_complete():
     async with Rig() as rig:
         assert rig.engine.knows("scroll down") and rig.engine.knows("open notepad") and not rig.engine.knows("press send")
         rig.engine.prewarm()
-        await rig.until(lambda: rig.engine._seen())
+        await rig.until(lambda: rig.engine.glance.seen())
         assert rig.engine.knows("press send") and not rig.engine.knows("format this")
 
 

@@ -32,7 +32,7 @@ How to read this:
   this is no direct comparison. Where the model must think before every press, Groundjump is **far below** it.
 - "Read which button is next" is the hardest for small local models. In a round that fails, the model loses its place, presses
   Start again or repeats itself, and Groundjump stops it. The results differ a lot from run to run, and `bench` plays only
-  two rounds, so your own figure can be anything from none to all. Another 10 rounds with `gemma4:26b`, an hour earlier, were all
+  two rounds, so your own figure can be anything from none to all. `uv run groundjump bench --rounds 10` plays ten. Another 10 rounds with `gemma4:26b`, an hour earlier, were all
   finished without a wrong press, and two later ones were finished with 70 wrong presses. `gemma4:latest` and `llama3.1:8b` finished no round when last
   measured, before the latest changes.
 - The window shows its Next button only during the second test, and hides Start next during the third. With that button

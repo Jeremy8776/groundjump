@@ -26,6 +26,7 @@ from .elements import Snapshot, clip
 from .events import Events
 from .executor import Executor
 from .eyes import Eyes
+from .glance import Glance
 from .latency import Trace, TraceLog, whereabouts
 from .prompt import system_prompt
 from .reply import END, Cut, Reply
@@ -37,7 +38,6 @@ from .worker import Worker
 
 log = logging.getLogger("groundjump")
 IDLE_TURNS = 3  # in a row. Enough for something slow to load
-WARM_SECONDS = 6.0  # how old an early look at the screen may be
 
 
 @dataclass
@@ -80,6 +80,7 @@ class Engine:
         self.commands = commands or CommandRegistry()
         self.worker = Worker(platform)
         self.platform = platform
+        self.glance = Glance(self.worker, platform)
         cfg = self.config
         self.settler = Settler(self.worker, platform, cfg.settle_change_ms, cfg.settle_limit_ms, cfg.settle_step_ms)
         self.trace_log = trace_log or TraceLog(None)
@@ -100,7 +101,6 @@ class Engine:
         self._earlier: deque[str] = deque(maxlen=3)
         self._unfinished: tuple[Task, str] | None = None  # the last order that did not get done, and its line in `_earlier`
         self._loop: asyncio.AbstractEventLoop | None = None
-        self._warm: asyncio.Future[Snapshot] | None = None
         self._answered_at = float("-inf")  # when the model last finished a reply
 
     # ------------------------------------------------------------ lifecycle
@@ -268,7 +268,7 @@ class Engine:
             self.events.status("idle" if state == "done" else state, text)
 
     async def _work(self, task: Task) -> str:
-        snap, early = await self._first_look(task)
+        snap, early = await self.glance.first(task)
         look = Look(snap)
         while True:
             if task.inbox:  # a simple order is never matched on a screen that has not held still
@@ -282,7 +282,7 @@ class Engine:
                 if early and len(task.goals) > known and len(task.tried) == acted:
                     early = False
                     task.goals.pop()
-                    outcome, snap = await self._order(task, text, await self._snapshot(task))
+                    outcome, snap = await self._order(task, text, await self.glance.snapshot(task))
                 if outcome is Outcome.DENIED and not task.inbox:
                     return "OK, I left it."
                 look = Look(snap)
@@ -309,7 +309,7 @@ class Engine:
             if task.touched:
                 look = await self.settler.look(task, snap, speculate=not self.model.caps.paid)
             else:  # it only read or looked, so there is nothing to wait for
-                look = Look(await self._snapshot(task))
+                look = Look(await self.glance.snapshot(task))
             snap = look.snap
             if steps == tried and snap.signature() == old:
                 task.idle += 1  # it only waited, looked or talked, and nothing happened
@@ -371,7 +371,7 @@ class Engine:
                 with task.trace.span("learn_pointing"):
                     if not await self.eyes.learn(self.model, self.platform.caps.name, task.redirected):
                         return Outcome.LOOK, look.snap
-                look = Look(await self._snapshot(task))  # that took seconds
+                look = Look(await self.glance.snapshot(task))  # that took seconds
             try:
                 return await self._turn(task, look), look.snap
             except Stale as stale:
@@ -466,50 +466,20 @@ class Engine:
     # --------------------------------------------------------------- screen
 
     def prewarm(self) -> None:
-        """The talk key went down: read the screen while the user is still speaking.
-
-        Safe to act on, because every action reads its target again before it runs."""
+        """The talk key went down: read the screen while the user is still speaking."""
         if not self.busy:
-            self._warm = asyncio.ensure_future(self.worker.run(self.platform.snapshot))
-            self._warm.add_done_callback(lambda f: f.cancelled() or f.exception())
-
-    def _seen(self) -> Snapshot | None:
-        """The prewarmed screen, once it is there. Any thread may ask."""
-        warm = self._warm
-        return warm.result() if warm and warm.done() and not warm.cancelled() and not warm.exception() else None
+            self.glance.start()
 
     def screen_names(self) -> list[str]:
-        """Names on the prewarmed screen, to help speech recognition."""
-        snap = self._seen()
-        return [e.name for e in snap.elements if e.clickable and 2 < len(e.name) < 30] if snap else []
+        """Names on the prewarmed screen, to help speech recognition. Any thread may ask."""
+        return self.glance.names()
 
     def knows(self, text: str) -> bool:
         """Whether this is a simple order that can be carried out as it is. Any thread may ask."""
         if self._unfinished and not self.busy and fastpath.is_resume(text):
             return True
-        snap = self._seen() or Snapshot(None)
+        snap = self.glance.seen() or Snapshot(None)
         return fastpath.plan(text, snap, self.platform.shortcuts, self.platform.has_app) is not None
-
-    async def _first_look(self, task: Task) -> tuple[Snapshot, bool]:
-        """(snapshot, whether it was taken before the order came in)."""
-        warm, self._warm = self._warm, None
-        if warm:
-            with task.trace.span("snapshot_wait"):
-                try:
-                    snap = await warm
-                    if time.monotonic() - snap.taken_at < WARM_SECONDS:
-                        return snap, True
-                except PlatformError:
-                    pass
-        return await self._snapshot(task), False
-
-    async def _snapshot(self, task: Task) -> Snapshot:
-        started = time.monotonic()
-        with task.trace.span("snapshot"):
-            snap = await self.worker.run(self.platform.snapshot)
-        if time.monotonic() - started > 1:  # only how much there was, never what
-            task.trace.step(f"slow_read:{len(snap.elements)}{'+' if snap.truncated else ''}")
-        return snap
 
 
 def _as_listed(goal: str) -> str:
