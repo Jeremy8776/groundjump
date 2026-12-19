@@ -1,5 +1,6 @@
 """The Muse session against a pretend server: what is sent, what is paid, and what an error may say."""
 
+import asyncio
 import base64
 import json
 
@@ -144,6 +145,48 @@ async def test_events_come_out_as_type_and_fields_with_sound_as_bytes():
         ("closed", {"why": "ConnectionError"}),
     ]
     assert not session.open_now
+
+
+async def test_a_session_nobody_can_read_any_more_is_hung_up():
+    for last in (b"skipped", ConnectionError("gone")):
+        server = Server(frames=[{"type": "ok"}, last])
+        session = await MuseSession.open(KEY, connect=server)
+        kinds = [kind async for kind, _ in session.events()]
+        assert kinds[0] == "ok" and server.closed == 1 and not session.open_now
+
+
+async def test_a_server_that_never_answers_the_handshake_is_left(monkeypatch):
+    class Silent(Server):
+        async def recv(self) -> str:
+            await asyncio.sleep(60)
+            return ""
+
+    monkeypatch.setattr(muse, "HANDSHAKE_SECONDS", 0.01)
+    server = Silent()
+    with pytest.raises(VoiceError, match="did not open"):
+        await MuseSession.open(KEY, connect=server)
+    assert server.closed == 1
+
+
+async def test_stopping_while_the_session_opens_hangs_up():
+    class Slow(Server):
+        async def recv(self) -> str:
+            await asyncio.sleep(60)
+            return ""
+
+    server = Slow()
+    opening = asyncio.ensure_future(MuseSession.open(KEY, connect=server))
+    await asyncio.sleep(0.01)
+    opening.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await opening
+    assert server.closed == 1
+
+
+def test_only_the_name_that_says_meta_is_read_as_its_key():
+    from groundjump.secrets import ENV_NAMES
+
+    assert ENV_NAMES["meta"] == ("META_MODEL_API_KEY",)
 
 
 async def test_time_and_cost_stop_when_the_session_is_closed():

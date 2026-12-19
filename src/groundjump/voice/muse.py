@@ -16,6 +16,7 @@ handshake and cannot change later.
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import json
 import time
@@ -36,6 +37,7 @@ SILENCE = bytes(FRAME_BYTES)
 PRICE_PER_MINUTE = 0.02  # US dollars, counted per second
 ENDPOINTING_MS = (200, 400, 600, 800, 1000)
 LONGEST_SECONDS = 60 * 60  # the server closes a session after this
+HANDSHAKE_SECONDS = 15.0  # a server that does not answer the first frame is left
 
 INSTRUCTIONS = (
     "You are the voice of Groundjump, a program that controls the user's computer for them. "
@@ -160,11 +162,15 @@ class MuseSession:
         except Exception as exc:  # noqa: BLE001  (no network, a refused connection, a timeout: all mean no session)
             raise VoiceError(f"could not reach Muse ({type(exc).__name__})") from None
         try:
-            await socket.send(json.dumps(first))
-            reply = json.loads(await socket.recv())
+            async with asyncio.timeout(HANDSHAKE_SECONDS):
+                await socket.send(json.dumps(first))
+                reply = json.loads(await socket.recv())
         except Exception as exc:  # noqa: BLE001
             await _shut(socket)
             raise VoiceError(f"Muse did not open a session ({type(exc).__name__})") from None
+        except BaseException:  # stopped while it opened: the time is paid from the handshake on, so hang up
+            await _shut(socket)
+            raise
         if reply.get("type") != "session.created":
             await _shut(socket)
             raise VoiceError(f"Muse refused the session: {_problem(reply, key)}")
@@ -210,7 +216,10 @@ class MuseSession:
         await self._socket.send(event("response.cancel"))
 
     async def events(self) -> AsyncIterator[tuple[str, dict[str, Any]]]:
-        """(type, fields) for every server event, until the connection ends. Sound is in "delta", as bytes."""
+        """(type, fields) for every server event, until the connection ends. Sound is in "delta", as bytes.
+
+        When this ends for any reason, a frame that cannot be read included, the session is closed: one
+        that nobody listens to would only cost money."""
         try:
             async for raw in self._socket:
                 if isinstance(raw, bytes):
@@ -223,9 +232,10 @@ class MuseSession:
         except Exception as exc:  # noqa: BLE001  (the connection dropped: the session is over)
             yield "closed", {"why": type(exc).__name__}
         finally:
-            self._closed = self._closed or self._clock()
+            await self.close()
 
     async def close(self) -> None:
+        """Hangs up. Safe to call again, and it does not raise."""
         if self._closed is None:
             self._closed = self._clock()
             await _shut(self._socket)
