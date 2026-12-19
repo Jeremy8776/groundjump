@@ -13,6 +13,7 @@ ENV_NAMES = {
     "anthropic": ("ANTHROPIC_API_KEY",),
     "gemini": ("GEMINI_API_KEY", "GOOGLE_API_KEY"),
     "custom": ("GROUNDJUMP_API_KEY",),
+    "meta": ("META_MODEL_API_KEY", "MODEL_API_KEY"),  # for the Muse voice only, see voice/muse.py. It is no model provider
 }
 
 
