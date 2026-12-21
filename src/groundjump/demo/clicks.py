@@ -19,9 +19,10 @@ from .clicks_sim import PretendBoard
 from .window import DemoWindow
 
 
-def rounds_for(runs: int) -> int:
-    """`runs` is the bench's sample count. Each round is nine clicks or thirty targets."""
-    return max(1, runs // 10)
+def rounds_for(runs: int, rounds: int | None = None) -> int:
+    """`runs` is the bench's sample count. Each round is nine clicks or thirty targets. `rounds` asks for a number
+    of its own: results differ a lot between rounds, so a figure from two of them says little."""
+    return max(1, rounds if rounds is not None else runs // 10)
 
 
 class RealBoard:
@@ -53,9 +54,9 @@ class RealBoard:
         self.close()
 
 
-async def run(model: Model | None, runs: int) -> list[Result | str]:
+async def run(model: Model | None, runs: int, rounds: int | None = None) -> list[Result | str]:
     """Each part gets its own test window, so one part cannot leave state behind for the next."""
-    rounds = rounds_for(runs)
+    rounds = rounds_for(runs, rounds)
     print("\nClicks in the test window, judged from what the window recorded:")
     results: list[Result | str] = []
     with RealBoard() as board:
@@ -70,9 +71,11 @@ async def run(model: Model | None, runs: int) -> list[Result | str]:
     return results
 
 
-async def simulated(*, snapshot_ms: float = 100.0, press_ms: float = 5.0, runs: int = 20) -> list[Result | str]:
+async def simulated(
+    *, snapshot_ms: float = 100.0, press_ms: float = 5.0, runs: int = 20, rounds: int | None = None
+) -> list[Result | str]:
     """The same three parts on the pretend window, with scripted models. Times are on its clock."""
-    rounds = rounds_for(runs)
+    rounds = rounds_for(runs, rounds)
     timing = {"snapshot_ms": snapshot_ms, "press_ms": press_ms}
     results: list[Result | str] = [
         await known_order(PretendBoard(**timing), PolicyModel(known_policy()), rounds),

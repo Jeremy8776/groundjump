@@ -88,6 +88,21 @@ def test_tables_are_read_by_their_visible_rows_only() -> None:
     assert shown == ["Row 0", "Row 1", "Row 2"]
 
 
+def test_a_table_gives_its_column_titles_before_its_rows() -> None:
+    _, platform, parts = rig()
+    rows = [node(PID, "AXRow", (110, 320 + 20 * n, 300, 20), AXTitle=f"Row {n}") for n in range(3)]
+    for row in rows:
+        row.actions = ("AXPress",)
+    title = node(PID, "AXButton", (110, 300, 150, 20), AXTitle="Date")
+    header = node(PID, "AXGroup", (110, 300, 300, 20)).add(title)
+    table = node(PID, "AXTable", (110, 300, 300, 80)).add(*rows)
+    table.attrs.update(AXVisibleRows=rows, AXHeader=header)
+    header.parent = table
+    parts["group"].add(table)
+    shown = [(e.name, e.actions) for e in platform.snapshot().elements if e.name == "Date" or e.name.startswith("Row")]
+    assert shown[0] == ("Date", {"click"}) and [name for name, _ in shown[1:]] == ["Row 0", "Row 1", "Row 2"]
+
+
 def test_an_open_menu_outside_its_window_is_still_read() -> None:
     _, platform, parts = rig()
     item = node(PID, "AXMenuItem", (120, 560, 150, 22), AXTitle="Copy")

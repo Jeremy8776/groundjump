@@ -28,7 +28,7 @@ ROLES = {
 }  # fmt: skip
 ATTRIBUTES = [
     "AXRole", "AXSubrole", "AXTitle", "AXDescription", "AXValue", "AXEnabled", "AXFocused", "AXPosition", "AXSize",
-    "AXHelp", "AXPlaceholderValue", "AXSelected", "AXExpanded", "AXVisibleRows", "AXVisibleChildren", "AXChildren",
+    "AXHelp", "AXPlaceholderValue", "AXSelected", "AXExpanded", "AXHeader", "AXVisibleRows", "AXVisibleChildren", "AXChildren",
 ]  # fmt: skip
 WINDOW_ATTRIBUTES = ["AXTitle", "AXPosition", "AXSize"]
 # Apple's role documentation gives these the AXPress action, so there is no need to ask. If one lacks it after all,
@@ -45,6 +45,7 @@ NEVER_PRESSED = frozenset({
     "AXIncrementor", "AXTabGroup", "AXSheet", "AXDrawer", "AXGrowArea", "AXRuler", "AXProgressIndicator",
 })  # fmt: skip
 SETTABLE = frozenset({"AXTextField", "AXTextArea", "AXComboBox", "AXSearchField"})
+TABLES = frozenset({"AXTable", "AXOutline"})  # read by their visible rows, plus the header
 CLIPS = frozenset({"AXScrollArea"})  # what lies outside one of these is scrolled away
 UNCLIPPED = frozenset({"AXMenu"})  # an open menu may stand outside its window
 MAX_PARENTS = 12  # how far up a hit test may be from the element meant
@@ -159,9 +160,10 @@ class Reader:
         web = handle.web or ax_role == "AXWebArea"
         if ax_role in CLIPS and seen is not None:
             clip = seen
-        rows = got["AXVisibleRows"] if ax_role in {"AXTable", "AXOutline"} else None
-        # shortcut: only the visible rows of a table, so its header row is left out. Read AXHeader when it is missed.
+        rows = got["AXVisibleRows"] if ax_role in TABLES else None
         children = [] if hidden else list(rows if rows is not None else got["AXVisibleChildren"] or got["AXChildren"] or [])
+        if rows is not None and not hidden and got["AXHeader"] is not None:
+            children.insert(0, got["AXHeader"])  # the column titles are not among the rows
         kids = [Handle(child, clip, web) for child in children]
         password = got["AXSubrole"] == "AXSecureTextField"
         actions = self._actions(handle.ref, ax_role, web)

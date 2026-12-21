@@ -58,6 +58,7 @@ def _parser() -> argparse.ArgumentParser:
     bench = commands.add_parser("bench", help="measure speed in the test window")
     bench.add_argument("--model", help="also measure this model, for example ollama:gemma4")
     bench.add_argument("--runs", type=int, default=20)
+    bench.add_argument("--rounds", type=_at_least_one, help="rounds of each click game. Without it, one for every ten runs")
     bench.set_defaults(run=_bench)
     doctor = commands.add_parser("doctor", help="check what works on this computer")
     doctor.set_defaults(run=_doctor)
@@ -177,11 +178,17 @@ def _demo(args: argparse.Namespace) -> int:
         return _serve(args, platform)
 
 
+def _at_least_one(text: str) -> int:
+    if (number := int(text)) < 1:
+        raise argparse.ArgumentTypeError("must be 1 or more")
+    return number
+
+
 def _bench(args: argparse.Namespace) -> int:
     _windows_only("The benchmark")
     from .demo.bench import run
 
-    return asyncio.run(run(args.model or "", args.runs))
+    return asyncio.run(run(args.model or "", args.runs, args.rounds))
 
 
 def _doctor(args: argparse.Namespace) -> int:
