@@ -46,7 +46,7 @@ class OnScreen:
     async def _draw(self, task: Task, action: Action, snap: Snapshot) -> Outcome:
         window, where = snap.window.rect if snap.window else None, ""
         if not self.shown.can_draw:
-            return task.trouble(f"{action.short()} -> not possible: you cannot draw on this screen")
+            return task.trouble(f"{action.short()} -> not possible: you cannot draw on this screen", "cannot_draw")
         if action.do == "erase":
             self.shown.erase()
         elif action.do == "draw":
@@ -68,7 +68,7 @@ class OnScreen:
                 return Outcome.LOOK
             rect = aim.marked(task, action, snap, window, self.convention)
             if rect is None or rect.area == 0:
-                return task.trouble(f"{action.short()} -> nothing there to mark")
+                return task.trouble(f"{action.short()} -> nothing there to mark", "nothing_there")
             self.shown.mark(rect, action.shape)
         task.note(f"{action.short()} -> drawn on the user's screen{where}")
         return Outcome.NEXT
@@ -89,7 +89,7 @@ class OnScreen:
         task.trouble(f"{action.short()} -> not done: " + (
             'the user wants it in the app itself, so use its tools and "paint", not "draw" or "mark"' if task.surface == APP
             else 'the user wants it on the screen, over the apps. Use "draw", and do not touch the app'
-        ))  # fmt: skip
+        ), "wrong_surface")  # fmt: skip
         return False
 
     def _screen(self, action: Action, snap: Snapshot) -> Screen | None:

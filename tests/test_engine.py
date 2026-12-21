@@ -442,6 +442,31 @@ async def test_pictures_are_only_taken_when_asked_for():
         assert rig.done == ["click_at 500,400"]
 
 
+async def test_a_model_that_keeps_asking_for_the_picture_it_has_is_told_and_then_stopped():
+    look = say({"do": "look"})
+    async with Rig([look] * 20, caps=ModelCaps(vision=True)) as rig:
+        end = await rig.order("hit the dot in the drawing")
+        first, second, third = rig.model.requests[:3]
+        assert end["state"] == "error" and len(rig.model.requests) <= 5
+        assert "not needed" not in second.user and "not needed" in third.user
+        assert first.picture is None and second.picture and third.picture  # it still needs one to go on
+        assert "look:has_picture" in rig.engine.last_trace.reasons
+
+
+async def test_a_new_picture_after_a_step_is_no_repeat():
+    look, act = say({"do": "look"}), say({"do": "click", "id": 7}, {"do": "look"})
+    async with Rig([look, act, say({"do": "done"})], caps=ModelCaps(vision=True)) as rig:
+        assert (await rig.order("make it bold and check the drawing"))["ok"]
+        assert rig.model.requests[2].picture and rig.engine.last_trace.reasons == []
+
+
+async def test_waiting_on_a_picture_brings_the_next_one():
+    replies = [say({"do": "look"}), say({"do": "wait", "ms": 1}), say({"do": "done"})]
+    async with Rig(replies, caps=ModelCaps(vision=True)) as rig:
+        await rig.order("tell me when the drawing is there")
+        assert rig.model.requests[2].picture
+
+
 async def test_a_prewarmed_look_at_the_screen_is_used():
     async with Rig() as rig:
         rig.engine.prewarm()

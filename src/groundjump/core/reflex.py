@@ -215,7 +215,7 @@ class _Loop:
             return outcome
         wanted_more = (bool(action.until) or self.counted) and not self.reached
         if not self.presses or self.failed or wanted_more:
-            return task.trouble(line)
+            return task.trouble(line, "stopped_early" if self.presses else "nothing_pressed")
         task.troubles = 0
         task.note(line)
         return Outcome.LOOK

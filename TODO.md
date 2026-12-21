@@ -33,16 +33,34 @@ Each needs a reproduction first. Add logging, then find the cause.
 
 ## Code that needs hardware to prove
 
-- [ ] macOS: table headers are now read (commit `dd69e72`). Check on a real Mac with `uv run python -m groundjump.platform.macos_check`.
+- [ ] macOS: table headers are now read. Check on a real Mac with `uv run python -m groundjump.platform.macos_check`.
 - [ ] GPU detection for AMD and Apple. NVIDIA only today, see `src/groundjump/models/ollama.py`.
 - [ ] Linux: read popup menus. Try GNOME, KDE, Qt, Firefox and Chromium.
 - [ ] Windows: measure UIA change events in a browser, see `src/groundjump/platform/windows/uia_events.py`.
 - [ ] The engine should finish its own actions before it reports done, so `RealBoard.quiet_s` in `src/groundjump/demo/clicks.py` can go.
 
+## Next, from the log of real use
+
+Read on 21/12/2026: 147 orders from 15 and 17/12. The first action came after 3.0 s (median), 3 orders ran without a model, and 43 of
+55 orders with an action were finished.
+
+- [ ] More simple orders without a model: "go to YouTube", "search for ...", "close this tab", "refresh", "volume up", "zoom in".
+      45 of 77 made-up everyday phrases went to the model.
+- [ ] Use it for a day, then read `why` and `model` in `~/.groundjump/latency.jsonl`. Switching windows failed 13 of 23 times, `set` 10 of 33
+      and clicks by sight 11 of 32, and the old log did not say why.
+- [ ] Compare `gemma4:26b` with `claude:haiku` on the real desktop, for speed and for finished orders.
+
+## Muse Realtime Voice
+
+On hold: it changes speech, which is not what takes the time. Only the first try is built, see `src/groundjump/voice/muse.py`.
+
+- [ ] Run the first try with a real key and write the times down: `uv run groundjump key meta`, then
+      `uv run --extra muse python -m groundjump.demo.muse_spike`. About two cents. So far it ran against a pretend server only.
+
 ## Housekeeping
 
-- [ ] Open a PR from `permission-modes` into `main`. It is 10 commits ahead.
 - [ ] Check the worktree `.claude/worktrees/bubble-beside-cursor-54bf72` for unmerged work, then remove it.
+- [ ] `engine.py` is over 500 lines again.
 
 ## Larger ideas
 
