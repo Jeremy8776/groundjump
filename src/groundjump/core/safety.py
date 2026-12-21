@@ -25,6 +25,8 @@ _OPEN = frozenset({"open", "öffnen", "ouvrir", "abrir"})
 _OPENING = ({"cmd", "o"}, {"cmd", "down"}, {"ctrl", "o"})  # in a file manager
 _PASTE = ({"ctrl", "v"}, {"cmd", "v"}, {"shift", "insert"}, {"ctrl", "shift", "v"})
 _UNSURE = "a part of this editor that I cannot read, which may be its terminal"
+# The volume and what is playing: the system takes these keys, and no app in front gets them
+SOUND = frozenset({"volumeup", "volumedown", "volumemute", "playpause", "nexttrack", "previoustrack"})
 _NAVIGATION = frozenset({"up", "down", "left", "right", "home", "end", "pageup", "pagedown", "tab", "esc"})
 
 
@@ -52,6 +54,8 @@ class Context:
 
 
 def check(action: Action, ctx: Context) -> Verdict:
+    if action.do == "key" and action.keys.casefold() in SOUND:
+        return Verdict()
     verdict = _check(action, ctx)
     if (verdict.level == ALLOW or verdict.edit) and not _moves(action) and own.settings(action, ctx.window, ctx.target, ctx.snapshot):
         if action.do == "call":

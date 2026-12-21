@@ -65,6 +65,27 @@ All of this shows up in your screenshots and screen recordings. Only the picture
 leave it out, on Windows. For each of those pictures, the drawings are missing from a recording for about 25 ms, which is
 one or two frames. You do not see that on the screen itself. Most orders need no picture.
 
+## Orders that need no model
+
+These run at once, also without a model. Said in another way, the same order goes to the model, which takes longer.
+
+| To do this | Say or type |
+|---|---|
+| Go to a website | `go to YouTube`, `take me to Gmail`, `visit bbc.co.uk`. A window that shows it already comes to the front instead |
+| Search | `search the web for ...`, `google ...`, `search YouTube for ...`, `look up ... on Wikipedia` |
+| Tabs and pages, in a browser | `new tab`, `close this tab`, `reopen the last tab`, `next tab`, `previous tab`, `refresh`, `go back`, `go forward`, `zoom in`, `reset the zoom` |
+| Close the window in front | `close this window`, or `close Chrome` when Chrome is in front. It asks first |
+| Sound, on Windows | `volume up`, `turn the volume down a bit`, `mute`, `pause the music`, `next song` |
+| Text | `copy this`, `paste it here`, `select everything`, `save this`, `undo` |
+| Scroll and press | `scroll down a bit more`, `keep scrolling`, `press Save` |
+| Show the desktop, on Windows | `show my desktop` |
+
+- `search for ...` alone goes to the web only from a browser, and only when the page has no search box of its own. In a mail app it means your mail.
+- `google this` goes to the model, because "this" is on your screen and not in your words.
+- `mute` alone goes to the model when the window has a mute button, because in a call that is your microphone. `mute the sound` always means the
+  computer.
+- `mute`, `pause the music` and `show my desktop` switch back and forth, as the keys on a keyboard do: `unmute` with the sound on turns it off.
+
 ## Voice
 
 Speech is recognised on your own computer, with Whisper. The first start offers to download a model. To do that later:

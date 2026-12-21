@@ -47,7 +47,10 @@ It works on your real desktop, in the window behind the terminal. To try it with
 
 | To do this | Say or type |
 |---|---|
-| Open something | `open Gmail`, `open bbc.co.uk`, `open Notepad` |
+| Open something | `open Gmail`, `go to bbc.co.uk`, `open Notepad` |
+| Search the web | `search YouTube for jazz`, `google the weather in London` |
+| Work the browser | `new tab`, `close this tab`, `refresh`, `zoom in` |
+| Change the sound | `volume up`, `mute the sound`, `pause the music` |
 | Move windows | `put this on the left half`, `move Chrome to my left screen`, `minimise this` |
 | Work the app in front | `scroll down`, `press Save`, `set subject to lunch` |
 | Hand over a whole task | `write Andrew an email about lunch on Friday and send it` |
@@ -56,8 +59,8 @@ It works on your real desktop, in the window behind the terminal. To try it with
 | Give it your own name | `can I call you Jarvis?` |
 | Stop | `stop`, or press Ctrl+Alt+Backspace |
 
-With the microphone open, start with its name: "Groundjump, press Save". Opening, moving, scrolling and pressing need no model.
-Moving windows and drawing on the screen work only on Windows.
+With the microphone open, start with its name: "Groundjump, press Save". Everything in the first six rows needs no model.
+Moving windows, sound and drawing on the screen work only on Windows.
 
 The [guide](docs/guide.md) covers voice, microphones, several screens, drawing, keys, commands and settings.
 

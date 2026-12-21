@@ -61,6 +61,9 @@ Also:
   Explorer hides file endings, and only its Details view says what a file is. In the other views it asks about every file
   or folder that you did not name yourself.
 - **Security settings:** switches such as real-time protection, the firewall or remote desktop need a yes, on or off.
+- **Searching the web** opens Google, YouTube or Wikipedia without a question, with the words you said in the address. A simple search order never
+  takes words from the screen.
+- **The keys for volume and music** need no yes anywhere, also in a terminal: the system takes them, not the app in front.
 - Otherwise a yes only counts for the button you were shown. If the button changes, Groundjump does not press it.
 - If another window comes to the front while it types, typing stops. A click by position is refused when another app covers that place.
 - On Windows it waits for a short moment without input from you before it types or moves the mouse, so that your input and its own do not mix.

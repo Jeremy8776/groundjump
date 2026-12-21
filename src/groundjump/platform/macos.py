@@ -33,6 +33,8 @@ __all__ = ["KEYCODES", "MacPlatform"]
 SHORTCUTS = {
     "undo": "cmd+z", "redo": "cmd+shift+z", "copy": "cmd+c", "paste": "cmd+v", "select_all": "cmd+a", "save": "cmd+s",
     "back": "cmd+left", "new_tab": "cmd+t", "next_tab": "ctrl+tab",
+    "previous_tab": "ctrl+shift+tab", "close_tab": "cmd+w", "reopen_tab": "cmd+shift+t", "new_window": "cmd+n", "reload": "cmd+r",
+    "forward": "cmd+right",
 }  # fmt: skip
 MAX_ELEMENTS, MAX_VISITS, MAX_WINDOWS = 250, 3000, 20
 TIMEOUT = 1.0  # seconds an app may take to answer one AX message. The default is 6
