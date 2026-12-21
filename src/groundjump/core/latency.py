@@ -1,5 +1,5 @@
-"""Per-stage timing. One Trace per instruction. It keeps timings, the kinds of steps and where an error
-came from, never what was said, written or shown."""
+"""Per-stage timing. One Trace per instruction. It keeps timings, the model, the kinds of steps, why one did
+not work and where an error came from, never what was said, written or shown."""
 
 from __future__ import annotations
 
@@ -20,7 +20,8 @@ class Trace:
         self.stages: dict[str, list[float]] = defaultdict(list)
         self.marks: dict[str, float] = {}
         self.steps: list[str] = []  # such as "turn+picture", "click", "paint!" for one that did not work
-        self.end = self.error = ""
+        self.reasons: list[str] = []  # why a step did not work, such as "click:gone". Fixed words only
+        self.end = self.error = self.model = ""
         self._seen: float | None = None  # when a change on screen was noticed, not yet answered by an action
         self._acted: float | None = None  # when the last action was done, not yet followed by a model request
 
@@ -64,6 +65,9 @@ class Trace:
     def step(self, name: str) -> None:
         self.steps.append(name)
 
+    def failed(self, step: str, why: str) -> None:
+        self.reasons.append(f"{step}:{why}")
+
     def used(self, route: str) -> None:
         self.route = route if self.route in {"", route} else "mixed"
 
@@ -78,6 +82,8 @@ class Trace:
             },
             "end": self.end,
             "steps": " ".join(self.steps[:200]),
+            **({"model": self.model} if self.model else {}),
+            **({"why": " ".join(self.reasons[:200])} if self.reasons else {}),
             **({"error": self.error} if self.error else {}),
         }
 

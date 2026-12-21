@@ -180,6 +180,17 @@ async def test_the_log_tells_what_happened_without_any_words(tmp_path):
     entry = json.loads(text)
     assert entry["end"] == "error" and entry["steps"] == "turn click click! turn unusable turn"
     assert entry["error"].startswith("ValueError at ") and "diary" not in text
+    assert entry["model"] == "scripted" and entry["why"] == "click:no_element turn:empty"
+
+
+async def test_the_log_says_why_a_step_failed_without_naming_the_window(tmp_path):
+    replies = [say({"do": "focus_window", "title": "Divorce papers"}), say({"do": "set", "id": 7, "text": "secret"}), say({"do": "done"})]
+    async with Rig(replies) as rig:
+        rig.engine.trace_log = TraceLog(tmp_path / "log.jsonl")
+        await rig.order("switch to my papers")
+    text = (tmp_path / "log.jsonl").read_text()
+    assert json.loads(text)["why"] == "focus_window:no_such_window set:not_a_field"
+    assert "Divorce" not in text and "secret" not in text
 
 
 async def test_after_a_call_that_hangs_the_next_one_fails_at_once():

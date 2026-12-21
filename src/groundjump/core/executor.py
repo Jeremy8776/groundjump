@@ -9,7 +9,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Awaitable, Callable
 from contextlib import suppress
-from dataclasses import replace
+from dataclasses import dataclass, replace
 
 from ..commands.base import CommandError, CommandRegistry
 from ..platform.base import Platform, PlatformError, Shot
@@ -21,6 +21,7 @@ from .drawing import within
 from .elements import Element, Rect, Snapshot, Window, anchors, quote, twins
 from .events import Events
 from .eyes import Eyes
+from .latency import whereabouts
 from .looking import moved_on
 from .matching import ACCEPT, normalise, score
 from .onscreen import OnScreen
@@ -39,6 +40,17 @@ _REPEATABLE = frozenset({"click", "set", "type", "click_at", "scroll", "paint"})
 
 Ask = Callable[..., Awaitable[str | bool | None]]  # (kind, text), and all of it when the text is shortened
 Closer = Callable[[Task, Action], Awaitable[Action]]
+
+
+@dataclass(frozen=True)
+class Refusal:
+    """Why an action cannot run: `why` in one fixed word for the log, `text` for the model."""
+
+    why: str
+    text: str
+
+    def __str__(self) -> str:
+        return self.text
 
 
 class Executor(OnScreen, Switching):
@@ -80,8 +92,11 @@ class Executor(OnScreen, Switching):
     async def perform(self, task: Task, action: Action, snap: Snapshot) -> Outcome:
         before = task.troubles
         outcome = await self._perform(task, action, snap)
-        refused = task.troubles > before or outcome is Outcome.DENIED
+        denied = outcome is Outcome.DENIED
+        refused = task.troubles > before or denied
         task.trace.step(action.do + "!" * refused)
+        if refused:
+            task.trace.failed(action.do, "user_said_no" if denied else task.why)
         return outcome
 
     async def _perform(self, task: Task, action: Action, snap: Snapshot) -> Outcome:
@@ -99,7 +114,7 @@ class Executor(OnScreen, Switching):
             task.note(f"{action.short()} -> interrupted by the user, possibly half done")
             return Outcome.LOOK
         except (PlatformError, CommandError) as exc:
-            return task.trouble(f"{action.short()} -> failed: {exc}")
+            return task.trouble(f"{action.short()} -> failed: {exc}", whereabouts(exc).replace(" ", "_"))
         if outcome is Outcome.NEXT:
             if action.do != "read":  # reading between two useless steps is not getting on
                 task.troubles = 0
@@ -123,8 +138,13 @@ class Executor(OnScreen, Switching):
             task.note(f"you told the user: {quote(action.text, 200)}")
         elif action.do == "look":
             task.want_picture = True
+            if task.picture and not task.touched:  # it has just been given one, and nobody told it that asking again is no step
+                return task.trouble(
+                    "look -> not needed: the picture you have just been given is the window as it is now. Do a step, "
+                    'use "wait" if it is still loading, or say in "done" what you cannot find', "has_picture")  # fmt: skip
             return Outcome.LOOK
         elif action.do == "wait":
+            task.want_picture = task.want_picture or bool(task.picture)  # who waits on a picture wants to see what came of it
             with task.trace.span("wait"), suppress(TimeoutError):  # something new from the user ends it
                 await asyncio.wait_for(task.redirected.wait(), action.ms / 1000)
             return Outcome.LOOK
@@ -158,7 +178,7 @@ class Executor(OnScreen, Switching):
         asked = action  # what the model wrote, which is what the history and the check for going in circles use
         if action.x is not None:
             if self.convention is None:
-                return task.trouble(f"{action.short()} -> not done: you cannot point at pictures. Use ids from the list, or say that you cannot go on")
+                return task.trouble(f"{action.short()} -> not done: you cannot point at pictures. Use ids from the list, or say that you cannot go on", "cannot_point")
             if action.do == "click_at" and task.painted == task.painted_seen:
                 action = await self.closer(task, action)
         if action.do in quiet.HANDS:
@@ -169,8 +189,8 @@ class Executor(OnScreen, Switching):
         by_sight = action.do == "paint" or action.x is not None
         if by_sight:  # the list does not show what comes of it, so the next turn gets a picture without asking
             task.want_picture = task.by_sight = True
-        if isinstance(found, str):
-            return task.trouble(f"{asked.short()} -> not done: {found}")
+        if isinstance(found, Refusal):
+            return task.trouble(f"{asked.short()} -> not done: {found}", found.why)
         context = found
         # changing back to a colour used before is not going in circles
         what = f"{_fingerprint(asked, context.target)}|{task.painted}"
@@ -178,16 +198,18 @@ class Executor(OnScreen, Switching):
         if action.do in _REPEATABLE and attempt in task.tried:
             return task.trouble(
                 f"{asked.short()} -> not repeated: you already did exactly this on this screen. "
-                'Do the next step, or write {"do":"done"} if the task is complete'
+                'Do the next step, or write {"do":"done"} if the task is complete',
+                "repeated",
             )
         verdict = safety.check(action, context)
         if verdict.level == safety.BLOCK:
             self.events.emit("say", text=f"I did not do that: {verdict.reason}.")
-            return task.trouble(f"{action.short()} -> blocked for safety: {verdict.reason}")
+            return task.trouble(f"{action.short()} -> blocked for safety: {verdict.reason}", "blocked")
         if verdict.level == safety.CONFIRM and not verdict.lasting and reading.forgotten(task, what, snap):
             return task.trouble(
                 f"{asked.short()} -> not repeated: you have just done exactly this, the user said yes to it and it worked. "
-                'Write {"do":"done"} if that completes the order. Only if it has to happen twice, write it again'
+                'Write {"do":"done"} if that completes the order. Only if it has to happen twice, write it again',
+                "forgotten",
             )
 
         target = context.target or (context.focused if action.do in _KEYBOARD else None)
@@ -204,8 +226,8 @@ class Executor(OnScreen, Switching):
                 task.note(f"{action.short()} -> the user said no")
                 return Outcome.DENIED
             again = await self.worker.run(self._look_up, task, action, snap)
-            if isinstance(again, str) or not _same(context, again):
-                return task.trouble(f"{action.short()} -> not done: the screen changed while waiting for a yes")
+            if isinstance(again, Refusal) or not _same(context, again):
+                return task.trouble(f"{action.short()} -> not done: the screen changed while waiting for a yes", "changed_while_asking")
             context = again
             self.remember(task, verdict)
         elif self.careful:
@@ -234,50 +256,52 @@ class Executor(OnScreen, Switching):
         task.note(f"{asked.short()}{named} -> {result}")
         return Outcome.NEXT
 
-    def _look_up(self, task: Task, action: Action, snap: Snapshot) -> safety.Context | str:
+    def _look_up(self, task: Task, action: Action, snap: Snapshot) -> safety.Context | Refusal:
         """Worker thread. Returns the live context, or the reason the action cannot run."""
         window = self.platform.current_window()
         if window is None:
-            return "there is no window to act on"
+            return Refusal("no_window", "there is no window to act on")
         if snap.window and window.id != snap.window.id:
-            return "a different window is in front now"
+            return Refusal("other_window", "a different window is in front now")
         target: Element | None = None
         if action.id is not None:
             known = snap.by_id(action.id)
             if known is None:
-                return f"there is no element {action.id} on this screen"
+                return Refusal("no_element", f"there is no element {action.id} on this screen")
             target = self.platform.refresh(known)
             if target is None or not target.same_target(known):
-                return "that element is gone or has changed"
+                return Refusal("gone", "that element is gone or has changed")
             if twins(known, snap.elements) and not self._same_place(known, target, snap):
-                return f"the list around {target.describe()} changed, so it may not be the one you meant any more"
+                return Refusal("list_changed", f"the list around {target.describe()} changed, so it may not be the one you meant any more")
             if action.do in {"click", "set"} and not target.enabled:
-                return f"element {action.id} is {target.describe()}, and it is disabled"
+                return Refusal("disabled", f"element {action.id} is {target.describe()}, and it is disabled")
             if action.do == "set" and "set" not in target.actions:
                 if target.role == "edit":
-                    return f"{target.describe()} is read-only: the app fills it in. Press what makes it change"
-                return f"element {action.id} is {target.describe()}, not a text field. Check the id"
+                    return Refusal("read_only", f"{target.describe()} is read-only: the app fills it in. Press what makes it change")
+                return Refusal("not_a_field", f"element {action.id} is {target.describe()}, not a text field. Check the id")
         elif action.do in {"click_at", "drag", "paint"}:
             point = aim.to_screen(task, action.x, action.y, self.convention)
             if action.do == "paint" and (canvas := aim.marked(task, action, snap, window.rect, self.convention)):
                 point = canvas.center
             if point is None:
-                return "you had no picture to point at, or it was an old one"
+                return Refusal("no_picture", "you had no picture to point at, or it was an old one")
             if window.rect != task.picture_rect:
-                return "the window moved since the picture was taken"
+                return Refusal("window_moved", "the window moved since the picture was taken")
             if action.do != "paint" and task.shot and task.painted == task.painted_seen:
                 self._before = self.platform.capture()
                 if moved_on(task.shot, self._before, point):
-                    return "that place looks different now from your picture"
+                    return Refusal("looks_different", "that place looks different now from your picture")
             target = self.platform.element_at(*point)
             if action.do == "click_at" and not action.label and not safety.readable(target):
                 # then the model's own words are all that the safety check has to go on
-                return 'nobody can tell what is there. Write it again, and say in "label" what it is'
+                return Refusal("no_label", 'nobody can tell what is there. Write it again, and say in "label" what it is')
             if action.do == "click_at" and target and _other_name(action.label, target):
                 # A slip of the eye costs a turn, not a wrong click. Meant after all, it only takes the right name
-                return f"you pointed at {target.describe()}, which is not what you named. Point at another place, or name it as it is"
+                return Refusal(
+                    "other_name", f"you pointed at {target.describe()}, which is not what you named. Point at another place, or name it as it is"
+                )
         if action.do == "paint" and (button := self._button_in_the_way(task, action, snap, target, window)):
-            return f"a line would start on {button.describe()}, which is not part of the canvas"
+            return Refusal("button_in_the_way", f"a line would start on {button.describe()}, which is not part of the canvas")
         focused = self.platform.focused() if action.do in _KEYBOARD else None
         return safety.Context(snap, window, target, focused, said="\n".join(task.said), mode=self.mode)
 

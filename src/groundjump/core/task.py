@@ -49,6 +49,7 @@ class Task:
     turns: int = 0
     troubles: int = 0  # consecutive failures, blocked actions or empty replies
     idle: int = 0  # consecutive turns in which nothing was done and nothing changed
+    why: str = ""  # the last trouble in one word, for the log
     closing: str = ""
     stopped_by: str = ""  # why, when it was not a plain stop
     surface: str = ""  # where a drawing has to go, see surface.py. "" when that does not matter
@@ -100,7 +101,9 @@ class Task:
     def note(self, text: str) -> None:
         self.history.append("- " + text)
 
-    def trouble(self, text: str) -> Outcome:
+    def trouble(self, text: str, why: str) -> Outcome:
+        """`text` is for the model and may quote the screen. `why` is for the log: a fixed word, never anything from outside."""
         self.troubles += 1
+        self.why = why
         self.note(text)
         return Outcome.LOOK

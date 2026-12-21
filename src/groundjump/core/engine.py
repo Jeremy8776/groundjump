@@ -326,7 +326,8 @@ class Engine(Talking):
             if steps == tried and snap.signature() == old:
                 task.idle += 1  # it only waited, looked or talked, and nothing happened
                 if task.idle > IDLE_TURNS:
-                    task.trouble("nothing has changed for a while. Do a step, or say why not and finish")
+                    task.trouble("nothing has changed for a while. Do a step, or say why not and finish", "idle")
+                    task.trace.failed("turn", "idle")
             else:
                 task.idle = 0
             if steps > tried and snap.signature() == old and not task.by_sight:  # else the new picture shows it
@@ -408,6 +409,7 @@ class Engine(Talking):
         assert self.model
         snap = look.snap
         task.trace.used("model")
+        task.trace.model = self.model.name
         self.events.status("thinking", task.goals[-1], yours=True)
         reading.report(task, snap)
         request = await build(task, snap, self.model.caps, self._system(self.model), self.worker, self.shown, self._others(task))
@@ -432,7 +434,7 @@ class Engine(Talking):
                     break
                 if isinstance(item, Cut):
                     task.trace.step("cut")
-                    return task.trouble(item.advice)
+                    return task.trouble(item.advice, "cut")
                 if isinstance(item, Exception):
                     if not isinstance(item, ActionError):
                         raise item
@@ -459,7 +461,8 @@ class Engine(Talking):
                 guard.cancel()
             await asyncio.gather(reader, *([guard] if guard else []), return_exceptions=True)
         if not acted:
-            return task.trouble('your reply had no action in it. Reply only with action lines, or {"do":"done"}')
+            task.trace.failed("turn", "empty")
+            return task.trouble('your reply had no action in it. Reply only with action lines, or {"do":"done"}', "empty")
         return Outcome.LOOK
 
     async def _loading(self, model: Model) -> str:

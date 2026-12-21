@@ -44,13 +44,13 @@ class Switching:
         task.action_token.check()
         attempt = (action.short(), 0 if action.do in {"open", "browse"} else snap.signature())
         if action.do == "window" and task.surface == SCREEN and not moves_windows(task.goals):
-            return task.trouble(f'{action.short()} -> not done: the user wants a drawing there, not the window. Use "draw", with "screen" for another screen')
+            return task.trouble(f'{action.short()} -> not done: the user wants a drawing there, not the window. Use "draw", with "screen" for another screen', "wrong_surface")
         if attempt in task.tried:
-            return task.trouble(f'{action.short()} -> not repeated: it already worked. Go on from the screen, or write {{"do":"done"}}')
+            return task.trouble(f'{action.short()} -> not repeated: it already worked. Go on from the screen, or write {{"do":"done"}}', "repeated")
         if action.do == "browse":
             verdict = safety.check(action, safety.Context(snap, snap.window, said="\n".join(task.said), mode=self.mode))
             if verdict.level == safety.BLOCK:
-                return task.trouble(f"{action.short()} -> blocked for safety: {verdict.reason}")
+                return task.trouble(f"{action.short()} -> blocked for safety: {verdict.reason}", "blocked")
             if verdict.level == safety.CONFIRM:
                 answer = await self._confirm(task, verdict, None)
                 if answer is None:
@@ -69,7 +69,7 @@ class Switching:
         elif action.do == "window":
             window = pick_window(action.title, snap.windows) if action.title else snap.window
             if window is None:
-                return task.trouble(f"{action.short()} -> no open window has that title")
+                return task.trouble(f"{action.short()} -> no open window has that title", "no_such_window")
             screen = self._screen(action, snap)
             to = [action.to.replace("_", " ")] * bool(action.to) + ([f"to {title(screen, snap.screens)}"] if screen else [])
             self.events.status("acting", f"{window.title}: {', '.join(to)}")
@@ -78,7 +78,7 @@ class Switching:
         else:
             window = pick_window(action.title, snap.windows)
             if window is None:
-                return task.trouble(f"{action.short()} -> no open window has that title")
+                return task.trouble(f"{action.short()} -> no open window has that title", "no_such_window")
             self.events.status("acting", f"Switch to {window.title}")
             with task.trace.span("act"):
                 await self.worker.run(self.platform.focus_window, window)
@@ -93,7 +93,7 @@ class Switching:
     async def _call(self, task: Task, action: Action, snap: Snapshot) -> Outcome:
         found = self.commands.find(action.tool)
         if found is None:
-            return task.trouble(f"{action.short()} -> there is no command with that name")
+            return task.trouble(f"{action.short()} -> there is no command with that name", "no_such_command")
         provider, spec = found
         verdict = safety.check(action, safety.Context(snap, snap.window, tool_is_safe=spec.trusted and not spec.changed, mode=self.mode))
         if verdict.level == safety.CONFIRM:

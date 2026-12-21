@@ -120,7 +120,7 @@ Watch it while it works, and keep the stop key in mind. Do not leave it alone wi
 - **Password fields** are never read into that text. A picture shows whatever the window shows.
 - **Claude models:** for Opus, Sonnet and Fable, Groundjump turns on Anthropic's server-side fallback. If one model
   wrongly refuses a request, Anthropic may answer it with another Claude model. Haiku does not use this.
-- **Log:** `~/.groundjump/latency.jsonl` holds timings, the kinds of steps (such as `click` or `paint`, and whether they worked) and the
-  place in the program where an error came from. It never holds what you said, wrote or had on your screen. Turn it off with `log_latency = false`.
+- **Log:** `~/.groundjump/latency.jsonl` holds timings, the name of the model, the kinds of steps (such as `click` or `paint`, and whether they worked), why a
+  step did not work, as a fixed word such as `gone` or `no_such_window`, and the place in the program where an error came from. It never holds what you said, wrote or had on your screen. Turn it off with `log_latency = false`.
   If the overlay fails to draw something, `overlay-problems.txt` beside it gets the kind of error and the place, nothing else.
 - There is no telemetry.
