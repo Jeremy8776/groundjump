@@ -2,6 +2,7 @@
 
 import ctypes
 import math
+import random
 import sys
 import time
 
@@ -164,6 +165,24 @@ def test_the_pointer_goes_home_after_the_pen_has_finished():
     glide.carry(500, 500, 4.0)
     assert (glide.at(4.0 + REST_SECONDS / 2).x, glide.at(4.0 + REST_SECONDS / 2).y) == (500, 500)
     assert glide.at(9.0) is None
+
+
+def test_pressing_the_same_place_twice_while_the_pointer_still_rests_there():
+    glide = Glide((0, 0))
+    glide.go(500, 400, "left", 0.016)
+    glide.go(500, 400, "double", 0.332)
+    frames = [glide.at(0.332 + step / 200) for step in range(200)]
+    assert all(frame for frame in frames) and (frames[-1].x, frames[-1].y) == (500, 400)
+
+
+def test_the_pointer_can_always_be_drawn_whatever_the_clicks():
+    for seed in range(300):
+        chance, glide, now = random.Random(seed), Glide((0, 0)), 0.0
+        for _ in range(60):
+            now += chance.choice((0.001, 0.016, 0.05, 0.3, 0.7))
+            if chance.random() < 0.5:
+                glide.go(chance.choice((10, 500, 900)), chance.choice((10, 400)), chance.choice(("left", "double", "")), now)
+            glide.at(now)
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows only")
