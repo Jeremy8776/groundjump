@@ -47,7 +47,7 @@ _OPENING = re.compile(
     r"(?:(?:ok|okay|hey|so|well|um|uh|please|now|right|just|and|also|then|erm|er|ah|can|could|would|will|you|i|want|need|would like|like|id|"
     r"to|lets|let|me|us|maybe|actually|see) ?)+"
 )
-_DICTATION = re.compile(r"^(?:type|write|dictate|set|change|say|tell)\b")
+_DICTATION = re.compile(r"^(?:type|write|dictate|set|change|say|tell|search|google|look)\b")  # words of any kind follow
 _GOES_ON = re.compile(r"^(?:using|with|without|in|into|inside|on|onto|to|for|from|by|at|about|as|of|which|because|until|so that|that)\b")
 
 

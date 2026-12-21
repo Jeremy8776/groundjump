@@ -21,6 +21,13 @@ SITES = {
     "whatsapp web": "https://web.whatsapp.com/", "outlook web": "https://outlook.live.com/", "amazon": "https://www.amazon.co.uk/",
     "claude": "https://claude.ai/", "chatgpt": "https://chatgpt.com/",
 }  # fmt: skip
+# Also called by name, but not well-known in the sense above: a page there opens without a question only when the user named it
+_BY_NAME = SITES | {
+    "bbc": "https://www.bbc.co.uk/", "google sheets": "https://docs.google.com/spreadsheets/", "google slides": "https://docs.google.com/presentation/",
+    "google photos": "https://photos.google.com/", "facebook": "https://www.facebook.com/", "instagram": "https://www.instagram.com/",
+    "tiktok": "https://www.tiktok.com/", "ebay": "https://www.ebay.co.uk/", "stack overflow": "https://stackoverflow.com/",
+    "hugging face": "https://huggingface.co/",
+}  # fmt: skip
 # Words in an address reach the site's owner. For these that is what a search is for.
 _SEARCH = {"www.google.com", "google.com", "www.google.co.uk", "www.bing.com", "duckduckgo.com", "www.youtube.com", "en.wikipedia.org"}  # fmt: skip
 _DOMAIN = re.compile(r"^(?:[a-z0-9-]+\.)+[a-z]{2,}(?:/\S*)?$", re.I)
@@ -48,7 +55,8 @@ def address(text: str) -> str:
 def named_site(name: str) -> str:
     """ "gmail" or "bbc.co.uk" -> its address. "" for anything else."""
     name = re.sub(r"^(?:the|my)\s+|\s+(?:website|site|page)$", "", name.strip().casefold())
-    return SITES.get(name) or (address(name) if _DOMAIN.match(name) else "")
+    name = re.sub(r"\s+dot\s+", ".", name)
+    return _BY_NAME.get(name) or (address(name) if _DOMAIN.match(name) else "")
 
 
 def carries_data(url: str) -> bool:

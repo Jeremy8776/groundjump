@@ -29,6 +29,8 @@ from .linux_x11 import X11
 SHORTCUTS = {
     "undo": "ctrl+z", "redo": "ctrl+shift+z", "copy": "ctrl+c", "paste": "ctrl+v", "select_all": "ctrl+a",
     "save": "ctrl+s", "back": "alt+left", "new_tab": "ctrl+t", "next_tab": "ctrl+tab",
+    "previous_tab": "ctrl+shift+tab", "close_tab": "ctrl+w", "reopen_tab": "ctrl+shift+t", "new_window": "ctrl+n", "reload": "f5",
+    "forward": "alt+right", "zoom_in": "ctrl+plus", "zoom_out": "ctrl+-", "zoom_reset": "ctrl+0", "close_window": "alt+f4",
 }  # fmt: skip
 AHEAD = 32  # characters typed that the app has not taken in yet
 WAYLAND_NOTE = (

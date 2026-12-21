@@ -13,6 +13,7 @@ from __future__ import annotations
 import re
 from collections.abc import Callable
 
+from . import everyday
 from .actions import Action
 from .arrange import find_window, spoken_place
 from .elements import Element, Snapshot
@@ -38,13 +39,15 @@ _COUNTS = {"once": 1, "twice": 2, "a": 1, "one": 1, "two": 2, "three": 3, "four"
 _COUNT = r"(?:\s+(?P<n>\d+|once|twice|one|two|three|four|five|ten)(?:\s+times?)?)?"
 _ARROW = re.compile(rf"^(?:(?:press|go|move|arrow)\s+)?(?P<d>left|right|up|down)(?:\s+arrow)?{_COUNT}$")
 _SCROLL = re.compile(
-    r"^(?:scroll|page)\s+(?:to\s+(?:the\s+)?)?(?P<d>up|down|left|right|top|bottom)(?P<more>\s+(?:a lot|more|a bit|a little))?$"
+    r"^(?:scroll|page)\s+(?:to\s+(?:the\s+)?)?(?P<d>up|down|left|right|top|bottom)"
+    r"(?P<more>\s+(?:some more|more|further|a lot(?: more| further)?|a (?:little )?bit(?: more| further)?|a little(?: more| further)?))?$"
 )
+_SCROLL_ON = re.compile(r"^(?:keep scrolling|scroll (?:some )?more)$")
 _PRESS = re.compile(r"^(?P<v>press|click|tap|hit|push|select|choose|open|launch|start|run|play|check|tick|uncheck|untick|double click|right click)"
                     r"\s+(?:on\s+)?(?P<what>.+)$", re.I)  # fmt: skip
 _STARTS = {"open", "launch", "start", "run", "play"}
 _CLICKS = {"press", "click", "tap", "hit", "push", "double click", "right click"}
-EXACT = 0.97  # a name as it is written on screen, give or take spaces and capitals
+EXACT = everyday.EXACT
 _TIMES = re.compile(r"^(?P<what>.+?)\s+(?:(?P<n>\d+|two|three|four|five|ten)\s+times|(?P<w>twice))$", re.I)
 _UNTIL = re.compile(
     r"^(?:keep\s+)?(?:press|click|tap|hit|push)(?:ing)?\s+(?:on\s+)?(?P<what>.+?)\s+until\s+"
@@ -109,7 +112,8 @@ def opens_an_order(word: str) -> bool:
     """Is this the first word of a simple order, such as "open" or "scroll"? """
     trial = f"{word} something"
     return (
-        word in {"scroll", "page", "draw", "put", "move", "make", "send", "write", "hide", "clear", "erase", "wipe"}
+        word in {"scroll", "page", "draw", "put", "move", "make", "send", "write", "hide", "clear", "erase", "wipe",
+                 "search", "google", "close", "refresh", "reload", "zoom", "mute", "unmute"}
         or bool(_ARROW.match(word) or any(shape.match(trial) for shape in (_PRESS, _TYPE, _FOCUS, _MARK)))
         or word in {"set", "change", *_KEYS, *_SHORTCUTS}
         or bool(_POLITE.match(trial))
@@ -146,14 +150,18 @@ def plan(
         field, _ = find(match["field"], snapshot.elements, need="set")
         return [Action("set", id=field.id, text=match["text"])] if field else None
     if match := _SCROLL.match(words):
-        amount = {"a lot": 10, "a bit": 1, "a little": 1}.get((match["more"] or "").strip(), 4)
-        return [Action("scroll", dir=match["d"], amount=amount)]
+        more = match["more"] or ""
+        return [Action("scroll", dir=match["d"], amount=10 if "lot" in more else 1 if "bit" in more or "little" in more else 4)]
+    if _SCROLL_ON.match(words):
+        return [Action("scroll", dir="down", amount=4)]
     if asks_about_screens(words):
         return [Action("say", text=describe(snapshot.screens, snapshot.screen))]
     if found := spoken_place(words):
         return _arrange(*found, snapshot)
     if words in _SHORTCUTS:
         return _whole_or_chord(words, shortcuts)
+    if found := everyday.plan(order, words, snapshot, shortcuts, has_app):
+        return found
     if match := _ARROW.match(words):
         return [Action("key", keys=match["d"], times=_count(match["n"]))]
     if match := _UNTIL.match(order):

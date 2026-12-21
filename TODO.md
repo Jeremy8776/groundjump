@@ -44,8 +44,9 @@ Each needs a reproduction first. Add logging, then find the cause.
 Read on 21/12/2026: 147 orders from 15 and 17/12. The first action came after 3.0 s (median), 3 orders ran without a model, and 43 of
 55 orders with an action were finished.
 
-- [ ] More simple orders without a model: "go to YouTube", "search for ...", "close this tab", "refresh", "volume up", "zoom in".
-      45 of 77 made-up everyday phrases went to the model.
+- [ ] Try the new simple orders on the real desktop: searches, tabs, zoom, sound, "close this window". See the list in
+      [docs/guide.md](docs/guide.md). Only tested on made-up screens so far.
+- [ ] Two simple orders joined by "and" ("open Chrome and go to YouTube") still go to the model. Only "then" splits them.
 - [ ] Use it for a day, then read `why` and `model` in `~/.groundjump/latency.jsonl`. Switching windows failed 13 of 23 times, `set` 10 of 33
       and clicks by sight 11 of 32, and the old log did not say why.
 - [ ] Compare `gemma4:26b` with `claude:haiku` on the real desktop, for speed and for finished orders.

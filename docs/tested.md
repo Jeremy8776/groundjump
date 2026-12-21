@@ -22,6 +22,7 @@
 | Command box | Opens. Typing into it not tested | Never run | Never run |
 | Clicking by sight, from a picture | Tested in the test window with two local models, never in a real app | Never run | Never run |
 | Open a website by name or address | Simulated only, never with a real browser | Written, never run | Written, never run |
+| Everyday orders without a model: searches, tabs, zoom, sound, closing a window | Tested automatically on made-up screens. The keys were never pressed in a real browser or player | Sound and closing a window are missing. The rest is written, never run | Sound is missing. The rest is written, never run |
 | Move, size and minimise windows | Tested with the test window, also to a portrait screen on the left and a third one on the right. All at 100%, so moving between screens with different scaling is written but untested | Missing | Missing |
 | Knowing the screens, and naming one | Tested on three real screens. Screens above each other, other scaling and a removed screen only simulated. Nobody has pulled out a real cable yet. The bubble's size follows the scaling of the main screen only | Missing | Missing |
 | A free place for drawings | Tested on made-up pages, and by reading the test window. Not yet used over real apps. Text in very pale colours may count as empty | Missing | Missing |

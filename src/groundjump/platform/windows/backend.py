@@ -30,6 +30,10 @@ MAX_ELEMENTS = 250
 SHORTCUTS = {
     "undo": "ctrl+z", "redo": "ctrl+y", "copy": "ctrl+c", "paste": "ctrl+v", "select_all": "ctrl+a", "save": "ctrl+s",
     "back": "alt+left", "new_tab": "ctrl+t", "next_tab": "ctrl+tab",
+    "previous_tab": "ctrl+shift+tab", "close_tab": "ctrl+w", "reopen_tab": "ctrl+shift+t", "new_window": "ctrl+n", "reload": "f5",
+    "forward": "alt+right", "zoom_in": "ctrl+plus", "zoom_out": "ctrl+-", "zoom_reset": "ctrl+0", "close_window": "alt+f4", "desktop": "win+d",
+    "volume_up": "volumeup", "volume_down": "volumedown", "mute": "volumemute", "play_pause": "playpause", "next_track": "nexttrack",
+    "previous_track": "previoustrack",
 }  # fmt: skip
 
 
