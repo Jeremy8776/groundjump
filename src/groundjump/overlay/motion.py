@@ -100,8 +100,10 @@ class Glide:
             if leg.seconds is None:
                 leg.seconds = min(0.16 + far / 6000, 0.38, share * 0.8) if far >= 1 else 0.0
             seconds = leg.seconds
-            if now < self._started + seconds:
-                return self._along(leg, far, max(now - self._started, 0.0) / seconds)
+            if now < self._started:  # still resting on the click before
+                return self._at
+            if now < self._started + seconds:  # so `seconds` is not 0, as it is for a leg to the same place
+                return self._along(leg, far, (now - self._started) / seconds)
             self._at = (leg.x, leg.y)
             self._started += seconds
             if leg.act:
