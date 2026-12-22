@@ -113,11 +113,17 @@ def opens_an_order(word: str) -> bool:
     trial = f"{word} something"
     return (
         word in {"scroll", "page", "draw", "put", "move", "make", "send", "write", "hide", "clear", "erase", "wipe",
-                 "search", "google", "close", "refresh", "reload", "zoom", "mute", "unmute"}
+                 "search", "google", "close", "refresh", "reload", "zoom", "mute", "unmute",
+                 "go", "turn", "visit", "pause", "skip"}
         or bool(_ARROW.match(word) or any(shape.match(trial) for shape in (_PRESS, _TYPE, _FOCUS, _MARK)))
         or word in {"set", "change", *_KEYS, *_SHORTCUTS}
         or bool(_POLITE.match(trial))
     )
+
+
+def is_whole(words: str) -> bool:
+    """A key or a shortcut, which is an order without any more words: "copy", "enter"."""
+    return words in _KEYS or words in _SHORTCUTS
 
 
 def normalise_words(text: str) -> str:

@@ -80,6 +80,8 @@ These run at once, also without a model. Said in another way, the same order goe
 | Scroll and press | `scroll down a bit more`, `keep scrolling`, `press Save` |
 | Show the desktop, on Windows | `show my desktop` |
 
+- Two of them can be one order: `open Chrome and go to YouTube`. If only the first half is simple, it runs at once and the model does the rest.
+  An order with "not", "if" or a correction in it goes to the model as a whole, and a button called "Save and close" is never cut in two.
 - `search for ...` alone goes to the web only from a browser, and only when the page has no search box of its own. In a mail app it means your mail.
 - `google this` goes to the model, because "this" is on your screen and not in your words.
 - `mute` alone goes to the model when the window has a mute button, because in a call that is your microphone. `mute the sound` always means the
