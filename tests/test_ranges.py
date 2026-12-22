@@ -12,6 +12,7 @@ from groundjump.core.ranges import Range
 from groundjump.platform.mock import MockPlatform, button
 
 DONE = {"do": "done"}
+SET = Action("set", id=1, text="0")
 
 
 def slider(name: str = "Brightness", value: str = "20 (0 to 100)") -> Element:
@@ -61,9 +62,9 @@ async def test_pressing_never_means_a_slider():
         assert rig.done == [] and len(rig.model.requests) == 1
 
 
-def check(element: Element, *, title: str = "Settings", app: str = "systemsettings") -> safety.Verdict:
+def check(element: Element, *, title: str = "Settings", app: str = "systemsettings", action: Action = SET) -> safety.Verdict:
     window = Window(1, title, app, rect=Rect(0, 0, 900, 700))
-    return safety.check(Action("set", id=1, text="0"), safety.Context(Snapshot(window, [element]), window, element))
+    return safety.check(action, safety.Context(Snapshot(window, [element]), window, element, element))
 
 
 def test_sliders_that_need_a_yes():
@@ -72,3 +73,18 @@ def test_sliders_that_need_a_yes():
     assert check(slider("Level"), app="sechealthui").category == "security"
     assert check(slider("Slide to pay"), title="Shop", app="chrome").level == safety.CONFIRM
     assert check(slider("Volume"), title="How a firewall works - YouTube", app="chrome").level == safety.ALLOW
+
+
+@pytest.mark.parametrize("action", [
+    Action("click", id=1), Action("click_at", x=1, y=1, label="slider"), Action("drag", x=1, y=1, to_x=9, to_y=9, label="slider"),
+    Action("scroll", id=1, dir="down"), Action("key", keys="down"), Action("key", keys="shift+end"),
+])  # fmt: skip
+def test_no_other_way_to_move_them_goes_unasked(action):
+    guarded = {"title": "User Account Control Settings", "app": "useraccountcontrolsettings", "action": action}
+    assert check(slider(""), **guarded).category == "security"
+    assert check(slider("Slide to pay"), title="Shop", app="chrome", action=action).level == safety.CONFIRM
+    assert check(slider(), action=action).level == safety.ALLOW
+
+
+def test_leaving_a_slider_with_the_keyboard_needs_no_yes():
+    assert check(slider("Slide to pay"), title="Shop", app="chrome", action=Action("key", keys="tab")).level == safety.ALLOW

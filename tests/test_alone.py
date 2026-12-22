@@ -24,6 +24,8 @@ def deck(app="powerpnt", title="Deck - PowerPoint"):
     "make a deck about tea end to end", "just do it e2e and then I approve the final", "write a report, I'll check it when it's done",
     "make a presentation without asking me", "build it on your own", "make slides and don't ask me anything until you're done",
     "I will review it at the end", "make the deck and show me when it's finished", "do it by yourself, I'll look at the result",
+    "do it from start to finish", "make a deck about end to end encryption, and do it end to end",
+    "make a deck about tea without asking me",
 ])  # fmt: skip
 def test_words_that_ask_for_it(text):
     assert wanted([text])
@@ -32,6 +34,8 @@ def test_words_that_ask_for_it(text):
 @pytest.mark.parametrize("text", [
     "make a deck about tea", "don't do it end to end", "don't do that on your own", "check the end of the document", "scroll to the end",
     "write that I will come at the end of May", "review my report", "ask me before you share it", "show me the final slide", "",
+    "make a presentation about end to end encryption", "write a report on our end-to-end tests", "read the report from start to finish",
+    "make a deck about living on your own", 'write "I will review it at the end" in the document', "fix the typos and tell me when you're done",
 ])  # fmt: skip
 def test_words_that_do_not(text):
     assert not wanted([text])
@@ -39,6 +43,14 @@ def test_words_that_do_not(text):
 
 def test_the_last_word_wins():
     assert not wanted([ORDER, "no, don't do it on your own"]) and wanted(["make a deck", "do it end to end"])
+
+
+@pytest.mark.parametrize(("then", "still"), [
+    ("wait, ask me first", False), ("ask me before every edit", False), ("ask me before you change anything", False),
+    ("stop doing it on your own", False), ("ask me before you share it", True), ("don't ask me before every edit", True), ("use green", True),
+])  # fmt: skip
+def test_it_can_be_taken_back(then, still):
+    assert wanted([ORDER, then]) is still
 
 
 async def test_no_question_on_the_way_and_one_at_the_end():

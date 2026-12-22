@@ -43,7 +43,7 @@ you gave it may be in there: "yes, Bob" and "yes and then Bob" are a yes.
 
 **"Do it end to end, I'll approve it at the end"** in your order is a yes to the ordinary edits in documents, for that order only. Then
 Groundjump asks once, when it is finished. Everything that no mode leaves out still asks on the way, so it will stop before it sends or shares.
-Only your own words count, never text on the screen or from the model. It does nothing in the mode `ask`, and nothing for a page in a browser
+Only your own words count, never text on the screen or from the model, and "ask me first" takes it back. It does nothing in the mode `ask`, and nothing for a page in a browser
 whose address cannot be read. Such an order can edit any document it opens, so say which one you mean, or ask for a new one.
 
 **Only you choose the mode.** It is read once, at the start. There is no order, no action for the model and no tool that changes it, and
@@ -66,7 +66,7 @@ Also:
   Explorer hides file endings, and only its Details view says what a file is. In the other views it asks about every file
   or folder that you did not name yourself.
 - **Security settings:** switches such as real-time protection, the firewall or remote desktop need a yes, on or off. So does a slider among them,
-  and one that acts as a button, such as "slide to pay".
+  and one that acts as a button, such as "slide to pay". That holds for the mouse and the arrow keys too.
 - **Searching the web** opens Google, YouTube or Wikipedia without a question, with the words you said in the address. A simple search order never
   takes words from the screen.
 - **The keys for volume and music** need no yes anywhere, also in a terminal: the system takes them, not the app in front.
