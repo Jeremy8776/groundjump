@@ -97,6 +97,8 @@ The bubble tells you how many parts there are, and counts them as they are made.
 "Click to add text". A presentation has 6 to 8 slides, each with 3 to 5 points, unless you say otherwise: `make 3 slides about tea`.
 
 - Say what matters to you in the order, or while it works: `add a slide about prices`. The plan changes with it.
+- To be asked only once, say so: `make a presentation about tea end to end, I'll approve it at the end`. It then edits without questions, and
+  asks "Are you happy with it?" when it is finished. Say yes, or say what to change. It still asks before it sends, shares or closes something.
 - It writes what it knows. Check facts and figures before you use them, above all with a small model.
 - Without a subject, it asks for one. `Open a blank presentation` only opens one.
 

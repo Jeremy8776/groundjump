@@ -70,6 +70,7 @@ class Task:
 
     shown: Snapshot | None = None  # what the model was shown last, when the screen may have changed without it
     interrupted: int = 0  # how often a change on screen ended the model's turn
+    did: bool = False  # something was done on the computer
     plan: Plan | None = None  # the parts of what is being made, see making.py
     objected: str = ""  # the last objection to "done", so that it comes only once
     begun: str = ""  # the first step of the sentence, when it ran before the sentence had ended. See talking.py

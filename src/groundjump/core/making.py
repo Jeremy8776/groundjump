@@ -101,6 +101,7 @@ def tick(task: Task, number: int, now: Snapshot) -> str:
 
 def worked(task: Task) -> None:
     """Something was done on the computer."""
+    task.did = True
     if task.plan:
         task.plan.worked = task.turns
 
@@ -109,7 +110,7 @@ def objection(task: Task) -> str:
     """Why "done" is not taken yet, or ""."""
     plan = task.plan
     if plan is None:
-        now = "no plan" if task.tried and is_work(task.goals) else ""
+        now = "no plan" if task.did and is_work(task.goals) else ""
         text = "you made this without a plan. Is it complete, with every part filled in? If not, write a plan of what is missing and make that"
     elif not plan.left and plan.ticked == task.turns:  # it has not seen the last part on the screen yet
         now = "unseen"

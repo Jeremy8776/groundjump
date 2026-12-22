@@ -39,6 +39,7 @@ class Verdict:
     grant: str = ""  # a yes may also cover later actions with the same grant key
     edit: bool = False  # an ordinary edit, if this is a program for documents. See editing.py
     lasting: bool = False  # the grant holds until Groundjump ends, not only for this order
+    sure: bool = False  # the document is known by its program or address, not only by the title that a page gave itself
     standing: str = ""  # what "don't ask me again" covers until Groundjump ends. "": nothing, so it asks next time too
 
 
@@ -111,7 +112,7 @@ def _ease(verdict: Verdict, ctx: Context, app: str) -> Verdict:
         return Verdict()
     if document and ctx.mode != modes.ASK:
         reason = f'edit "{ctx.window.title}" without asking each time, until you quit (I still ask before I send, share or close)'
-        return replace(verdict, category="edit", reason=reason, grant=f"edit:{document}", lasting=True, standing=f"edit:{document}")
+        return replace(verdict, category="edit", reason=reason, grant=f"edit:{document}", lasting=True, sure=bool(sure), standing=f"edit:{document}")
     return replace(verdict, standing=f"{kind}:{place}") if place else verdict
 
 
