@@ -208,6 +208,25 @@ class Slowly(MockPlatform):
             threading.Timer(self.gap * n, self._show, [text]).start()
 
 
+class Fading(Slowly):
+    """Looks different each time it is looked at, until the next page is there. No clock, so a slow computer cannot
+    make it hold still halfway."""
+
+    def __init__(self) -> None:
+        super().__init__([], 0)
+        self.frames: list[str] = []
+
+    def _go(self) -> None:
+        self.pressed_on.append(self.elements[0].name)
+        self.page += 1
+        self.frames = ["fading 1", "fading 2", "fading 3", f"Page {self.page}"]
+
+    def snapshot(self):
+        if self.frames:
+            self._show(self.frames.pop(0))
+        return super().snapshot()
+
+
 async def test_a_page_that_is_still_loading_is_not_the_next_page(monkeypatch):
     monkeypatch.setattr(reflex, "QUIET_S", 2.0)
     platform = Slowly(["Loading..."], 0.1)  # it holds still for a while, with the old Next button beside it
@@ -225,7 +244,7 @@ async def test_a_page_that_never_finishes_loading_goes_back_to_the_model(monkeyp
 
 async def test_a_page_that_is_still_changing_is_not_pressed(monkeypatch):
     monkeypatch.setattr(reflex, "QUIET_S", 2.0)
-    platform = Slowly(["fading 1", "fading 2", "fading 3"], 0.008)
+    platform = Fading()
     _, task, _ = await run(platform, repeat(name="Next", until="Finish"))
     assert platform.pressed_on == ["Page 1", "Page 2"], task.history
 
