@@ -8,7 +8,8 @@ import logging
 import subprocess
 import threading
 
-from ...core.matching import normalise, score
+from ...core.appnames import closest, named
+from ...core.matching import normalise
 
 log = logging.getLogger("groundjump")
 _NO_WINDOW = 0x08000000
@@ -40,16 +41,12 @@ class StartMenu:
             self._loaded.set()
 
     def knows(self, name: str) -> bool:
-        """Exact names only, and never waits: used by the fast path."""
-        return normalise(name) in self._apps
+        """Full and short names only, and never waits: used by the fast path."""
+        return bool(named(normalise(name), self._apps))
 
     def find(self, name: str) -> tuple[str, str] | None:
         self._loaded.wait(10)
-        wanted = normalise(name)
-        if exact := self._apps.get(wanted):
-            return exact
-        ranked = sorted(((score(wanted, known), known) for known in self._apps), reverse=True)
-        return self._apps[ranked[0][1]] if ranked and ranked[0][0] >= 0.8 else None
+        return self._apps.get(closest(normalise(name), self._apps))
 
     @staticmethod
     def launch(app_id: str) -> None:

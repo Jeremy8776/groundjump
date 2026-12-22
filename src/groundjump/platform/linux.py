@@ -16,9 +16,10 @@ import os
 import time
 from typing import Any
 
+from ..core.appnames import closest
 from ..core.cancel import CancelToken
 from ..core.elements import Element, Rect, Snapshot, Window
-from ..core.matching import normalise, score
+from ..core.matching import normalise
 from ..core.screens import Screen
 from .base import Hotkeys, KeyBindings, KeyHandlers, Platform, PlatformCaps, PlatformError, Shot
 from .linux_bus import ACCESSIBLE, ACTIVE, DEFUNCT, SHOWING, Bus, Ref, has
@@ -374,13 +375,12 @@ class LinuxPlatform(Platform):
         return {normalise(a.get_display_name()): a for a in Gio.AppInfo.get_all() if a.should_show()}
 
     def has_app(self, name: str) -> bool:
-        wanted = normalise(name)
-        return any(score(wanted, known) >= 0.8 for known in self._apps())
+        return bool(closest(normalise(name), self._apps()))
 
     def open_app(self, name: str) -> None:
-        apps, wanted = self._apps(), normalise(name)
-        best = max(apps, key=lambda known: score(wanted, known), default="")
-        if score(wanted, best) < 0.8:
+        apps = self._apps()
+        best = closest(normalise(name), apps)
+        if not best:
             raise PlatformError(f"there is no installed app called {name}")
         apps[best].launch([], None)
 
