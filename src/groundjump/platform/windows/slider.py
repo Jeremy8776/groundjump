@@ -30,6 +30,10 @@ _ERRORS = (comtypes.COMError, OSError, ValueError)  # ValueError: a NULL pointer
 _SHOWS_S, _STEP_S = 0.5, 0.02  # browsers move a slider a moment after they are told to
 
 
+class Stuck(PlatformError):
+    """It was told to move and did not. Some that a web page draws itself only listen to the keyboard."""
+
+
 def read(raw: Any, label: str = "") -> tuple[Range, bool] | None:
     """(where it stands, whether it can be moved) from the cached properties, or None when it has no scale."""
     get = raw.GetCachedPropertyValue
@@ -53,7 +57,7 @@ def read(raw: Any, label: str = "") -> tuple[Range, bool] | None:
 
 
 def move(raw: Any, label: str, text: str) -> None:
-    """Put it on the number in `text`. Raises PlatformError when that is no place on it, or when it did not move."""
+    """Put it on the number in `text`. Raises PlatformError when that is no place on it, and Stuck when it did not move."""
     hwnd = raw.CachedNativeWindowHandle
     old = classic.is_slider(raw.CachedClassName, hwnd)
     try:
@@ -84,4 +88,4 @@ def move(raw: Any, label: str, text: str) -> None:
         raise PlatformError("the app refused to move that slider") from exc
     # less than one step away, staying put is right: 41 on a slider that goes in fives
     if stands == now.value and abs(goal - stands) >= now.step:
-        raise PlatformError(f"that slider stayed at {plain(stands)}")
+        raise Stuck(f"that slider stayed at {plain(stands)}")

@@ -351,7 +351,12 @@ class Uia:
                 label = value.CurrentValue or ""
         except COM_ERRORS as exc:
             raise PlatformError("the element went away") from exc
-        slider.move(raw, label, text)
+        try:
+            slider.move(raw, label, text)
+        except slider.Stuck as exc:
+            if not self.focus(element):
+                raise
+            raise PlatformError(f"{exc}. It may only listen to the keyboard, which it has now: try the arrow keys and look at its value") from exc
         return True
 
     def choose(self, element: Element, text: str) -> bool:

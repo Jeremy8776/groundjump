@@ -10,6 +10,7 @@ import pytest
 if sys.platform != "win32":
     pytest.skip("Windows only", allow_module_level=True)
 
+from groundjump.core.elements import Element
 from groundjump.platform.base import PlatformError
 from groundjump.platform.windows import slider
 from groundjump.platform.windows.uia import Uia
@@ -130,3 +131,13 @@ def test_a_slider_that_does_not_move_is_no_success(monkeypatch):
     slider.move(Raw(Pattern(5, lambda v: 5 * round(v / 5))), "", "41")  # 40 is as near as it gets
     with pytest.raises(PlatformError, match="stayed at 40"):
         slider.move(Raw(Pattern(1, lambda v: 40.0)), "", "80")
+
+
+def test_one_that_only_listens_to_the_keyboard_gets_it(uia, monkeypatch):
+    monkeypatch.setattr(slider, "_SHOWS_S", 0.05)
+    raw, focused = Raw(Pattern(1, lambda v: 40.0)), []
+    monkeypatch.setattr(uia, "_pattern", lambda raw, _, interface: None if interface is slider.U.IUIAutomationValuePattern else raw)
+    raw.SetFocus = lambda: focused.append(True)
+    with pytest.raises(PlatformError, match="stayed at 40.*arrow keys"):
+        uia.slide(Element(1, "slider", "Warmth", handle=raw), "80")
+    assert focused

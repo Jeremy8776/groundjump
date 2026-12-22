@@ -26,6 +26,12 @@ PART = (
     '{"do":"look"} without numbers brings the whole window back.'
 )
 
+SHRUNK = 0.55  # below this, small text in a picture gets misread. claude:haiku still read 11 pixel text at 0.58, and not at 0.39
+TOO_SMALL = (
+    "It is shrunk to {percent}% of the real size, so small text in it is easily misread, also when it seems clear. Before you answer or act on "
+    'small text, a number or a code in it, enlarge that part: {{"do":"look"}} with x, y, to_x and to_y.'
+)
+
 
 def wants_picture(task: Task, snap: Snapshot, caps: ModelCaps, platform: Platform) -> bool:
     return bool((task.want_picture or snap.sparse) and caps.vision and platform.caps.capture and snap.window)
@@ -50,6 +56,9 @@ async def build(
             task.picture = await asyncio.to_thread(encode, image, caps)
         task.picture_rect, task.shot, task.painted_seen = part or shot.rect, shot, task.painted
         notes.append(PART if part else "A picture of the window is attached.")
+        size = task.picture.width / max(image.width, 1)
+        if size < SHRUNK and caps.points is not False:
+            notes.append(TOO_SMALL.format(percent=round(size * 100)))
         if zoom and not part:
             notes.append("It is the whole window, because that has moved since you chose a part of it.")
         if not changed:
