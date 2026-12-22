@@ -46,7 +46,7 @@ Read on 21/12/2026: 147 orders from 15 and 17/12. The first action came after 3.
 
 - [ ] Try the new simple orders on the real desktop: searches, tabs, zoom, sound, "close this window". See the list in
       [docs/guide.md](docs/guide.md). Only tested on made-up screens so far.
-- [ ] Two simple orders joined by "and" ("open Chrome and go to YouTube") still go to the model. Only "then" splits them.
+- [ ] Try two orders joined by "and" on the real desktop: "open Chrome and go to YouTube". Only tested on made-up screens so far.
 - [ ] Use it for a day, then read `why` and `model` in `~/.groundjump/latency.jsonl`. Switching windows failed 13 of 23 times, `set` 10 of 33
       and clicks by sight 11 of 32, and the old log did not say why.
 - [ ] Compare `gemma4:26b` with `claude:haiku` on the real desktop, for speed and for finished orders.
@@ -60,8 +60,7 @@ On hold: it changes speech, which is not what takes the time. Only the first try
 
 ## Housekeeping
 
-- [ ] Check the worktree `.claude/worktrees/bubble-beside-cursor-54bf72` for unmerged work, then remove it.
-- [ ] `engine.py` is over 500 lines again.
+- [ ] Old branches whose work is on `main` under other hashes: check each, then delete it here and on GitHub.
 
 ## Larger ideas
 

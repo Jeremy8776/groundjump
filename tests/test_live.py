@@ -9,8 +9,8 @@ from helpers import Rig, mail, say
 
 from groundjump.core import live
 from groundjump.core.elements import Element, Window
-from groundjump.core.engine import RESTLESS
 from groundjump.core.reading import happened, matters
+from groundjump.core.thinking import RESTLESS
 from groundjump.models.base import ModelCaps
 from groundjump.platform.mock import MockPlatform, button, field
 

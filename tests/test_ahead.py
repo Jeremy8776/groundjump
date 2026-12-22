@@ -28,6 +28,7 @@ def starts(text, platform=None):
 
 @pytest.mark.parametrize(("heard", "step"), [
     ("Open Notepad and then", "Open Notepad"), ("open notepad, then write a", "open notepad"), ("scroll down and press", "scroll down"),
+    ("open notepad and go", "open notepad"),
     ("Scroll down, open", "Scroll down"), ("please open notepad and type hello", "please open notepad"),
     ("open drag and drop and then", "open drag and drop"),
     # not clear yet, or not any more
