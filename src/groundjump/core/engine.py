@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from ..commands.base import CommandRegistry
 from ..models.base import Model, ModelError, ReplyCut, Request
 from ..platform.base import Platform, PlatformError
-from . import fastpath, modes
+from . import fastpath, making, modes
 from .actions import PASSIVE, Action
 from .ahead import rest_of
 from .answers import ALWAYS, reply
@@ -195,7 +195,9 @@ class Engine(Talking, Thinking):
         if line in self._earlier:
             self._earlier.remove(line)  # which lists what must not be done again
         task.goals, task.surface, task.approved = list(old.goals), old.surface, set(old.approved)
-        task.said = list(old.said)
+        task.said, task.plan = list(old.said), old.plan
+        if task.plan:
+            task.plan.worked = task.plan.ticked = 0  # turns are counted anew
         task.history = [*old.history, "- then it was stopped, perhaps in the middle of a step. Now the user says: continue. "
                         "Look at the screen, skip what is already done and go on from there"]  # fmt: skip
         return True
@@ -300,7 +302,7 @@ class Engine(Talking, Thinking):
                 return task.closing
             if self.model is None:
                 raise ModelError("That order needs a model, and none is set up. Run: uv run groundjump doctor")
-            if task.turns >= self.config.max_turns:
+            if task.turns >= self.config.max_turns + (making.TURNS_PER_PART * len(task.plan.parts) if task.plan else 0):
                 raise ModelError(f"I gave up after {task.turns} steps without finishing.")
             if task.troubles >= self.config.max_troubles:
                 raise ModelError("I got stuck, so I stopped. Last step: " + task.history[-1].lstrip("- "))

@@ -77,8 +77,8 @@ async def test_one_yes_lasts_for_the_next_steps_and_the_next_order():
     deck.window = Window(1, "Deck - PowerPoint", "powerpnt", pid=5, rect=Rect(0, 0, 800, 600))
     write = [say({"do": "click", "id": n}, {"do": "type", "text": f"One\nTwo {n}"}) for n in (1, 2)]
     share = say({"do": "click", "id": 3}, {"do": "done"})
-    done = say({"do": "done"})
-    async with Rig([*write, done, say({"do": "type", "text": "Three\nFour"}, {"do": "done"}), share], platform=deck) as rig:
+    done = say({"do": "done"})  # twice, because the first one without a plan is questioned, see making.py
+    async with Rig([*write, done, done, say({"do": "type", "text": "Three\nFour"}, {"do": "done"}), share], platform=deck) as rig:
         rig.engine.submit("make two slides about sales")
         assert 'edit "Deck - PowerPoint"' in await rig.until_asked()
         rig.engine.decide(True)

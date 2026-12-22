@@ -90,6 +90,16 @@ These run at once, also without a model. Said in another way, the same order goe
   computer.
 - `mute`, `pause the music` and `show my desktop` switch back and forth, as the keys on a keyboard do: `unmute` with the sound on turns it off.
 
+## Things it makes
+
+"Make a presentation about bees" or "write a report on last month" is more than one step, so the model first writes a plan with every part.
+The bubble tells you how many parts there are, and counts them as they are made. It is not finished while a part is missing or a box still says
+"Click to add text". A presentation has 6 to 8 slides, each with 3 to 5 points, unless you say otherwise: `make 3 slides about tea`.
+
+- Say what matters to you in the order, or while it works: `add a slide about prices`. The plan changes with it.
+- It writes what it knows. Check facts and figures before you use them, above all with a small model.
+- Without a subject, it asks for one. `Open a blank presentation` only opens one.
+
 ## Voice
 
 Speech is recognised on your own computer, with Whisper. The first start offers to download a model. To do that later:

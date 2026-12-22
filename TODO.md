@@ -49,6 +49,8 @@ Read on 21/12/2026: 147 orders from 15 and 17/12. The first action came after 3.
 - [ ] Try two orders joined by "and" on the real desktop: "open Chrome and go to YouTube". Only tested on made-up screens so far.
 - [ ] Use it for a day, then read `why` and `model` in `~/.groundjump/latency.jsonl`. Switching windows failed 13 of 23 times, `set` 10 of 33
       and clicks by sight 11 of 32, and the old log did not say why.
+- [ ] Make a presentation in the real PowerPoint or Google Slides. Before the plan, Haiku stopped after 3 slides. With it, it made all 5 to 7 parts in
+      a pretend editor, sometimes with an empty slide left over. Look for that, and for the design: it only fills in text so far.
 - [ ] Compare `gemma4:26b` with `claude:haiku` on the real desktop, for speed and for finished orders.
 
 ## Muse Realtime Voice

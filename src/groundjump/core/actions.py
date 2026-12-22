@@ -50,16 +50,19 @@ SPECS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
     "say": (("text",), ()),
     "ask": (("text",), ()),
     "call": (("tool",), ("args",)),
+    "plan": (("steps",), ()),  # see making.py
+    "tick": (("step",), ()),
     "done": ((), ("text",)),
 }
 
 # These never touch the computer, so they skip pacing and screen checks.
-PASSIVE = frozenset({"label", "mark", "draw", "erase", "text_size", "wait", "say", "ask", "done", "look", "read"})
+PASSIVE = frozenset({"label", "mark", "draw", "erase", "text_size", "wait", "say", "ask", "done", "look", "read", "plan", "tick"})
 HOWS = ("left", "double", "right")
 DIRS = ("up", "down", "left", "right", "top", "bottom")
 SIZE_WAYS = ("bigger", "smaller")
 MAX_TEXT = 20_000
 MAX_IDS = 50
+MAX_STEPS, MAX_STEP = 40, 800  # parts of a plan, and characters in one
 # The start of a batch that can run before it is finished: what kind of press it is, then the ids.
 _EARLY = re.compile(r'\{\s*"do"\s*:\s*"click"\s*,\s*"how"\s*:\s*"(left|right|double)"\s*,\s*"ids"\s*:\s*\[\s*((?:\d+\s*,\s*)*\d+)\s*[,\]]')
 
@@ -97,6 +100,8 @@ class Action:
     fill: str = ""
     width: float = 6
     ms: int = 300
+    steps: tuple[str, ...] = ()  # the parts of a plan
+    step: int = 0  # one of them, from 1
     tool: str = ""
     args: dict[str, Any] | None = None
 
@@ -115,7 +120,7 @@ class Action:
 
 
 _DEFAULTS = {f.name: f.default for f in fields(Action)}
-_INTS = {"id", "times", "amount", "ms"}
+_INTS = {"id", "times", "amount", "ms", "step"}
 _FLOATS = {"x", "y", "to_x", "to_y", "width"}
 _LIMITS = {"times": (1, 50), "amount": (1, 50), "ms": (0, 10_000)}
 
@@ -225,6 +230,11 @@ def _coerce(do: str, name: str, value: Any) -> Any:
         if not isinstance(value, dict):
             raise ActionError("call.args must be an object")
         return value
+    if name == "steps":
+        steps = tuple(" ".join(str(s).split())[:MAX_STEP] for s in value if isinstance(s, (str, int, float))) if isinstance(value, list) else ()
+        if not any(steps) or len(steps) != len(value) or len(steps) > MAX_STEPS:
+            raise ActionError(f"plan.steps must be a list of 1 to {MAX_STEPS} texts")
+        return steps
     if isinstance(value, (dict, list)):
         raise ActionError(f"{do}.{name} must be text")
     text = str(value)
