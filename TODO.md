@@ -14,7 +14,7 @@ These can move the mouse, so ask Jeremy before each run.
 - [ ] A real voice with a real accent, for pauses, "stop" in other words, and the name.
 - [ ] `mouse_stops` with a hand on a real mouse and on a touchpad.
 - [ ] Screens with different scaling: moving windows between them, and the bubble's size.
-- [ ] Move a real slider: Windows Settings (`set brightness to 40`), a web page and a classic app. Only a hidden classic slider so far.
+- [ ] Move a slider in Windows Settings, and one that a web page draws itself, such as the volume on YouTube: that needs the arrow keys.
 - [ ] Type into the command box.
 - [ ] Press the global keys physically.
 - [ ] Long pages in Chromium apps other than Edge.
@@ -22,7 +22,7 @@ These can move the mouse, so ask Jeremy before each run.
 
 ## Pictures
 
-- [ ] Enlarging a part of a picture: see whether `gemma4:26b` asks for it when text is too small, and not when it is not. No real model has used it yet.
+- [ ] Enlarging a part of a picture: see whether `gemma4:26b` does so when text is too small, as `claude:haiku` does.
 
 ## Hosted models
 

@@ -2,6 +2,7 @@
 
 import io
 import json
+from dataclasses import replace
 
 import pytest
 from helpers import Rig, say
@@ -305,3 +306,14 @@ def test_a_part_needs_all_four_corners():
     assert parse_action({"do": "look"}).x is None
     with pytest.raises(ActionError, match="all of x"):
         parse_action({"do": "look", "x": 1, "y": 2})
+
+
+@pytest.mark.parametrize(("wide", "told"), [(3840, True), (1000, False)])
+async def test_a_model_is_told_when_its_picture_is_too_small_to_read(wide, told):
+    screen = Canvas((500, 240))
+    screen.window = replace(screen.window, rect=Rect(0, 0, wide, wide * 9 // 16))
+    screen.capture = lambda: Shot(Image.new("RGB", (wide, wide * 9 // 16), "white"), screen.window.rect)
+    async with Rig([say(part(100, 100, 200, 200)), say(DONE)], platform=screen, caps=SEES, eyes=Eyes(**OFF)) as rig:
+        await rig.order("what does it say?")
+        whole, close = rig.model.requests
+        assert ("easily misread" in whole.user) is told and "easily misread" not in close.user
