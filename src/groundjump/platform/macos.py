@@ -19,9 +19,10 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from ..core.appnames import closest
 from ..core.cancel import CancelToken
 from ..core.elements import Element, Rect, Snapshot, Window
-from ..core.matching import normalise, score
+from ..core.matching import normalise
 from ..core.screens import Screen
 from . import macos_windows as wins
 from .base import Hotkeys, Platform, PlatformCaps, PlatformError, Shot
@@ -336,9 +337,8 @@ class MacPlatform(Platform):
         return self._apps
 
     def _find_app(self, name: str) -> Path | None:
-        apps, wanted = self._installed(), normalise(name)
-        best = max(apps, key=lambda known: score(wanted, known), default="")
-        return apps[best] if best and score(wanted, best) >= 0.8 else None
+        apps = self._installed()
+        return apps.get(closest(normalise(name), apps))
 
     def has_app(self, name: str) -> bool:
         return self._find_app(name) is not None
