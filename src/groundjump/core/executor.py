@@ -13,7 +13,7 @@ from dataclasses import dataclass, replace
 
 from ..commands.base import CommandError, CommandRegistry
 from ..platform.base import Platform, PlatformError, Shot
-from . import aim, making, modes, quiet, reading, reflex, safety
+from . import aim, alone, making, modes, quiet, reading, reflex, safety
 from .actions import PASSIVE, Action
 from .answers import ALWAYS
 from .cancel import Cancelled
@@ -21,6 +21,7 @@ from .drawing import within
 from .elements import Element, Rect, Snapshot, Window, anchors, quote, twins
 from .events import Events
 from .eyes import Eyes
+from .fastpath import is_no, normalise_words
 from .latency import whereabouts
 from .looking import moved_on
 from .matching import ACCEPT, normalise, score
@@ -132,6 +133,8 @@ class Executor(OnScreen, Switching):
         if action.do == "done":
             if not task.inbox and (objection := making.objection(task)):
                 return task.trouble(f"done -> not yet: {objection}", "unfinished")
+            if task.did and not task.inbox and alone.wanted(task.said) and not await self._approved(task, action.text):
+                return Outcome.LOOK
             task.closing = action.text
             if not task.inbox:
                 self.shown.card(action.text, snap.window.rect if snap.window else None)
@@ -386,12 +389,29 @@ class Executor(OnScreen, Switching):
     # -------------------------------------------------------------- helpers
 
     def granted(self, task: Task, verdict: safety.Verdict) -> bool:
+        if verdict.category == "edit" and verdict.sure and alone.wanted(task.said):
+            return True  # the order itself was the yes, see alone.py
         return verdict.grant in task.grants or bool({verdict.grant, verdict.standing} & self.lasting)
 
     def remember(self, task: Task, verdict: safety.Verdict) -> None:
         """The user said yes."""
         if verdict.grant:
             (self.lasting if verdict.lasting else task.grants).add(verdict.grant)
+
+    async def _approved(self, task: Task, text: str) -> bool:
+        """The one approval at the end. What the user wants changed becomes an order in the same task."""
+        parts = f"{len(task.plan.made)} of {len(task.plan.parts)} parts are made. " if task.plan else ""
+        answer = await self.ask("confirm", f"I am finished. {f'{text} ' if text else ''}{parts}Are you happy with it?")
+        if answer is None:
+            return False  # a new order, which is already waiting
+        if answer is False:
+            change = await self.ask("question", "What should I change?")
+            if change is None:
+                return False
+            if not is_no(str(change)) and normalise_words(str(change)) not in {"nothing", "never mind", "nevermind"}:
+                task.inbox.append(str(change))
+                return False
+        return True
 
     async def _confirm(self, task: Task, verdict: safety.Verdict, window: Window | None, first: str = "") -> bool | None:
         """`first`: what the user has to know before the question."""

@@ -9,7 +9,7 @@ import asyncio
 
 from ..models.base import ModelCaps, Request
 from ..platform.base import Platform
-from . import fastpath, making, private
+from . import alone, fastpath, making, private
 from .drawing import PAPER, height
 from .elements import Snapshot
 from .eyes import HINT
@@ -68,6 +68,8 @@ async def build(
             notes.append(private.NOTE)
     if plan:
         notes.append(plan)
+    if alone.wanted(task.said):
+        notes.append(alone.NOTE)
     return Request(
         system=system,
         user=user_prompt(

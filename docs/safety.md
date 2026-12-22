@@ -41,6 +41,11 @@ a document too.
 **A yes has to be the whole answer.** "Yes and open Notepad" is a new order, and the step it asked about is not done. The name
 you gave it may be in there: "yes, Bob" and "yes and then Bob" are a yes.
 
+**"Do it end to end, I'll approve it at the end"** in your order is a yes to the ordinary edits in documents, for that order only. Then
+Groundjump asks once, when it is finished. Everything that no mode leaves out still asks on the way, so it will stop before it sends or shares.
+Only your own words count, never text on the screen or from the model. It does nothing in the mode `ask`, and nothing for a page in a browser
+whose address cannot be read. Such an order can edit any document it opens, so say which one you mean, or ask for a new one.
+
 **Only you choose the mode.** It is read once, at the start. There is no order, no action for the model and no tool that changes it, and
 text on the screen cannot either. Any step that may write to the settings of Groundjump is a question in every mode. It goes by the name
 of the file, so it also asks about a `config.toml` of another program.
