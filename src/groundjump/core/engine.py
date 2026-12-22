@@ -195,9 +195,8 @@ class Engine(Talking, Thinking):
         if line in self._earlier:
             self._earlier.remove(line)  # which lists what must not be done again
         task.goals, task.surface, task.approved = list(old.goals), old.surface, set(old.approved)
-        task.said, task.plan = list(old.said), old.plan
-        if task.plan:
-            task.plan.worked = task.plan.ticked = 0  # turns are counted anew
+        task.said = list(old.said)
+        making.resumed(task, old)
         task.history = [*old.history, "- then it was stopped, perhaps in the middle of a step. Now the user says: continue. "
                         "Look at the screen, skip what is already done and go on from there"]  # fmt: skip
         return True

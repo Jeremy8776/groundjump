@@ -27,7 +27,8 @@ _PASTE = ({"ctrl", "v"}, {"cmd", "v"}, {"shift", "insert"}, {"ctrl", "shift", "v
 _UNSURE = "a part of this editor that I cannot read, which may be its terminal"
 # The volume and what is playing: the system takes these keys, and no app in front gets them
 SOUND = frozenset({"volumeup", "volumedown", "volumemute", "playpause", "nexttrack", "previoustrack"})
-_NAVIGATION = frozenset({"up", "down", "left", "right", "home", "end", "pageup", "pagedown", "tab", "esc"})
+_MOVING = frozenset({"up", "down", "left", "right", "home", "end", "pageup", "pagedown"})  # these move a slider too
+_NAVIGATION = _MOVING | {"tab", "esc"}
 
 
 @dataclass(frozen=True)
@@ -93,7 +94,7 @@ def _check(action: Action, ctx: Context) -> Verdict:
     if do == "read":
         return _secret(ctx.target, "read") or Verdict()
     if do == "scroll":
-        return Verdict()
+        return _slider(ctx.target, ctx, app) or Verdict()  # the wheel moves some
 
     verdict = _by_kind(action, ctx, app)
     if verdict.level == ALLOW and app in words.GUARDED_APPS:
@@ -136,9 +137,7 @@ def _by_kind(action: Action, ctx: Context, app: str) -> Verdict:
     if action.do == "paint":
         return _paint(ctx, app)
     if action.do == "set":
-        if ctx.target and ctx.target.role == "slider" and (asks := _slider(ctx.target, ctx, app)):
-            return asks
-        return _write(action.text, ctx.target, ctx, app, pressed_enter=False)
+        return _slider(ctx.target, ctx, app) or _write(action.text, ctx.target, ctx, app, pressed_enter=False)
     if action.do == "type":
         return _write(action.text, ctx.focused, ctx, app, pressed_enter="\n" in action.text)
     if action.do == "key":
@@ -153,6 +152,8 @@ def _click(target: Element | None, ctx: Context, app: str, *, opens: bool = Fals
     """`opens`: a double click, or Enter, which open what a single click only selects."""
     if target is None:
         return Verdict(BLOCK, "missing", "the target is gone")
+    if asks := _slider(target, ctx, app):  # pressing or dragging one moves it
+        return asks
     if file := _file(target, ctx, app, opens):
         return Verdict(CONFIRM, "program", f"open {file}")
     if file := running.download(target, app):
@@ -244,9 +245,11 @@ def _paint(ctx: Context, app: str) -> Verdict:
     return Verdict(CONFIRM, "unverified", f'draw with the mouse in "{title}"', grant=grant, edit=True)
 
 
-def _slider(target: Element, ctx: Context, app: str) -> Verdict | None:
-    """Some switch a protection off, such as the one of User Account Control, which has no name of its own. And some are a
+def _slider(target: Element | None, ctx: Context, app: str) -> Verdict | None:
+    """The question before a slider is moved, in any way: set to a number, pressed, dragged, or with the arrow keys. Some switch a protection off, such as the one of User Account Control, which has no name of its own. And some are a
     button in disguise: "slide to pay"."""
+    if target is None or target.role != "slider":
+        return None
     named = plain(target.title)
     if app not in words.BROWSERS and ctx.window:  # there, the title is only what a page is about
         named += " " + plain(ctx.window.title)
@@ -298,6 +301,8 @@ def _key(keys: str, ctx: Context, app: str) -> Verdict:
         return Verdict(BLOCK, "reserved", "Ctrl+Alt shortcuts are reserved for you")
     single = len(parts) == 1
     focused = ctx.focused
+    if parts & _MOVING and (asks := _slider(focused, ctx, app)):
+        return asks
     place = running.terminal(focused, app)
     if place and not (single and parts <= _NAVIGATION):
         return Verdict(CONFIRM, "terminal", f"press {keys} in {place}")

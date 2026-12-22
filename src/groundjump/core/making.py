@@ -31,8 +31,9 @@ _WORK = (
     r"(?:presentations?|(?:slide ?|pitch ?)?decks?|slides|slide ?shows?|power ?points?|keynotes?|reports?|essays?|proposals?|business plans?|"
     r"brochures?|newsletters?|handouts?|white ?papers?|case stud(?:y|ies)|spreadsheets?)"
 )
+# "I want to close all presentations", "do you see a report" and "make sure all slides fit" make nothing.
 # "make the slides bigger" changes a work that is there, and "a blank presentation" is only opened
-_MAKES = re.compile(rf"\b{_VERB} (?:(?!(?:the|this|that|these|those|my|it|blank|empty|copy)\b)\w+ ){{0,6}}?{_WORK}\b(?! (?:bigger|smaller|full))")
+_MAKES = re.compile(rf"\b{_VERB} (?!(?:to|you|we|i|they|sure)\b)(?:(?!(?:the|this|that|these|those|my|it|blank|empty|copy)\b)\w+ ){{0,6}}?{_WORK}\b(?! (?:bigger|smaller|full))")
 _SLIDES = re.compile(r"\b(?:presentations?|decks?|slidedecks?|slides|slide ?shows?|power ?points?|keynotes?)\b")
 
 _PLACEHOLDER = re.compile(r"\b(?:click|tap|double-click|type) (?:here )?to (?:add|enter|edit|insert)\b|\bplaceholder\b", re.I)
@@ -77,8 +78,11 @@ def _is_deck(task: Task) -> bool:
 
 def start(task: Task, parts: tuple[str, ...]) -> str:
     """Take a plan from the model. Returns words for the user."""
-    old = {task.plan.parts[n] for n in task.plan.made} if task.plan else set()
-    task.plan = Plan(list(parts), {n for n, part in enumerate(parts) if part in old}, ticked=task.turns)
+    old = task.plan
+    made = {old.parts[n] for n in old.made} if old else set()
+    # work done under the old plan still counts for a tick in the new one
+    worked, ticked = (old.worked, old.ticked) if old else (0, task.turns)
+    task.plan = Plan(list(parts), {n for n, part in enumerate(parts) if part in made}, worked, ticked)
     task.note(f"you wrote a plan with {len(parts)} parts")
     return f"I will make {len(parts)} parts." if len(parts) > 1 else ""
 
@@ -104,6 +108,14 @@ def worked(task: Task) -> None:
     task.did = True
     if task.plan:
         task.plan.worked = task.turns
+
+
+def resumed(task: Task, old: Task) -> None:
+    """Go on with the plan of a stopped order. Turns are counted anew, but a part that was filled in and not ticked yet can
+    still be ticked. Otherwise the model would have to make it twice."""
+    task.did, task.plan = old.did, old.plan
+    if plan := task.plan:
+        plan.worked, plan.ticked = int(plan.worked > 0 and plan.worked >= plan.ticked), 0
 
 
 def objection(task: Task) -> str:

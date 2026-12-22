@@ -14,6 +14,7 @@ DONE = {"do": "done"}
 @pytest.mark.parametrize("order", [
     "Make a presentation about bees.", "can you create a 5 slide deck on sales", "build me a pitch deck", "write a short report on bees",
     "open PowerPoint and make a new presentation about tea", "make two slides about sales", "I need a slideshow for Monday",
+    "I want to make a deck", "I want you to build a report",
 ])  # fmt: skip
 def test_orders_for_work(order):
     assert is_work([order])
@@ -22,6 +23,7 @@ def test_orders_for_work(order):
 @pytest.mark.parametrize("order", [
     "make the slides bigger", "open a blank presentation", "create a blank presentation", "open my report", "make this presentation blue",
     "make a slide and share it", "write a poem", "close the presentation", "make a copy of the report", "do my slides look good",
+    "I want to close all presentations", "I need to print two reports", "do you see any slides here", "make sure all slides are numbered",
 ])  # fmt: skip
 def test_other_orders(order):
     assert not is_work([order])
@@ -86,6 +88,32 @@ async def test_a_new_plan_keeps_the_ticks_of_parts_that_stay():
     async with Rig(replies) as rig:
         await rig.order(ORDER)
         assert "1. [x] a\n2. [ ] c" in rig.model.requests[2].user
+
+
+async def test_work_done_before_a_new_plan_still_counts():
+    replies = [
+        say({"do": "plan", "steps": ["a", "b"]}, {"do": "set", "id": 2, "text": "x"}),
+        say({"do": "plan", "steps": ["a", "c"]}, {"do": "tick", "step": 1}), say(DONE), say(DONE),
+    ]  # fmt: skip
+    async with Rig(replies) as rig:
+        await rig.order(ORDER)
+        assert "1. [x] a\n2. [ ] c" in rig.model.requests[2].user
+
+
+@pytest.mark.parametrize("filled", [True, False])
+async def test_a_part_filled_in_before_a_stop_can_be_ticked_after_it(filled):
+    steps = [{"do": "set", "id": 2, "text": "x"}] if filled else []
+    replies = [
+        say({"do": "plan", "steps": ["a", "b"]}, *steps, {"do": "ask", "text": "Which colour?"}),
+        say({"do": "tick", "step": 1}), say(DONE), say(DONE),
+    ]  # fmt: skip
+    async with Rig(replies) as rig:
+        rig.engine.submit(ORDER)
+        await rig.until(lambda: rig.engine.waiting_for == "question")
+        rig.engine.stop()
+        await rig.finish()
+        await rig.order("continue")
+        assert ("1. [x] a" in rig.model.requests[2].user) is filled
 
 
 async def test_other_orders_hear_nothing_about_plans():
