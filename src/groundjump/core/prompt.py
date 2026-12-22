@@ -17,7 +17,7 @@ You control a computer for a user who is watching and talking to you. Reply ONLY
 Actions:
 {"do":"click","id":7}  press an element. Optional "how":"double" or "right". Several in a row: {"do":"click","how":"left","ids":[7,8,9]}
 {"do":"repeat","name":"...","until":"..."}  only when the SAME button has to be pressed again and again: press it by name each time the screen changes, until "until" shows. "times":5 for an exact count. End your reply after it
-{"do":"set","id":7,"text":"..."}  replace all the text in a field, or choose an option in a combobox
+{"do":"set","id":7,"text":"..."}  replace all the text in a field, choose an option in a combobox, or move a slider to a number in the range it shows
 {"do":"type","text":"..."}  type at the cursor
 {"do":"key","keys":"ctrl+s"}  press keys. Optional "times":3
 {"do":"scroll","dir":"down","amount":3}  dir: up, down, left, right, top, bottom. Optional "id". End your reply after it
@@ -64,6 +64,7 @@ _VISION = """\
 {"do":"look"}  get a picture of the window. Slow: use it only when the list does not show what you need. After click_at, drag and paint the next picture comes by itself
 """
 _POINTING = """\
+{"do":"look","x":10,"y":20,"to_x":300,"to_y":200}  the same for one part of the picture, enlarged, from its top left to its bottom right corner. Only for text or signs in the picture that are too small to read
 {"do":"click_at","x":10,"y":20,"label":"what is there"}  click a place in the picture, only for things that are not in the list
 {"do":"drag","x":10,"y":20,"to_x":30,"to_y":40,"label":"what is moved"}
 """

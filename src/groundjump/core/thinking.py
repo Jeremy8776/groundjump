@@ -61,7 +61,7 @@ class Thinking:
         """A turn, on a look at the screen that may not have held still yet. If it did not, the turn starts
         again on the newer screen, and nothing from the old reply is done."""
         assert self.model
-        paid, picture = self.model.caps.paid, task.want_picture  # making a request uses it up, and the next one needs it as much
+        paid, asked = self.model.caps.paid, (task.want_picture, task.zoom)  # making a request uses them up, and the next one needs them as much
         interrupts = 1 if paid else MAX_RESTARTS
         while True:
             if self.eyes.unsure(self.model.caps) and wants_picture(task, look.snap, self.model.caps, self.platform):
@@ -74,10 +74,10 @@ class Thinking:
                 return await self._turn(task, look, guarded=interrupts > 0 and task.interrupted < RESTLESS), look.snap
             except Changed as changed:
                 interrupts, task.interrupted = interrupts - 1, task.interrupted + 1
-                task.want_picture, task.shown = picture, task.shown or look.snap
+                (task.want_picture, task.zoom), task.shown = asked, task.shown or look.snap
                 look = await self.settler.after(task, changed, speculate=not paid)
             except Stale as stale:
-                task.want_picture = picture
+                task.want_picture, task.zoom = asked
                 look = await self.settler.retry(task, look, stale)
 
     def _others(self, task: Task) -> list[str]:

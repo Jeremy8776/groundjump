@@ -65,7 +65,8 @@ Also:
 - **Files:** opening a program, script, installer or shortcut from a file manager needs a yes, and so does opening a download in a browser.
   Explorer hides file endings, and only its Details view says what a file is. In the other views it asks about every file
   or folder that you did not name yourself.
-- **Security settings:** switches such as real-time protection, the firewall or remote desktop need a yes, on or off.
+- **Security settings:** switches such as real-time protection, the firewall or remote desktop need a yes, on or off. So does a slider among them,
+  and one that acts as a button, such as "slide to pay".
 - **Searching the web** opens Google, YouTube or Wikipedia without a question, with the words you said in the address. A simple search order never
   takes words from the screen.
 - **The keys for volume and music** need no yes anywhere, also in a terminal: the system takes them, not the app in front.

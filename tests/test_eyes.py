@@ -1,5 +1,6 @@
 """Clicks by sight inside the engine: learning how a model points, the second look, and the picture checks."""
 
+import io
 import json
 
 import pytest
@@ -248,3 +249,59 @@ async def test_a_window_that_is_still_opening_is_not_shown_to_the_model():
     async with Rig([say(at(480, 300), DONE)], platform=screen, caps=SEES, eyes=Eyes(**OFF)) as rig:
         await rig.order("hit the dot")
         assert len(rig.done) == 1 and len(rig.model.requests) == 1
+
+
+# ---------------------------------------------------------------- a closer look
+
+def part(x: float, y: float, to_x: float, to_y: float) -> dict:
+    return {"do": "look", "x": x, "y": y, "to_x": to_x, "to_y": to_y}
+
+
+async def test_a_part_of_the_picture_comes_enlarged_and_a_click_in_it_lands():
+    replies = [say(part(400, 200, 600, 400)), say(at(500, 500), DONE)]
+    async with Rig(replies, platform=Canvas((500, 240)), caps=SEES, eyes=Eyes(**OFF)) as rig:
+        assert (await rig.order("hit the dot"))["ok"]
+        whole, close = (Image.open(io.BytesIO(r.picture.data)) for r in rig.model.requests)
+        red = [sum(image.convert("RGB").getchannel("G").histogram()[:100]) / (image.width * image.height) for image in (whole, close)]
+        assert red[1] > 15 * red[0]  # the dot fills far more of it
+        assert "only the part" in rig.model.requests[1].user and "only the part" not in rig.model.requests[0].user
+        assert rig.done == ["click_at 500,240"]  # the middle of the part, not of the window
+
+
+async def test_after_a_part_the_whole_window_comes_back():
+    replies = [say(part(400, 200, 600, 400)), say({"do": "look"}), say(part(0, 0, 990, 990)), say(DONE)]
+    async with Rig(replies, platform=Canvas((500, 240)), caps=SEES, eyes=Eyes(**OFF)) as rig:
+        await rig.order("what does it say?")
+        first, close, whole, last = rig.model.requests
+        assert (whole.picture.width, whole.picture.height) == (first.picture.width, first.picture.height)
+        assert "not needed" not in whole.user and "only the part" not in whole.user
+        assert "not needed" in last.user  # nearly all of the window is no closer look
+
+
+async def test_a_part_of_a_window_that_has_moved_since_is_not_shown():
+    screen = Canvas((500, 240))
+
+    def moved() -> Shot:
+        shot = Canvas.capture(screen)
+        return Shot(shot.image, Rect(50, 0, 1000, 800)) if screen.shots > 2 else shot
+
+    screen.capture = moved
+    async with Rig([say(part(400, 200, 600, 400)), say(DONE)], platform=screen, caps=SEES, eyes=Eyes(**OFF)) as rig:
+        await rig.order("what does it say?")
+        assert "whole window, because" in rig.model.requests[1].user
+
+
+async def test_the_second_look_also_works_inside_a_part():
+    # 600 x 600 of the window. The first answer in it is off, and the second look puts it right
+    replies = [say(part(100, 0, 700, 750)), say(at(650, 430), DONE), say(at(388, 431))]
+    async with Rig(replies, platform=Canvas((460, 240)), caps=SEES, eyes=Eyes(learn=False)) as rig:
+        await rig.order("hit the dot")
+        assert len(rig.model.requests) == 3
+        x, y = map(int, rig.done[0].removeprefix("click_at ").split(","))
+        assert abs(x - 460) <= 1 and abs(y - 240) <= 1
+
+
+def test_a_part_needs_all_four_corners():
+    assert parse_action({"do": "look"}).x is None
+    with pytest.raises(ActionError, match="all of x"):
+        parse_action({"do": "look", "x": 1, "y": 2})

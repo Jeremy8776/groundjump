@@ -14,12 +14,17 @@ from .drawing import PAPER, height
 from .elements import Snapshot
 from .eyes import HINT
 from .looking import after_click, steady
-from .picture import encode
+from .picture import encode, enlarged
 from .prompt import SURFACE_HINTS, user_prompt
 from .screens import spoken_names
 from .shown import Shown
 from .task import Task
 from .worker import Worker
+
+PART = (
+    "The picture attached shows only the part of the window that you asked for, enlarged. Coordinates are places in this picture. "
+    '{"do":"look"} without numbers brings the whole window back.'
+)
 
 
 def wants_picture(task: Task, snap: Snapshot, caps: ModelCaps, platform: Platform) -> bool:
@@ -31,6 +36,7 @@ async def build(
 ) -> Request:
     platform, notes = worker.platform, []
     task.picture = task.picture_rect = task.shot = None
+    zoom, task.zoom = task.zoom, None
     if wants_picture(task, snap, caps, platform):
         with task.trace.span("picture"):
             clicked, task.clicked, changed = task.clicked, None, True
@@ -38,9 +44,14 @@ async def build(
                 shot, changed = await after_click(task, worker, *clicked)
             else:
                 shot = await steady(worker)
-            task.picture = await asyncio.to_thread(encode, shot.image, caps)
-        task.picture_rect, task.shot, task.painted_seen = shot.rect, shot, task.painted
-        notes.append("A picture of the window is attached.")
+            # a window that has moved or changed its size has something else in that place
+            part = zoom[0] if zoom and zoom[1] == shot.rect else None
+            image = await asyncio.to_thread(enlarged, shot.image, shot.rect, part) if part else shot.image
+            task.picture = await asyncio.to_thread(encode, image, caps)
+        task.picture_rect, task.shot, task.painted_seen = part or shot.rect, shot, task.painted
+        notes.append(PART if part else "A picture of the window is attached.")
+        if zoom and not part:
+            notes.append("It is the whole window, because that has moved since you chose a part of it.")
         if not changed:
             notes.append("Nothing in the window looks different since your last click_at. Do not simply do it again.")
         if caps.points is False:

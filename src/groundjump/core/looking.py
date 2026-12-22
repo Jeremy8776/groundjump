@@ -36,6 +36,21 @@ def moved_on(seen: Shot, now: Shot, point: tuple[int, int]) -> bool:
     return not pointing.unchanged(piece(seen.image, seen.rect, patch), piece(now.image, now.rect, patch))
 
 
+def look(task: Task, part: Rect | None) -> str:
+    """The model asks for a picture, of a `part` of the window or of all of it. Returns "" when the next turn brings one,
+    or else why it would only see again what it has."""
+    task.want_picture = True
+    if task.picture and task.picture_rect and task.shot and not task.touched:
+        has = task.picture_rect
+        if has.area * 4 <= part.area * 5 if part else has == task.shot.rect:
+            return (
+                "not needed: the picture you have just been given shows that as it is now. Do a step, "
+                'use "wait" if it is still loading, or say in "done" what you cannot find'
+            )
+    task.zoom = (part, task.shot.rect) if part and task.shot else None
+    return ""
+
+
 async def steady(worker: Worker) -> Shot:
     """A picture of a window that holds still, or the last one after STEADY_S. A window that has just opened
     still grows for a moment, and the place a model chose in that picture would then count as changed."""

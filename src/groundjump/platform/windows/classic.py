@@ -7,6 +7,9 @@ Measured on the test window, 15/12/2026:
   the app would save or send the old text. EM_REPLACESEL behaves like a paste and does tell it.
 - SetValue on a drop-down list has the same fault: the new option shows, but the app still
   works with the old one.
+- UI Automation gives the place of a slider in percent, whatever its own scale is (22/12/2026: 5 on one from -10 to 50 came as
+  25 of 0 to 100). `scale` asks the slider itself. Moved by a message, it does not tell its app, so `slide` sends the notices
+  of a drag as well.
 """
 
 from __future__ import annotations
@@ -20,6 +23,8 @@ from .win32 import user32
 _EM_SETSEL, _EM_REPLACESEL, _BM_CLICK = 0x00B1, 0x00C2, 0x00F5
 _CB_GETCOUNT, _CB_GETLBTEXT, _CB_GETLBTEXTLEN, _CB_SETCURSEL = 0x0146, 0x0148, 0x0149, 0x014E
 _WM_COMMAND, _CBN_SELCHANGE, _CBN_SELENDOK, _GWL_STYLE = 0x0111, 1, 9, -16
+_TBM_GETPOS, _TBM_GETRANGEMIN, _TBM_GETRANGEMAX, _TBM_SETPOS = 0x0400, 0x0401, 0x0402, 0x0405
+_TBS_VERT, _WM_HSCROLL, _WM_VSCROLL, _TB_THUMBPOSITION, _TB_ENDTRACK = 0x2, 0x0114, 0x0115, 4, 8
 _ABORT_IF_HUNG, _TIMEOUT_MS = 0x2, 2000
 
 user32.PostMessageW.argtypes = [w.HWND, w.UINT, w.WPARAM, w.LPARAM]
@@ -79,6 +84,24 @@ def select(hwnd: int, index: int) -> bool:
     for notice in (_CBN_SELENDOK, _CBN_SELCHANGE):
         _send(parent, _WM_COMMAND, notice << 16 | number & 0xFFFF, ctypes.c_void_p(hwnd))
     return True
+
+
+def is_slider(class_name: str | None, hwnd: int | None) -> bool:
+    return bool(hwnd) and _kind(class_name) == "msctls_trackbar32"
+
+
+def scale(hwnd: int) -> tuple[int, int, int]:
+    """Where a slider stands, and the ends of its scale."""
+    return tuple(ctypes.c_int32(_send(hwnd, ask, 0, None) & 0xFFFFFFFF).value for ask in (_TBM_GETPOS, _TBM_GETRANGEMIN, _TBM_GETRANGEMAX))
+
+
+def slide(hwnd: int, position: int) -> None:
+    """Move a slider, then send its app the notices that letting go of the thumb would have sent."""
+    _send(hwnd, _TBM_SETPOS, 1, ctypes.c_void_p(position))
+    parent = user32.GetParent(hwnd)
+    notice = _WM_VSCROLL if user32.GetWindowLongW(hwnd, _GWL_STYLE) & _TBS_VERT else _WM_HSCROLL
+    for what in ((position & 0xFFFF) << 16 | _TB_THUMBPOSITION, _TB_ENDTRACK):
+        _send(parent, notice, what, ctypes.c_void_p(hwnd))
 
 
 def _send(hwnd: int, message: int, wparam: int, lparam: ctypes.c_void_p | None) -> int:

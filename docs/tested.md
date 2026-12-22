@@ -23,6 +23,7 @@
 | Clicking by sight, from a picture | Tested in the test window with two local models, never in a real app | Never run | Never run |
 | Open a website by name or address | Simulated only, never with a real browser | Written, never run | Written, never run |
 | Everyday orders without a model: searches, tabs, zoom, sound, closing a window | Tested automatically on made-up screens. The keys were never pressed in a real browser or player | Sound and closing a window are missing. The rest is written, never run | Sound is missing. The rest is written, never run |
+| Sliders | Reading and moving tested automatically with a real classic slider in a window that is never shown, also that its app hears of it. Newer apps and web pages only simulated, never with a real one | Listed, but not moved directly | Listed, but not moved directly |
 | Move, size and minimise windows | Tested with the test window, also to a portrait screen on the left and a third one on the right. All at 100%, so moving between screens with different scaling is written but untested | Missing | Missing |
 | Knowing the screens, and naming one | Tested on three real screens. Screens above each other, other scaling and a removed screen only simulated. Nobody has pulled out a real cable yet. The bubble's size follows the scaling of the main screen only | Missing | Missing |
 | A free place for drawings | Tested on made-up pages, and by reading the test window. Not yet used over real apps. Text in very pale colours may count as empty | Missing | Missing |
@@ -38,6 +39,7 @@ On every system:
 | Ollama | Tested with real models |
 | Claude subscription | Tested with a real subscription and `claude:haiku`, on a simulated desktop. By hand on a real desktop |
 | OpenAI, Anthropic, Gemini, LM Studio, vLLM | Tested against a simulated server only, never the real service |
+| Enlarging a part of a picture | Tested automatically with a scripted model. No real model has used it yet, so whether small ones ask for it at the right moment is not known |
 | Pauses in a sentence | Tested with made-up sound, and one British computer voice with pauses of 0.8 s. Not yet with a real person |
 | Text size | Tested automatically, and with `gemma4:26b` for unusual words |
 | Starting the first step while you still speak | Tested automatically with made-up sounds, and in the test window with one computer voice and the real speech model, with scrolling as the first step. Opening an app and switching windows early were only tested on a simulated desktop. Not yet with a real person |

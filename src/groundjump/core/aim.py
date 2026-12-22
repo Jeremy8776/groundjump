@@ -13,6 +13,8 @@ from .elements import Element, Rect, Snapshot, Window
 from .pointing import Convention
 from .task import Task
 
+MIN_PART = 64  # desktop pixels. Less than this around a thing does not say what it is
+
 
 def to_screen(task: Task, x: float | None, y: float | None, convention: Convention | None) -> tuple[int, int] | None:
     rect, picture = task.picture_rect, task.picture
@@ -42,3 +44,15 @@ def marked(task: Task, action: Action, snap: Snapshot, window: Rect | None, conv
         return None
     left, top = min(start[0], end[0]), min(start[1], end[1])
     return Rect(left, top, abs(end[0] - start[0]) + 1, abs(end[1] - start[1]) + 1)
+
+
+def part(task: Task, action: Action, snap: Snapshot, convention: Convention | None) -> Rect | None:
+    """The part of the window that a "look" wants to see enlarged. None: all of it."""
+    area = marked(task, action, snap, None, convention)
+    if area is None or task.shot is None:
+        return None
+    window = task.shot.rect
+    w, h = min(max(area.w, MIN_PART), window.w), min(max(area.h, MIN_PART), window.h)
+    x, y = area.center
+    x, y = (min(max(at - size // 2, low), low + room - size) for at, size, low, room in ((x, w, window.x, window.w), (y, h, window.y, window.h)))
+    return Rect(x, y, w, h)
