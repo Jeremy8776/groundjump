@@ -118,7 +118,7 @@ def _usable(element: Element, need: str) -> bool:
         return False
     if need == "set":
         return "set" in element.actions
-    return element.clickable or "set" in element.actions
+    return element.clickable or ("set" in element.actions and element.role != "slider")  # pressing one moves it
 
 
 def _innermost(rivals: list[Element]) -> Element | None:

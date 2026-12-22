@@ -49,6 +49,12 @@ def zoom(image: Image, shown: Rect, part: Rect, edge: int = 768) -> Image:
     return cut.resize((max(1, round(cut.width * factor)), max(1, round(cut.height * factor))), Resampling.LANCZOS)
 
 
+def enlarged(image: Image, shown: Rect, part: Rect) -> Image:
+    """`part` for reading: at least 768 pixels on its long side, and never smaller than it is in `image`."""
+    cut = piece(image, shown, part)
+    return zoom(image, shown, part, max(768, cut.width, cut.height))
+
+
 def piece(image: Image, shown: Rect, part: Rect) -> Image:
     """The part of `image`, a picture of the desktop area `shown`, that shows `part`. A picture may have more
     pixels than the desktop area, as on a Mac."""

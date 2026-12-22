@@ -20,7 +20,7 @@ import comtypes.client
 from ...core.elements import Element, Rect
 from ...core.matching import ACCEPT, normalise, score
 from ..base import PlatformError
-from . import classic, visible
+from . import classic, slider, visible
 from .press import Delivered, flip, press_without_hanging
 from .win32 import shows_web
 
@@ -59,6 +59,7 @@ _PROPERTIES = (
     U.UIA_IsExpandCollapsePatternAvailablePropertyId, U.UIA_IsTextPatternAvailablePropertyId,
     U.UIA_ValueValuePropertyId, U.UIA_ValueIsReadOnlyPropertyId, U.UIA_ToggleToggleStatePropertyId,
     U.UIA_SelectionItemIsSelectedPropertyId, U.UIA_ExpandCollapseExpandCollapseStatePropertyId,
+    *slider.PROPERTIES,
 )  # fmt: skip
 
 
@@ -239,6 +240,10 @@ class Uia:
         elif role in {"edit", "document"} and raw.CachedIsKeyboardFocusable:
             if get(U.UIA_IsTextPatternAvailablePropertyId):
                 actions.add("set")
+        if role in slider.ROLES and "set" not in actions and (scale := slider.read(raw, value)):
+            value = scale[0].words()
+            if scale[1]:
+                actions.add("set")
         return Element(
             id=element_id,
             role=role,
@@ -259,6 +264,8 @@ class Uia:
     def text(self, element: Element, limit: int = 20_000) -> str:
         if element.password:
             return ""
+        if element.role == "slider" and element.value:
+            return element.value  # with its range, as in the list
         raw = element.handle
         try:
             if pattern := self._pattern(raw, U.UIA_ValuePatternId, U.IUIAutomationValuePattern):
@@ -330,6 +337,22 @@ class Uia:
             return _same_text(pattern.CurrentValue or "", text)
         except COM_ERRORS:
             return False
+
+    def slide(self, element: Element, text: str) -> bool:
+        """Move a slider to a number. False means that this element is none."""
+        raw = element.handle
+        if element.role not in slider.ROLES or self._pattern(raw, U.UIA_RangeValuePatternId, U.IUIAutomationRangeValuePattern) is None:
+            return False
+        label = ""
+        try:
+            if value := self._pattern(raw, U.UIA_ValuePatternId, U.IUIAutomationValuePattern):
+                if element.role == "spinner" and not value.CurrentIsReadOnly:
+                    return False  # a number box, which takes text
+                label = value.CurrentValue or ""
+        except COM_ERRORS as exc:
+            raise PlatformError("the element went away") from exc
+        slider.move(raw, label, text)
+        return True
 
     def choose(self, element: Element, text: str) -> bool:
         """Pick an option in a drop-down list by name. False means it also takes free text and

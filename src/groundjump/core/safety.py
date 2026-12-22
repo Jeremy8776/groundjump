@@ -136,6 +136,8 @@ def _by_kind(action: Action, ctx: Context, app: str) -> Verdict:
     if action.do == "paint":
         return _paint(ctx, app)
     if action.do == "set":
+        if ctx.target and ctx.target.role == "slider" and (asks := _slider(ctx.target, ctx, app)):
+            return asks
         return _write(action.text, ctx.target, ctx, app, pressed_enter=False)
     if action.do == "type":
         return _write(action.text, ctx.focused, ctx, app, pressed_enter="\n" in action.text)
@@ -240,6 +242,19 @@ def _paint(ctx: Context, app: str) -> Verdict:
         return Verdict()
     grant = f"paint:{ctx.window.id if ctx.window else 0}"
     return Verdict(CONFIRM, "unverified", f'draw with the mouse in "{title}"', grant=grant, edit=True)
+
+
+def _slider(target: Element, ctx: Context, app: str) -> Verdict | None:
+    """Some switch a protection off, such as the one of User Account Control, which has no name of its own. And some are a
+    button in disguise: "slide to pay"."""
+    named = plain(target.title)
+    if app not in words.BROWSERS and ctx.window:  # there, the title is only what a page is about
+        named += " " + plain(ctx.window.title)
+    if app in words.SECURITY_APPS or words.PROTECTION.search(named):
+        return Verdict(CONFIRM, "security", f"move {target.describe()}, which may be a security setting")
+    if category := risky(target.title, target.role):
+        return Verdict(CONFIRM, category, f"move {target.describe()}")
+    return None
 
 
 # ----------------------------------------------------------------- keyboard

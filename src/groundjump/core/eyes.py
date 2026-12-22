@@ -101,7 +101,7 @@ class Eyes:
             return action  # the first picture already showed it as large
         with task.trace.span("second_look"):
             edge = min(model.caps.max_image_edge, 768)
-            piece = await asyncio.to_thread(lambda: encode(zoom(shot.image, rect, crop, edge), model.caps))
+            piece = await asyncio.to_thread(lambda: encode(zoom(shot.image, shot.rect, crop, edge), model.caps))
             try:
                 async with asyncio.timeout(SECOND_S):
                     order = f"click {action.label}" if action.label else task.goals[-1]

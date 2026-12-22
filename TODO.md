@@ -14,10 +14,15 @@ These can move the mouse, so ask Jeremy before each run.
 - [ ] A real voice with a real accent, for pauses, "stop" in other words, and the name.
 - [ ] `mouse_stops` with a hand on a real mouse and on a touchpad.
 - [ ] Screens with different scaling: moving windows between them, and the bubble's size.
+- [ ] Move a real slider: Windows Settings (`set brightness to 40`), a web page and a classic app. Only a hidden classic slider so far.
 - [ ] Type into the command box.
 - [ ] Press the global keys physically.
 - [ ] Long pages in Chromium apps other than Edge.
 - [ ] Run `uv run groundjump bench --rounds 10` with `gemma4:26b` and `qwen3.6`, then update [docs/speed.md](docs/speed.md).
+
+## Pictures
+
+- [ ] Enlarging a part of a picture: see whether `gemma4:26b` asks for it when text is too small, and not when it is not. No real model has used it yet.
 
 ## Hosted models
 

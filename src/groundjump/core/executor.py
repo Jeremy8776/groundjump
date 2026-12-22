@@ -23,7 +23,7 @@ from .events import Events
 from .eyes import Eyes
 from .fastpath import is_no, normalise_words
 from .latency import whereabouts
-from .looking import moved_on
+from .looking import look, moved_on
 from .matching import ACCEPT, normalise, score
 from .onscreen import OnScreen
 from .pointing import Convention
@@ -144,11 +144,8 @@ class Executor(OnScreen, Switching):
             self.events.emit("say", text=action.text)
             task.note(f"you told the user: {quote(action.text, 200)}")
         elif action.do == "look":
-            task.want_picture = True
-            if task.picture and not task.touched:  # it has just been given one, and nobody told it that asking again is no step
-                return task.trouble(
-                    "look -> not needed: the picture you have just been given is the window as it is now. Do a step, "
-                    'use "wait" if it is still loading, or say in "done" what you cannot find', "has_picture")  # fmt: skip
+            if needless := look(task, aim.part(task, action, snap, self.convention)):
+                return task.trouble(f"{action.short()} -> {needless}", "has_picture")
             return Outcome.LOOK
         elif action.do == "wait":
             task.want_picture = task.want_picture or bool(task.picture)  # who waits on a picture wants to see what came of it
@@ -293,14 +290,14 @@ class Executor(OnScreen, Switching):
             if action.do == "set" and "set" not in target.actions:
                 if target.role == "edit":
                     return Refusal("read_only", f"{target.describe()} is read-only: the app fills it in. Press what makes it change")
-                return Refusal("not_a_field", f"element {action.id} is {target.describe()}, not a text field. Check the id")
+                return Refusal("not_a_field", f"element {action.id} is {target.describe()}, not something I can set. Check the id")
         elif action.do in {"click_at", "drag", "paint"}:
             point = aim.to_screen(task, action.x, action.y, self.convention)
             if action.do == "paint" and (canvas := aim.marked(task, action, snap, window.rect, self.convention)):
                 point = canvas.center
             if point is None:
                 return Refusal("no_picture", "you had no picture to point at, or it was an old one")
-            if window.rect != task.picture_rect:
+            if task.shot is None or window.rect != task.shot.rect:
                 return Refusal("window_moved", "the window moved since the picture was taken")
             if action.do != "paint" and task.shot and task.painted == task.painted_seen:
                 self._before = self.platform.capture()
@@ -464,6 +461,8 @@ def _caption(action: Action, target: Element | None) -> str:
     name = target.title if target else action.label
     if action.do in {"click", "click_at"}:
         return f"Press {name or 'here'}"
+    if action.do == "set" and target and target.role == "slider":
+        return f"Move {name or 'the slider'}"
     if action.do in {"set", "type"}:
         return f"Type into {name}" if name else "Type"
     if action.do == "key":

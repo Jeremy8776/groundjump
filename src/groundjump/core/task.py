@@ -42,10 +42,11 @@ class Task:
     stop_token: CancelToken = field(default_factory=CancelToken)
     redirected: asyncio.Event = field(default_factory=asyncio.Event)
     want_picture: bool = False
+    zoom: tuple[Rect, Rect] | None = None  # the part that the next picture shows, enlarged, and where the window was then
     moved: bool = False  # this reply already switched to another window, so its ids are old
     picture: Picture | None = None  # what the model is looking at in this turn
-    picture_rect: Rect | None = None
-    shot: Shot | None = None  # the same picture, full size and as it was taken
+    picture_rect: Rect | None = None  # what it shows: the window, or a part of it
+    shot: Shot | None = None  # the whole window at that moment, full size and as it was taken
     clicked: tuple[Shot, tuple[int, int]] | None = None  # the last click by sight: how it looked just before, and where
     turns: int = 0
     troubles: int = 0  # consecutive failures, blocked actions or empty replies

@@ -37,7 +37,7 @@ SPECS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
     "window": ((), ("to", "title", "screen")),
     "open": (("app",), ()),
     "browse": (("url",), ()),
-    "look": ((), ()),
+    "look": ((), ("x", "y", "to_x", "to_y")),  # with all four: that part of the picture, enlarged
     "click_at": (("x", "y"), ("label", "how")),  # without a label: see executor._look_up
     "drag": (("x", "y", "to_x", "to_y", "label"), ()),
     "label": (("text",), ("id", "x", "y")),
@@ -165,6 +165,8 @@ def parse_action(raw: Any) -> Action:
         raise ActionError(f"to must be one of {SIZE_WAYS}")
     if do == "label" and action.id is None and (action.x is None or action.y is None):
         raise ActionError("label needs an id, or x and y")
+    if do == "look" and 0 < [action.x, action.y, action.to_x, action.to_y].count(None) < 4:
+        raise ActionError("look needs all of x, y, to_x and to_y, or none of them")
     if do in {"mark", "paint"}:
         if action.shape not in SHAPES:
             raise ActionError(f"shape must be one of {SHAPES}")

@@ -289,6 +289,8 @@ class WindowsPlatform(Platform):
         cancel.check()
         if element.role == "combobox" and self.uia.choose(element, text):
             return
+        if self.uia.slide(element, text):
+            return
         self.uia.focus(element)
         if self.uia.set_value(element, text):
             return

@@ -77,6 +77,7 @@ These run at once, also without a model. Said in another way, the same order goe
 | Close the window in front | `close this window`, or `close Chrome` when Chrome is in front. It asks first |
 | Sound, on Windows | `volume up`, `turn the volume down a bit`, `mute`, `pause the music`, `next song` |
 | Text | `copy this`, `paste it here`, `select everything`, `save this`, `undo` |
+| Move a slider in the app, on Windows | `set brightness to 40`. The word is the name of the slider |
 | Scroll and press | `scroll down a bit more`, `keep scrolling`, `press Save` |
 | Show the desktop, on Windows | `show my desktop` |
 
@@ -86,6 +87,8 @@ These run at once, also without a model. Said in another way, the same order goe
   An order with "not", "if" or a correction in it goes to the model as a whole, and a button called "Save and close" is never cut in two.
 - `search for ...` alone goes to the web only from a browser, and only when the page has no search box of its own. In a mail app it means your mail.
 - `google this` goes to the model, because "this" is on your screen and not in your words.
+- A slider takes a number on its own scale, and `40%` only when it counts in percent. Otherwise Groundjump does not guess: the model sees the scale and
+  works out the number. Without a model, it tells you how far the slider goes.
 - `mute` alone goes to the model when the window has a mute button, because in a call that is your microphone. `mute the sound` always means the
   computer.
 - `mute`, `pause the music` and `show my desktop` switch back and forth, as the keys on a keyboard do: `unmute` with the sound on turns it off.
