@@ -18,6 +18,7 @@ from .latency import Trace
 if TYPE_CHECKING:
     from ..platform.base import Shot
     from .elements import Snapshot
+    from .making import Plan
     from .reading import Approved, Reading
 
 
@@ -69,6 +70,8 @@ class Task:
 
     shown: Snapshot | None = None  # what the model was shown last, when the screen may have changed without it
     interrupted: int = 0  # how often a change on screen ended the model's turn
+    plan: Plan | None = None  # the parts of what is being made, see making.py
+    objected: str = ""  # the last objection to "done", so that it comes only once
     begun: str = ""  # the first step of the sentence, when it ran before the sentence had ended. See talking.py
     talking: bool = False  # the user is still saying that sentence
     rest: str = ""  # all of that sentence, once it is complete

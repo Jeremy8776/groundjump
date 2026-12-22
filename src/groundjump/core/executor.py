@@ -13,7 +13,7 @@ from dataclasses import dataclass, replace
 
 from ..commands.base import CommandError, CommandRegistry
 from ..platform.base import Platform, PlatformError, Shot
-from . import aim, modes, quiet, reading, reflex, safety
+from . import aim, making, modes, quiet, reading, reflex, safety
 from .actions import PASSIVE, Action
 from .answers import ALWAYS
 from .cancel import Cancelled
@@ -116,6 +116,8 @@ class Executor(OnScreen, Switching):
         except (PlatformError, CommandError) as exc:
             return task.trouble(f"{action.short()} -> failed: {exc}", whereabouts(exc).replace(" ", "_"))
         if outcome is Outcome.NEXT:
+            if action.do not in {"read", "scroll"}:
+                making.worked(task)
             if action.do != "read":  # reading between two useless steps is not getting on
                 task.troubles = 0
             # After these the model has something new to read, and lines it has already
@@ -128,6 +130,8 @@ class Executor(OnScreen, Switching):
 
     async def _passive(self, task: Task, action: Action, snap: Snapshot) -> Outcome:
         if action.do == "done":
+            if not task.inbox and (objection := making.objection(task)):
+                return task.trouble(f"done -> not yet: {objection}", "unfinished")
             task.closing = action.text
             if not task.inbox:
                 self.shown.card(action.text, snap.window.rect if snap.window else None)
@@ -152,6 +156,14 @@ class Executor(OnScreen, Switching):
             self._label(task, action, snap)
         elif action.do in {"mark", "draw", "erase"}:
             return await self._draw(task, action, snap)
+        elif action.do == "plan":
+            if words := making.start(task, action.steps):
+                self.events.emit("say", text=words)
+        elif action.do == "tick":
+            if wrong := making.tick(task, action.step, await self.worker.run(self.platform.snapshot)):
+                return task.trouble(f"{action.short()} -> not done: {wrong}", "not_made")
+            assert task.plan
+            self.events.emit("say", text=f"{len(task.plan.made)} of {len(task.plan.parts)} parts made.")
         elif action.do == "text_size":
             task.note(f"{action.short()} -> {self.shown.resize(action.to)}")
         elif action.do == "ask":
