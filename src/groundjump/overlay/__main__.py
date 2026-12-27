@@ -23,7 +23,7 @@ from typing import Any
 from ..config import HOME
 from ..core.latency import whereabouts
 from ..core.shown import reading_seconds
-from . import native
+from . import native, problems
 from .bubble import Bubble
 from .card import Card
 from .character import STATES, speech, words
@@ -435,10 +435,7 @@ def note_problem(what: str) -> None:
     """Once for each kind. Only the kind of error and the place in this program, never what was on show."""
     if what not in _problems:
         _problems.add(what)
-        with contextlib.suppress(OSError):
-            HOME.mkdir(exist_ok=True)
-            with (HOME / "overlay-problems.txt").open("a", encoding="utf-8") as file:
-                file.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {what}\n")
+        problems.write(what, HOME / problems.PLACE.name)
 
 
 def send(message: dict[str, Any]) -> None:
@@ -456,6 +453,7 @@ def main() -> None:
         make_dpi_aware()
     before = native.front() if native.WINDOWS else None
     overlay = Overlay()
+    overlay.root.report_callback_exception = lambda kind, exc, trace: note_problem(whereabouts(exc))
     overlay.root.update()
     if native.WINDOWS:
         native.give_back(before)

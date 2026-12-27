@@ -18,7 +18,7 @@ from .core import modes
 from .core.engine import Engine, EngineConfig
 from .core.events import Events
 from .core.eyes import Eyes
-from .core.latency import TraceLog
+from .core.latency import TraceLog, whereabouts
 from .core.takeover import MouseWatch
 from .models.base import Model, ModelError
 from .models.registry import create_model, pick_local_model
@@ -28,6 +28,8 @@ from .voice.base import VoiceError
 from .voice.control import VoiceControl
 
 log = logging.getLogger("groundjump")
+ANSWER_SECONDS = 120.0  # how long --order waits for an answer when nobody can type one in the terminal
+NOBODY = "It needed an answer, and nobody gave one. Start Groundjump without --order to answer it."
 
 
 class Terminal:
@@ -69,6 +71,9 @@ class App:
         self.voice: VoiceControl | None = None
         self._loop: asyncio.AbstractEventLoop | None = None
         self._quit = asyncio.Event()
+        self._bubble = False  # is there an overlay to show things?
+        self._reading = False  # is the terminal read?
+        self._patience: asyncio.TimerHandle | None = None  # with one order: how long a question may wait
         self._closers: list[Callable[[], None]] = []
         self._jobs: set[asyncio.Task[None]] = set()
 
@@ -126,10 +131,13 @@ class App:
             await self._start()
             if order:
                 assert self.engine
+                if not interactive:
+                    self.events.sinks.append(self._one_order)
                 self.engine.submit(order)
                 await self.engine.wait()
             if interactive:
-                self._read_terminal()
+                print("\nType an order and press Enter. It acts on the window behind this one. Type quit to leave.")
+                self._read_terminal(self._quit.set)
                 await self._quit.wait()
         finally:
             await self._close()
@@ -137,7 +145,7 @@ class App:
 
     async def _start(self) -> None:
         config = self.config
-        overlay = config.overlay and self._start_overlay()
+        self._bubble = config.overlay and self._start_overlay()
         model = await self._model()
         pins = Pins(HOME / "mcp-tools.json")
         commands = CommandRegistry([McpProvider(s.name, s.server, trusted=s.trusted, pins=pins) for s in config.mcp])
@@ -151,7 +159,7 @@ class App:
             eyes=Eyes(HOME / "pointing.json"),
         )
         print(f"  permissions: {modes.described(config.permissions)}")
-        self.engine.shown.visible = overlay
+        self.engine.shown.visible = self._bubble
         if (size := textsize.remembered()) is not None:
             self.engine.shown.size = size
             self.events.emit("text_size", size=size)
@@ -171,22 +179,32 @@ class App:
             print(f"  note: the {self.platform.caps.name} backend has never been tested. Be careful.")
 
     def _start_overlay(self) -> bool:
-        overlay = OverlayClient(self._typed)
+        def changed(there: bool) -> None:  # on a thread of the overlay's
+            self.platform.own_pids |= overlay.pids  # type: ignore[attr-defined]
+            self._soon(self._overlay_changed, there)
+
+        overlay = OverlayClient(self._typed, changed)
         self._closers.append(overlay.close)
         ready = overlay.wait_ready()
         if ready:
             self.events.sinks.append(overlay)
             self.platform.without_overlay = overlay.left_out
         else:
-            print("  note: the overlay did not start, so status is only shown here")
+            print(f"  note: the bubble did not start ({overlay.why()}), so status and questions are only shown here")
+            overlay.close()  # one that is only late must not stay behind without anybody who talks to it
         self.platform.own_pids |= overlay.pids  # type: ignore[attr-defined]
         return ready
+
+    def _overlay_changed(self, there: bool) -> None:
+        self._bubble = there
+        if self.engine:
+            self.engine.shown.visible = there  # without it, drawing and larger text are not on offer
 
     async def _model(self) -> Model | None:
         config = self.config
         spec = config.model or await pick_local_model()
         if not spec:
-            print("  note: no model. Simple orders work. Choose a model with --model, see the README.")
+            print("  note: no model. Simple orders work. Choose a model with: uv run groundjump model")
             return None
         model = create_model(
             spec, base_url=config.base_url, vision=config.vision, effort=config.effort,
@@ -259,15 +277,29 @@ class App:
 
     # ------------------------------------------------------------- terminal
 
-    def _read_terminal(self) -> None:
-        print("\nType an order and press Enter. It acts on the window behind this one. Type quit to leave.")
+    def _one_order(self, event: dict[str, Any]) -> None:
+        """An event sink for --order, where nobody may be there to answer. Input that is not typed is never taken as
+        an answer: it may belong to the script that started this."""
+        assert self.engine and self._loop
+        if self._patience and event["type"] in {"answered", "finished"}:
+            self._patience.cancel()
+        if event["type"] not in {"confirm", "question"}:
+            return
+        if sys.stdin and sys.stdin.isatty():
+            if not self._reading:
+                self._read_terminal(self.engine.stop)
+        else:  # with the bubble, the keys and the command box can still answer
+            self._patience = self._loop.call_later(ANSWER_SECONDS if self._bubble else 0, self.engine.stop, NOBODY)
+
+    def _read_terminal(self, done: Callable[[], None]) -> None:
+        self._reading = True
 
         def read() -> None:
             for line in sys.stdin:
                 if line.strip().casefold() in {"quit", "exit"}:
                     break
                 self._typed(line)
-            self._soon(self._quit.set)
+            self._soon(done)
 
         threading.Thread(target=read, name="terminal", daemon=True).start()
 
@@ -281,6 +313,12 @@ class App:
         for job in list(self._jobs):
             job.cancel()
         if self.engine:
-            await self.engine.close()
-        for close in reversed(self._closers):
-            await asyncio.to_thread(close)
+            try:
+                await self.engine.close()
+            except Exception as exc:  # noqa: BLE001
+                log.warning("could not close the engine: %s", whereabouts(exc))
+        for close in reversed(self._closers):  # each of them, whatever happens to the others: one of them ends the overlay
+            try:
+                await asyncio.to_thread(close)
+            except Exception as exc:  # noqa: BLE001
+                log.warning("could not close %s: %s", getattr(close, "__qualname__", close), whereabouts(exc))
