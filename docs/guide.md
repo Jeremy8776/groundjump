@@ -135,7 +135,8 @@ Groundjump uses the processor.
 Groundjump then listens all the time. Start with its name: **"Groundjump, press New Game"**. For 10 seconds after
 each order, and after it asks you something or finishes a spoken task, you can leave the name out. What you say can
 also change a task that is already running. "Stop" always works, with or without the name, also as "stop stop stop" or "okay, stop please".
-After a stop, "continue" or "carry on" goes on with the same order.
+After a stop or a failure, "continue", "carry on" or "try again" goes on with the same order. "Again" or "do that again" gives the last order once
+more. Anything that needs a yes asks again.
 "Thank you", "okay" and the like are not orders and do not interrupt anything, but "yeah" and "okay" do answer a question.
 "Don't ask me again" answers one too: it is a yes, and it stops more questions of that kind in that program until you quit. See
 [How much it asks](safety.md#how-much-it-asks).
