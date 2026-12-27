@@ -20,6 +20,7 @@ from ..addresses import host_of
 from . import editing, web
 from . import safety_words as words_
 from .actions import Action
+from .appnames import spoken_app
 from .arrange import find_window
 from .elements import Element, Snapshot, Window
 from .matching import find, normalise
@@ -108,7 +109,7 @@ def plan(
     )
 
 
-def _in_browser(snapshot: Snapshot) -> bool:
+def in_browser(snapshot: Snapshot) -> bool:
     return bool(snapshot.window and snapshot.window.app.casefold() in words_.BROWSERS)
 
 
@@ -139,7 +140,7 @@ def _sound(words: str, snapshot: Snapshot, shortcuts: dict[str, str]) -> list[Ac
 def _keys(words: str, snapshot: Snapshot, shortcuts: dict[str, str]) -> list[Action] | None:
     if name := _said(_ANYWHERE, words)[0]:
         return _press(name, shortcuts)
-    browser = _in_browser(snapshot)
+    browser = in_browser(snapshot)
     if _SAVE.fullmatch(words):  # in a browser, the key saves the page as a file
         return None if browser else _press("save", shortcuts)
     name, more = _said(_IN_BROWSER, words)
@@ -173,7 +174,7 @@ def _search(order: str, snapshot: Snapshot, has_app: Callable[[str], bool]) -> l
         if has_app(order):
             return None
     match = next((found for shape in _SEARCHES if (found := shape.match(order))), None)
-    if match is None and _in_browser(snapshot) and not _own_search(snapshot):
+    if match is None and in_browser(snapshot) and not _own_search(snapshot):
         match = _SEARCH_HERE.match(order)
     if match is None:
         return None
@@ -204,8 +205,8 @@ def _visit(order: str, snapshot: Snapshot, has_app: Callable[[str], bool]) -> li
         return [Action("focus_window", title=window.title)]
     if element := _exact(what, snapshot):
         return [Action("click", id=element.id)]
-    if verb in _OPENS and has_app(what):
-        return [Action("open", app=what)]
+    if verb in _OPENS and (app := spoken_app(what, has_app)):
+        return [Action("open", app=app)]
     return [Action("browse", url=site)] if site else None
 
 

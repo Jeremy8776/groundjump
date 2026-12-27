@@ -107,6 +107,23 @@ def test_other_keys():
     assert pressed("zoom in a lot") == ("zoom_in", 3)
 
 
+def test_save_and_back_press_the_button_that_is_there():
+    form = [BAR, Element(2, "button", "Save", actions=BUTTON), Element(3, "button", "Back", actions=BUTTON)]
+    for on in (screen(*form), screen(*form, title="Setup", app="setup")):
+        assert fast("save", on) == [Action("click", id=2)] and fast("go back", on) == fast("back", on) == [Action("click", id=3)]
+    assert fast("save") is None  # the key would save the web page
+    assert pressed("save", NOTES) == ("save", 1) and pressed("go back") == ("back", 1)
+    greyed = screen(Element(2, "button", "Save", enabled=False, actions=BUTTON), app="setup")
+    assert pressed("save", greyed) == ("save", 1)
+
+
+def test_some_keys_are_never_repeated():
+    for text in ("close this window twice", "close this tab twice", "mute twice", "pause the music twice", "save this twice", "show my desktop twice"):
+        assert fast(text) is None, text
+    assert fast("press alt f4 twice", keys={"close_window": "alt+f4"}) is None
+    assert pressed("volume up twice") == ("volume_up", 10) and pressed("zoom in twice") == ("zoom_in", 2)
+
+
 def test_a_map_zooms_with_its_own_button():
     assert fast("zoom in", screen(BAR, Element(2, "button", "Zoom in", actions=BUTTON))) == [Action("click", id=2)]
 

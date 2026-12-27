@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import re
 
-from .fastpath import AGREE, REFUSE, is_no, is_yes, normalise_words
+from .fastpath import AGREE, REFUSE, SENDS, is_no, is_yes, normalise_words
 
 ALWAYS = "always"  # yes, and no more questions like this one
 
@@ -26,8 +26,16 @@ _ALWAYS = re.compile(rf"(?:{_FILL} )*{_STANDING}(?: {_FILL})*")
 _NEVER = re.compile(rf"{REFUSE}(?: (?:and|please))* {_STANDING}(?: please)?")
 
 
+def answer(text: str, name: str, about: str) -> bool | str | None:
+    """What this says to the question that is open. `about`: the category of that, see safety.Verdict. "Send it" agrees
+    to sending. To "OK to close Mail?" it is a new order."""
+    said = reply(text, name)
+    return None if said and about != "send" and f" {SENDS} " in f" {without_name(text, name)} " else said
+
+
 def reply(text: str, name: str = "") -> bool | str | None:
-    """True, False, ALWAYS, or None when this is something else, such as a new order."""
+    """True, False, ALWAYS, or None when this is something else, such as a new order. Whether it sounds like an answer:
+    before anything is done, `answer` has to agree."""
     said = without_name(text, name)
     if is_no(said) or _NEVER.fullmatch(said):  # "no, and don't ask me again" allows nothing
         return False
