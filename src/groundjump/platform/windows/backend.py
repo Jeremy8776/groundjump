@@ -1,7 +1,7 @@
 """The Windows backend: joins UI Automation, SendInput, windows and the Start menu.
 
 Which window is the target? The one in front, unless that is Groundjump itself or the
-terminal it was started from, in which case the next app window behind it. With `pin`, only
+terminal it was started from, in which case the app window that was in front last. With `pin`, only
 that window and other windows of the same process can ever be read or touched.
 """
 
@@ -10,7 +10,6 @@ from __future__ import annotations
 import os
 import sys
 import time
-from collections.abc import Callable
 from dataclasses import replace
 from typing import TYPE_CHECKING
 
@@ -18,7 +17,7 @@ from ...core.cancel import CancelToken
 from ...core.elements import Element, Rect, Snapshot, Window
 from ...core.screens import Screen
 from ..base import Hotkeys, Platform, PlatformCaps, PlatformError, Shot, Sight
-from . import aim, keyboard, layout, win32
+from . import aim, focus, keyboard, launch, layout, win32
 from .apps import StartMenu
 from .idle import Idle
 from .watch import ChangeWatch, Delivery
@@ -48,6 +47,7 @@ class WindowsPlatform(Platform):
         self._esc_until = 0.0
         self._idle = Idle()
         self._checked_at: tuple[tuple[int, int] | None, Element | None] = (None, None)
+        self.watcher: ChangeWatch | None = None
 
     def start(self) -> None:
         win32.make_dpi_aware()
@@ -59,7 +59,7 @@ class WindowsPlatform(Platform):
         from .uia import Uia
 
         self.uia = Uia()
-        self.watcher: ChangeWatch | None = None
+        self.watcher = None
         self.tree: TreeCache | None = None
         self._mark = 0
         try:
@@ -134,7 +134,11 @@ class WindowsPlatform(Platform):
             return win32.user32.GetLastActivePopup(self.pin) or self.pin
         if front and not self._is_ours(front) and win32.is_app_window(front):
             return front
-        return next((h for h in win32.top_level() if win32.is_app_window(h) and not self._is_ours(h)), 0)
+        last = self.watcher.last_front if self.watcher else 0
+        if last and win32.is_app_window(last) and not self._is_ours(last):
+            return last
+        apps = [h for h in win32.top_level() if win32.is_app_window(h) and not self._is_ours(h)]
+        return next((h for h in apps if not win32.is_topmost(h)), apps[0] if apps else 0)
 
     def current_window(self) -> Window | None:
         hwnd = self._target()
@@ -150,13 +154,14 @@ class WindowsPlatform(Platform):
 
     def _popups(self, hwnd: int) -> list[int]:
         """Open menus and drop-down lists live in windows of their own, in front of the main one."""
-        pid, found = win32.pid_of(hwnd), []
+        pids, found = win32.drawn_by(hwnd), []
         for other in win32.top_level():
             if other == hwnd or len(found) == 3:
                 break
-            if win32.pid_of(other) != pid or not win32.user32.IsWindowVisible(other):
+            if win32.pid_of(other) not in pids or not win32.user32.IsWindowVisible(other):
                 continue
-            if win32.class_of(other) == win32.MENU_CLASS or win32.owner(other) == hwnd:
+            menu = win32.class_of(other) == win32.MENU_CLASS and win32.pid_of(other) == win32.pid_of(hwnd)
+            if menu or win32.root(win32.owner(other)) == hwnd:
                 found.append(other)
         return found
 
@@ -165,13 +170,7 @@ class WindowsPlatform(Platform):
         hwnd = self._target()
         if not hwnd:
             raise PlatformError("there is no window to act on")
-        if win32.root(win32.foreground()) != win32.root(hwnd):
-            win32.bring_to_front(hwnd)
-            deadline = time.monotonic() + 0.5
-            while win32.root(win32.foreground()) != win32.root(hwnd):
-                if time.monotonic() > deadline:
-                    raise PlatformError("Windows did not let me bring that window to the front")
-                time.sleep(0.01)
+        focus.switch(hwnd)
         if win32.is_elevated(win32.pid_of(hwnd)) and not win32.is_elevated():
             raise PlatformError("that app runs as administrator, so Windows blocks my input to it")
         return hwnd
@@ -208,16 +207,20 @@ class WindowsPlatform(Platform):
         return self.uia.refresh(element)
 
     def focused(self) -> Element | None:
-        pid = win32.pid_of(self._bring_to_front())
-        found = self.uia.focused()
-        return found[0] if found and found[1] == pid else None
+        hwnd = self._bring_to_front()
+        return self._if_in(hwnd, self.uia.focused())
 
     def element_at(self, x: int, y: int) -> Element | None:
-        pid = win32.pid_of(self._bring_to_front())
-        found = self.uia.at_point(x, y)
-        element = found[0] if found and found[1] == pid else None
+        element = self._if_in(self._bring_to_front(), self.uia.at_point(x, y))
         self._checked_at = ((x, y), element)  # a click at this place must land on this element
         return element
+
+    def _if_in(self, hwnd: int, found: tuple[Element, int] | None) -> Element | None:
+        """The element, when it belongs to the target: to its process, or else to this very window, because
+        Settings and apps with a web view show what another process draws. What only lies over it is refused."""
+        if found and (found[1] == win32.pid_of(hwnd) or self.uia.window_of(found[0].handle) == win32.root(hwnd)):
+            return found[0]
+        return None
 
     def read_text(self, element: Element) -> str:
         return self.uia.text(element)
@@ -297,6 +300,8 @@ class WindowsPlatform(Platform):
         guard = self._guard(self._bring_to_front())
         self.uia.focus(element)
         if not self.uia.is_focused(element):
+            if self.uia.holds(element, text):
+                return  # it took the text after all, only later
             raise PlatformError("that field would not take the focus")
         keyboard.press("ctrl+a", 1, cancel, guard)
         if text:
@@ -352,7 +357,9 @@ class WindowsPlatform(Platform):
         def still_there() -> None:
             if win32.pid_of(win32.window_at(x, y)) != pid:
                 raise PlatformError("another window lies over that place, so I did not click")
-            if element is not None and not self.uia.covers(element.handle, x, y):
+            if element is None or self.uia.covers(element.handle, x, y):
+                return
+            if not aim.redrawn(element, self._if_in(hwnd, self.uia.at_point(x, y))):
                 raise PlatformError("something came up over that place, so I did not click")
 
         keyboard.click(x, y, how, cancel, self._guard(hwnd), still_there)
@@ -378,8 +385,9 @@ class WindowsPlatform(Platform):
     def focus_window(self, window: Window) -> None:
         if self.pin and win32.pid_of(window.id) != win32.pid_of(self.pin):
             raise PlatformError("I am limited to one window in this session")
-        if not win32.user32.IsWindow(window.id) or not win32.bring_to_front(window.id):
-            raise PlatformError("Windows did not let me switch to that window")
+        if not win32.user32.IsWindow(window.id):
+            raise PlatformError("that window has gone")
+        focus.switch(window.id)
 
     def arrange_window(self, window: Window, place: str, screen: Screen | None = None) -> None:
         if self.pin and win32.pid_of(window.id) != win32.pid_of(self.pin):
@@ -397,31 +405,9 @@ class WindowsPlatform(Platform):
         app = self.menu.find(name)
         if app is None:
             raise PlatformError(f"there is no installed app called {name}")
-        self._launch(lambda: self.menu.launch(app[1]), app[0])
+        launch.launch(lambda: self.menu.launch(app[1]), app[0], launch.windows_of(*app), self._is_ours)
 
     def open_url(self, url: str) -> None:
         if self.pin:
             raise PlatformError("I am limited to one window in this session")
-        self._launch(lambda: os.startfile(url), "the browser")
-
-    def _launch(self, start: Callable[[], None], name: str) -> None:
-        """Start something and wait for its window. One that is open already only comes to the
-        front, or changes its title when Windows keeps it behind."""
-        before = {h: win32.describe(h).title for h in win32.top_level()}
-        front = win32.foreground()
-        try:
-            start()
-        except OSError as exc:
-            raise PlatformError(f"could not open {name}: {exc}") from exc
-        deadline = time.monotonic() + 8
-        while time.monotonic() < deadline:
-            now = win32.foreground()
-            if now != front and win32.is_app_window(now) and not self._is_ours(now):
-                return
-            if now and not self._is_ours(now) and win32.describe(now).title != before.get(now):
-                return
-            new = [h for h in win32.top_level() if win32.describe(h).title != before.get(h) and win32.is_app_window(h) and not self._is_ours(h)]
-            if new and win32.bring_to_front(new[0]):
-                return
-            time.sleep(0.05)
-        raise PlatformError(f"{name} did not open a window")
+        launch.launch(lambda: os.startfile(url), "the browser", launch.is_browser, self._is_ours)

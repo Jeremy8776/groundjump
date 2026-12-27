@@ -28,9 +28,6 @@ _TBS_VERT, _WM_HSCROLL, _WM_VSCROLL, _TB_THUMBPOSITION, _TB_ENDTRACK = 0x2, 0x01
 _ABORT_IF_HUNG, _TIMEOUT_MS = 0x2, 2000
 
 user32.PostMessageW.argtypes = [w.HWND, w.UINT, w.WPARAM, w.LPARAM]
-user32.SendMessageTimeoutW.argtypes = [
-    w.HWND, w.UINT, w.WPARAM, ctypes.c_void_p, w.UINT, w.UINT, ctypes.POINTER(ctypes.c_size_t),
-]  # fmt: skip
 
 
 def _kind(class_name: str | None) -> str:

@@ -65,19 +65,21 @@ class UiaListener:
         self.auto.TransactionTimeout = _TIMEOUT_MS
         self._handler = _Handler(tick)
         self.hwnd = 0
+        self._hosts = False
         self._registered = False
 
-    def listen(self, hwnd: int) -> None:
-        """Listen to this window and everything in it, and to nothing else."""
-        if hwnd == self.hwnd:
+    def listen(self, hwnd: int, hosts: bool = False) -> None:
+        """Listen to this window and everything in it, and to nothing else. `hosts`: another process draws a part of it,
+        as in Settings. Then its frame looks like a classic window, but what is in it does not announce itself."""
+        if (hwnd, hosts) == (self.hwnd, self._hosts):
             return
         self.close()
         if not hwnd:
             return
-        self.hwnd = hwnd
+        self.hwnd, self._hosts = hwnd, hosts
         try:
             root = self.auto.ElementFromHandle(hwnd)
-            if root.CurrentFrameworkId in _ANNOUNCES_ITSELF:
+            if not hosts and root.CurrentFrameworkId in _ANNOUNCES_ITSELF:
                 return  # listening costs the app time
             scope, ids = U.TreeScope_Subtree, (ctypes.c_int * len(_PROPERTIES))(*_PROPERTIES)
             self._registered = True

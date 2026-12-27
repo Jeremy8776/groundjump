@@ -31,9 +31,13 @@ user32.GetClassNameW.argtypes = [w.HWND, w.LPWSTR, ctypes.c_int]
 user32.GetWindowThreadProcessId.argtypes = [w.HWND, ctypes.POINTER(w.DWORD)]
 user32.GetWindowRect.argtypes = [w.HWND, ctypes.POINTER(w.RECT)]
 user32.GetWindowLongW.argtypes = [w.HWND, ctypes.c_int]
-for _name in ("IsWindow", "IsWindowVisible", "IsIconic", "SetForegroundWindow", "BringWindowToTop"):
+for _name in ("IsWindow", "IsWindowVisible", "IsIconic", "IsWindowEnabled", "IsHungAppWindow", "SetForegroundWindow"):
     getattr(user32, _name).argtypes = [w.HWND]
-user32.ShowWindow.argtypes = [w.HWND, ctypes.c_int]
+user32.ShowWindowAsync.argtypes = [w.HWND, ctypes.c_int]
+user32.SetWindowPos.argtypes = [w.HWND, w.HWND, *[ctypes.c_int] * 4, w.UINT]
+user32.SendMessageTimeoutW.argtypes = [
+    w.HWND, w.UINT, w.WPARAM, ctypes.c_void_p, w.UINT, w.UINT, ctypes.POINTER(ctypes.c_size_t),
+]  # fmt: skip
 user32.AttachThreadInput.argtypes = [w.DWORD, w.DWORD, w.BOOL]
 kernel32.OpenProcess.restype = w.HANDLE
 kernel32.OpenProcess.argtypes = [w.DWORD, w.BOOL, w.DWORD]
@@ -45,11 +49,12 @@ advapi32.GetTokenInformation.argtypes = [w.HANDLE, ctypes.c_int, ctypes.c_void_p
 dwmapi.DwmGetWindowAttribute.argtypes = [w.HWND, w.DWORD, ctypes.c_void_p, w.DWORD]
 
 GA_ROOT, GA_ROOTOWNER, GW_OWNER = 2, 3, 4
-_EXSTYLE, _TOOLWINDOW, _NOACTIVATE = -20, 0x80, 0x08000000
+_EXSTYLE, _TOPMOST, _TOOLWINDOW, _NOACTIVATE = -20, 0x8, 0x80, 0x08000000
 _FRAME_BOUNDS, _CLOAKED = 9, 14
 _SHELL_CLASSES = {"Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd"}
 _SHELLS = {"powershell", "pwsh", "cmd"}
 MENU_CLASS = "#32768"
+_GRAPHICS = "Intermediate D3D Window"  # the graphics process of a browser, which never says anything
 
 
 def make_dpi_aware() -> None:
@@ -203,19 +208,28 @@ def shows_web(hwnd: int) -> bool:
     return found
 
 
-def bring_to_front(hwnd: int) -> bool:
-    """Windows only lets the active app hand over focus, so borrow its input queue briefly."""
-    if user32.IsIconic(hwnd):
-        user32.ShowWindow(hwnd, 9)
-    if foreground() == hwnd:
+def is_topmost(hwnd: int) -> bool:
+    """Kept above all others, such as a video in a corner. Windows lists these first, whichever was used last."""
+    return bool(user32.GetWindowLongW(hwnd, _EXSTYLE) & _TOPMOST)
+
+
+def drawn_by(hwnd: int) -> frozenset[int]:
+    """The processes that draw this window. Mostly one, but Settings and web views are child windows of another."""
+    own = pid_of(hwnd)
+    found = {own}
+
+    @_ENUM
+    def visit(child: int, _: int) -> bool:
+        pid = pid_of(child)
+        if pid not in found and class_of(child) != _GRAPHICS:
+            found.add(pid)
         return True
-    ours = kernel32.GetCurrentThreadId()
-    theirs = user32.GetWindowThreadProcessId(foreground(), None)
-    joined = bool(theirs) and theirs != ours and bool(user32.AttachThreadInput(ours, theirs, True))
-    try:
-        user32.BringWindowToTop(hwnd)
-        user32.SetForegroundWindow(hwnd)
-    finally:
-        if joined:
-            user32.AttachThreadInput(ours, theirs, False)
-    return root(foreground()) == root(hwnd)
+
+    user32.EnumChildWindows(hwnd, visit, 0)
+    return frozenset(found - {0})
+
+
+def answers(hwnd: int, ms: int = 150) -> bool:
+    """Whether the app behind this window takes messages now."""
+    result = ctypes.c_size_t()
+    return not user32.IsHungAppWindow(hwnd) and bool(user32.SendMessageTimeoutW(hwnd, 0, 0, None, 0x2, ms, ctypes.byref(result)))
