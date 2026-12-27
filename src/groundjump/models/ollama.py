@@ -9,7 +9,9 @@ Docs checked 15/12/2026: docs.ollama.com/api (chat, show, tags, ps).
 
 from __future__ import annotations
 
+import asyncio
 import base64
+import contextlib
 import json
 import shutil
 import subprocess
@@ -25,6 +27,7 @@ from .http import BadRequest, new_client, post_stream
 BASE_URL = "http://localhost:11434"
 CONTEXT = 16_384
 KEEP_ALIVE = "30m"
+ASK_SECONDS = 5  # to learn what a model can do, when an order waits for that
 
 
 class Ollama(Model):
@@ -45,6 +48,7 @@ class Ollama(Model):
         self.caps = self._caps(bool(vision), True, None if self._where == HERE and not self._cloud else True)
         self._vision = vision
         self._can_think = False
+        self._known = False  # has Ollama said what this model can do? Until then `remote` is None, so private text stays hidden
         self._version = ""
         self._client = client or new_client()
 
@@ -105,6 +109,13 @@ class Ollama(Model):
         self._cloud = online({**about, "name": self.model})
         self.caps = self._caps(vision, "tools" in abilities, self._cloud or self._where != HERE)
         self._can_think = "thinking" in abilities
+        self._known = True
+
+    async def ready(self) -> None:
+        if not self._known:
+            with contextlib.suppress(ModelError, TimeoutError):
+                async with asyncio.timeout(ASK_SECONDS):
+                    await self.prepare()
 
     async def loaded(self) -> bool | None:
         try:

@@ -74,7 +74,7 @@ async def test_openai_request_and_reply():
     assert await collect(model) == "ab"
     request, body = server.calls[0]
     assert request.headers["authorization"] == "Bearer k"
-    assert body["max_completion_tokens"] == 2048 and "max_tokens" not in body and "temperature" not in body
+    assert body["max_completion_tokens"] == 2048 + 6000 and "max_tokens" not in body and "temperature" not in body
     assert body["messages"][1]["content"][0]["image_url"]["url"] == f"data:image/jpeg;base64,{PIXELS}"
 
 
