@@ -34,6 +34,10 @@ SHORTCUTS = {
     "forward": "alt+right", "zoom_in": "ctrl+plus", "zoom_out": "ctrl+-", "zoom_reset": "ctrl+0", "close_window": "alt+f4",
 }  # fmt: skip
 AHEAD = 32  # characters typed that the app has not taken in yet
+SLOW_APP_S = 2.0  # how long an app may take to read characters that are not on the keyboard
+# shortcut: a fixed wait for apps that report nothing, so one that is slower still can lose such characters. Upgrade:
+# paste them, once the clipboard can be put back as it was.
+SILENT_APP_S = 0.3
 WAYLAND_NOTE = (
     "On this Wayland desktop you can only press elements and fill in fields. Typing, keys, scrolling, clicking "
     'at a place and switching windows are impossible: if the order needs them, say so in "done".'
@@ -66,8 +70,11 @@ class LinuxPlatform(Platform):
         self.watcher.start()
 
     def close(self) -> None:
-        self.watcher.close()
-        self.bus.close()
+        """Also after a start that failed halfway, so that its message is what the user sees."""
+        if hasattr(self, "watcher"):
+            self.watcher.close()
+        if hasattr(self, "bus"):
+            self.bus.close()
         if self.x:
             self.x.display.close()
             self.x = None
@@ -328,7 +335,13 @@ class LinuxPlatform(Platform):
             else:
                 cancel.sleep(0.004)
 
-        x.type_text(plain, cancel, guard, lambda: x.chord("shift+Return", 1, cancel, guard), pace)
+        def taken(sent: int) -> None:
+            nonlocal reported
+            reported = reported and self.watcher.keep_pace(start + sent, cancel, SLOW_APP_S)
+            if not reported:
+                cancel.sleep(SILENT_APP_S)
+
+        x.type_text(plain, cancel, guard, lambda: x.chord("shift+Return", 1, cancel, guard), pace, taken)
         typed = sum(1 for c in plain if c != "\n")
         return reported and self.watcher.keep_pace(start + typed, cancel, 0.6)
 
