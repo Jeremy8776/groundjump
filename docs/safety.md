@@ -12,6 +12,10 @@ before typing into a terminal or another place that runs commands, opening a pro
 clicking by sight where it cannot read what is under the pointer, opening a web page you did not name,
 and drawing with the mouse in an app that is not known as a drawing app.
 
+It goes by the name of a button. "Confirm order", "Add extension" and "Enable content" ask, and so do "Leave" and "No" in a window that says that
+something is not saved. A link asks when it begins like a command, however long it is. An email, a file or a folder in a list only asks when its
+name begins with a command, such as "Delete", so opening an email about a payment does not.
+
 **It always refuses** to read or fill password fields, answer Windows security prompts, or type commands that
 would wipe a disk.
 
@@ -61,20 +65,22 @@ Also:
   that program. It still asks every time before it sends, shares, pays, installs, deletes a file or closes something.
 - **Commands:** the address bar of Explorer, the Run box and the Start menu run commands too, so what goes there needs a yes, and one
   covers writing it and the Enter after it. The name of an app in the Start menu needs none. In code editors such as VS Code it asks
-  before typing into the terminal, and wherever the editor does not say which part has the keyboard.
+  before typing into the terminal, and wherever the editor does not say which part has the keyboard. Pasting with the mouse asks too: a right
+  click in a terminal, or "Paste" in its menu.
 - **Files:** opening a program, script, installer or shortcut from a file manager needs a yes, and so does opening a download in a browser.
   Explorer hides file endings, and only its Details view says what a file is. In the other views it asks about every file
   or folder that you did not name yourself.
-- **Security settings:** switches such as real-time protection, the firewall or remote desktop need a yes, on or off. So does a slider among them,
-  and one that acts as a button, such as "slide to pay". That holds for the mouse and the arrow keys too.
+- **Security settings:** switches such as real-time protection, the firewall or remote desktop need a yes, on or off. So does
+  choosing something else in a list with such a name, a slider among them, and one that acts as a button, such as "slide to pay". That holds for the mouse and the arrow keys too.
 - **Searching the web** opens Google, YouTube or Wikipedia without a question, with the words you said in the address. A simple search order never
   takes words from the screen.
+- **Keys** count by what they do, not by how a model spells them: `shift+del` is `shift+delete`.
 - **The keys for volume and music** need no yes anywhere, also in a terminal: the system takes them, not the app in front.
 - Otherwise a yes only counts for the button you were shown. If the button changes, Groundjump does not press it.
 - If another window comes to the front while it types, typing stops. A click by position is refused when another app covers that place.
 - On Windows it waits for a short moment without input from you before it types or moves the mouse, so that your input and its own do not mix.
 - A web address can carry text from your screen to a stranger. So a page opens without a question only when you named the site, or
-  when it is one of a short list of well-known ones. Addresses on your own network, such as a router, always need a yes, unless you said
+  when it is one of a short list of well-known ones. On those that search, that holds for a search, not for an address that leads on to another site. Addresses on your own network, such as a router, always need a yes, unless you said
   the whole address. The same goes for an address typed into the address bar of a browser.
 - Before a command from an MCP server runs, the question lists every argument. Long ones are shortened in the bubble, which then says
   so, and the terminal shows all of it.
@@ -93,6 +99,7 @@ Also:
 - Changes to an MCP tool are noticed at the next start, not while Groundjump runs. The first description is taken as it is.
 - The check looks for risky words. The English list is thorough. German, French and Spanish only cover common
   buttons. In other languages, risky buttons will often not be noticed.
+- Only the usual commands that wipe a disk are recognised and refused. Any other gets a question, like every command.
 - A button with a harmless name that does something harmful will get through.
 - In `auto`, so will a button without a name, in an app or on a website that is not on the lists above. If it sends or pays, nothing asks you.
 - An MCP tool you trust runs without a question. If it can write files, it could also change the settings of Groundjump. It is only asked
@@ -126,7 +133,10 @@ Watch it while it works, and keep the stop key in mind. Do not leave it alone wi
   the server runs on your computer.
 - **MCP tools:** what each one said about itself is kept in `~/.groundjump/mcp-tools.json`.
 - **Clicking by sight:** how a model writes down a place is kept in `~/.groundjump/pointing.json`, with its name. Nothing from your screen is in it.
-- **Password fields** are never read into that text. A picture shows whatever the window shows.
+- **Password fields** are never read into that text. A field called password, PIN or recovery phrase is `[hidden]` for every model, also while the page
+  shows what is in it. Fields for bank and identity details, such as an IBAN or a passport number, are `[hidden]` for a model that is not on this
+  computer. This goes by the name of the field, mostly in English, so the same words outside a field are not hidden. A picture shows whatever the
+  window shows.
 - **Claude models:** for Opus, Sonnet and Fable, Groundjump turns on Anthropic's server-side fallback. If one model
   wrongly refuses a request, Anthropic may answer it with another Claude model. Haiku does not use this.
 - **Log:** `~/.groundjump/latency.jsonl` holds timings, the name of the model, the kinds of steps (such as `click` or `paint`, and whether they worked), why a

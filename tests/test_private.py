@@ -3,10 +3,11 @@
 import pytest
 from helpers import Rig, say
 
-from groundjump.core.elements import Element
+from groundjump.core.elements import Element, Snapshot, Window
 from groundjump.core.private import HIDDEN, hide
+from groundjump.core.reading import changes
 from groundjump.models.base import ModelCaps
-from groundjump.platform.mock import MockPlatform, button
+from groundjump.platform.mock import MockPlatform, button, field
 
 # Made up on the spot, in pieces so that no scanner takes them for real ones.
 SECRETS = [
@@ -42,6 +43,52 @@ def test_one_time_codes_are_hidden_only_where_they_are_codes():
     apart = '1 text "Enter this one-time code"\n2 text "482913"\n3 text "Order 4821"'
     assert hide(apart) == f'1 text "Enter this one-time code"\n2 text "{HIDDEN}"\n3 text "Order 4821"'
     assert hide(apart, "type the code from the mail into the box") == apart  # the user asked for it
+
+
+# ------------------------------------------------- by the name of the field
+
+
+BANK = {"IBAN": "GB29NWBK60161331926819", "Security code": "123", "Passport number": "925 665 416", "Account number": "31926819"}
+SHOWN = {"Password": "hunter2 blue", "PIN": "4821", "Recovery phrase": "apple river stone cloud"}
+
+
+def form():
+    return MockPlatform([field("Email"), *(field(name) for name in (*BANK, *SHOWN)), button("Hide password")], title="Sign in", app="chrome")
+
+
+@pytest.mark.parametrize("remote", [True, False])
+async def test_no_model_is_told_a_password_on_show_and_an_online_one_no_bank_details(remote):
+    page = form()
+    for name, value in {**BANK, **SHOWN, "Email": "andrew@example.com"}.items():
+        page.change(name, value=value)
+    numbers = {e.name: e.id for e in page.elements}
+    read = [say({"do": "read", "id": numbers[name]}) for name in ("IBAN", "Passport number", "PIN")]
+    # a press and a read in one reply: the next turn answers that read, by another way
+    late = [say({"do": "click", "id": numbers["Hide password"]}, {"do": "read", "id": numbers[name]}) for name in ("Security code", "Password")]
+    async with Rig([*read, *late, say({"do": "done"})], platform=page, caps=ModelCaps(remote=remote), max_troubles=9) as rig:
+        await rig.order("what is on this page?")
+        told = "\n".join(request.user for request in rig.model.requests)
+    assert len(rig.model.requests) == 6 and "andrew@example.com" in told
+    assert not [value for value in SHOWN.values() if value in told]
+    assert [value in told for value in BANK.values()] == [not remote] * len(BANK)
+    assert 'edit "PIN" value="[hidden]"' in told  # it still sees that something is there
+
+
+def test_a_change_of_a_secret_is_not_told_either():
+    def screen(pin, iban):
+        named = {"PIN": pin, "IBAN": iban}
+        return Snapshot(Window(1, "Card"), [Element(n, "edit", name, value=value) for n, (name, value) in enumerate(named.items(), 1)])
+
+    told = changes(screen("4821", "GB29NWBK60161331926819"), screen("9377", "GB94BARC10201530093459"))
+    assert len(told) == 1 and hide("- after that the screen showed: " + told[0]).endswith(f'edit "IBAN" = "{HIDDEN}"')
+
+
+def test_a_code_the_user_asked_about_is_shown_and_other_fields_keep_theirs():
+    line = '3 edit "Verification code" value="482913"'
+    assert hide(line, "type the code into the box") == line and "482913" not in hide(line)
+    assert "123" not in hide('4 edit "Security code" value="123"', "type the code into the box")
+    for line in ('5 edit "Shipping address" value="1 Card Street"', '6 edit "Notes" value="my passport is in the drawer"', '7 button "IBAN" value="x"'):
+        assert hide(line) == line
 
 
 @pytest.mark.parametrize("paid", [True, False])

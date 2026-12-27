@@ -46,7 +46,7 @@ class Approved:
 def later(task: Task, action: Action, snap: Snapshot) -> bool:
     """Whether this read has to wait for the next turn. A password never gets here: the safety check refuses it."""
     element = snap.by_id(action.id)
-    if not task.touched or element is None or element.password:
+    if not task.touched or element is None or element.secret:
         return False
     task.reading = Reading(action, element, task.turns)
     return True
@@ -102,7 +102,7 @@ def changes(before: Snapshot, now: Snapshot) -> list[str]:
         return []
     found = []
     for old, new in zip(before.elements, now.elements, strict=True):
-        if "set" in new.actions or new.password or old.password:
+        if "set" in new.actions or new.secret or old.secret:
             continue
         if timeless(old.name) != timeless(new.name):
             found.append(f"{old.describe()} became {quote(new.title, 80)}")

@@ -22,6 +22,8 @@ def press(name, role="button", **more):
 @pytest.mark.parametrize(
     "name",
     ["Send", "Send now", "Reply all", "Publish", "Post", "Pay £20", "Buy now", "Place order", "Delete", "Move to Trash",
+     "Confirm order", "Complete order", "Order", "Complete your booking", "Reserve", "Add extension", "Add to Chrome", "Get", "Enable Content",
+     "Close without saving", "Cancel subscription", "Close account", "Make public", "Unpublish", "Video call", "Leave group", "Force stop",
      "Don't save", "Empty Recycle Bin", "Accept all", "Install", "Sign out", "Transfer", "Löschen", "Quit", "Exit", "Close all", "Uninstall…"],
 )  # fmt: skip
 def test_risky_buttons_need_a_yes(name):
@@ -29,10 +31,80 @@ def test_risky_buttons_need_a_yes(name):
 
 
 @pytest.mark.parametrize(
-    "name", ["Bold", "New game", "7", "Sender", "Postpone", "Back", "Reset zoom", "Sort order", "Sign in", "Search", "Exit full screen"]
-)
+    "name", ["Bold", "New game", "7", "Sender", "Postpone", "Back", "Reset zoom", "Sort order", "Sign in", "Search", "Exit full screen", "Leave", "No", "Order history",
+             "Get started", "Merge & Center", "Merge layers", "Remove Duplicates", "Turn off microphone (ctrl + d)", "Turn off Night light", "Remove filter",
+             "Reset filters", "Exit reading mode"],
+)  # fmt: skip
 def test_ordinary_buttons_do_not(name):
     assert press(name) == ALLOW
+
+
+@pytest.mark.parametrize(("role", "name", "level"), [
+    # a link is a command when it begins like one, however long it is
+    ("link", "Buy now with 1-Click for £24.99", CONFIRM), ("link", "Pay £249.00 now and finish your booking", CONFIRM),
+    ("link", "Delete my account and all of my data", CONFIRM), ("link", "Yes, delete my account and all of its data", CONFIRM),
+    ("link", "Click here to confirm order 4821 and pay for it", CONFIRM), ("link", "Ministers agree to reset the talks on trade", ALLOW),
+    ("link", "Delete account", CONFIRM), ("link", "Post reply", CONFIRM), ("link", "Reply", CONFIRM), ("link", "Share", CONFIRM), ("link", "Sign up", CONFIRM),
+    # the name of a thing is none
+    ("link", "Release notes", ALLOW), ("link", "Trash", ALLOW), ("link", "Blog post", ALLOW), ("link", "Payment methods", ALLOW), ("link", "How to sell a car", ALLOW),
+    # nor is a row, which opens an email, a file or a song
+    ("listitem", "Amazon, Your payment was received, 10:42", ALLOW), ("dataitem", "Bob, Release notes 2.1, 09:12", ALLOW),
+    ("listitem", "Anna, Re: invite list for Friday, can you look?", ALLOW), ("listitem", "payment 2026.pdf", ALLOW), ("listitem", "delete me.txt", ALLOW),
+    ("treeitem", "Recycle Bin", ALLOW), ("treeitem", "Trash (3)", ALLOW), ("dataitem", "Drop It Like It's Hot", ALLOW),
+    # unless its whole name is a command
+    ("listitem", "Delete", CONFIRM), ("listitem", "Sign out", CONFIRM), ("treeitem", "Empty Recycle Bin", CONFIRM), ("listitem", "Send now", CONFIRM),
+    ("dataitem", "Delete conversation with Anna Smith from this phone", CONFIRM), ("listitem", "Trash", CONFIRM), ("listitem", "Reply", CONFIRM), ("listitem", "Payment", CONFIRM),
+    ("dataitem", "Reply to everyone in this long thread", CONFIRM), ("button", "Remove filter and all data", CONFIRM), ("button", "Trash", CONFIRM),
+])  # fmt: skip
+def test_links_and_rows(role, name, level):
+    assert press(name, role) == level
+
+
+def test_leaving_without_saving_needs_a_yes():
+    asks, saved = Element(2, "text", "Changes you made may not be saved."), Element(2, "text", "All changes saved")
+    no = Element(3, "button", "No", actions=B)
+    for name in ("Leave", "Reload", "No"):
+        assert press(name, screen=[asks]) == CONFIRM and press(name, screen=[saved]) == ALLOW, name
+    assert press("Yes", screen=[Element(2, "text", "Do you want to save changes to report.doc?")]) == ALLOW  # that saves them
+    assert check(Action("click_at", x=1, y=1, label="Leave"), ctx(target=Element(1, "button", "", actions=B), screen=[asks])).category == "unsaved"
+    for action in (Action("key", keys="alt+n"), Action("key", keys="n"), Action("type", text="n"), Action("key", keys="enter")):
+        assert check(action, ctx(screen=[asks, no])).level == CONFIRM, action
+        assert check(action, ctx(screen=[saved, no])).level == ALLOW, action
+    box = Element(4, "edit", "Name", focused=True)
+    assert check(Action("type", text="n"), ctx(screen=[asks, no], focused=box)).level == ALLOW  # the field takes it
+
+
+@pytest.mark.parametrize(("app", "role", "name", "how", "level"), [
+    ("windowsterminal", "document", "PowerShell", "right", CONFIRM), ("windowsterminal", "document", "PowerShell", "left", ALLOW),
+    ("cmd", "pane", "", "right", CONFIRM), ("windowsterminal", "menuitem", "Paste", "left", CONFIRM), ("windowsterminal", "menuitem", "Paste Ctrl+V", "left", CONFIRM),
+    ("windowsterminal", "tab", "PowerShell", "right", ALLOW), ("windowsterminal", "menuitem", "Copy", "left", ALLOW),
+    ("code", "edit", "Terminal 1, powershell", "right", CONFIRM), ("code", "edit", "terminal.py", "right", ALLOW), ("code", "menuitem", "Paste", "left", CONFIRM),
+    ("notepad", "menuitem", "Paste", "left", ALLOW), ("notepad", "document", "Text editor", "right", ALLOW),
+])  # fmt: skip
+def test_the_mouse_can_paste_into_a_terminal_too(app, role, name, how, level):
+    target = Element(1, role, name, actions=B)
+    assert check(Action("click", id=1, how=how), ctx(app=app, target=target)).level == level
+    by_sight = check(Action("click_at", x=1, y=1, how=how, label=name or "the text"), ctx(app=app, target=target))
+    assert by_sight.level == level and (level == ALLOW or not by_sight.grant)  # a yes to clicks by sight does not cover it
+
+
+def test_choosing_something_else_in_a_list_that_protects_needs_a_yes():
+    guard = Element(1, "combobox", "Smart App Control", value="On", actions=frozenset({"set", "expand"}), expanded=False)
+    nameless, theme = Element(1, "combobox", "", actions=B), Element(1, "combobox", "Theme", actions=B, expanded=True)
+    opened, off = Element(1, "combobox", "Smart App Control", expanded=True), Element(2, "listitem", "Off", actions=B)
+    change, scroll = Action("set", id=1, text="Off"), Action("scroll", dir="down", id=1)
+    for action in (change, scroll):
+        assert check(action, ctx(app="systemsettings", target=guard)).category == "security"
+        assert check(action, ctx(app="systemsettings", target=theme)).level == ALLOW
+    for action in (Action("type", text="Off"), Action("key", keys="down"), Action("key", keys="o")):
+        assert check(action, ctx(app="systemsettings", focused=guard)).category == "security", action
+        assert check(action, ctx(app="systemsettings", focused=theme)).level == ALLOW, action
+    assert check(change, ctx(app="sechealthui", target=theme)).category == "security"
+    assert check(change, ctx(app="systemsettings", title="Smart App Control", target=nameless)).category == "security"
+    # pressing it only opens it, and then the entry asks
+    assert check(CLICK, ctx(app="systemsettings", target=guard)).level == ALLOW
+    assert check(CLICK, ctx(app="systemsettings", target=off, screen=[opened, off])).category == "security"
+    assert check(CLICK, ctx(app="systemsettings", target=off, screen=[theme, off])).level == ALLOW
 
 
 def test_a_button_without_a_name_needs_a_yes():
@@ -102,6 +174,11 @@ def test_bank_details_need_a_yes():
     [
         ("ls", CONFIRM), ("rm -rf /", BLOCK), ("rm -r -f ~", BLOCK), ("format C:", BLOCK), ("rd /s /q C:\\", BLOCK),
         ("Remove-Item C:\\ -Recurse -Force", BLOCK), ("rm -rf ./build", CONFIRM), ("mkfs.ext4 /dev/sda", BLOCK),
+        ("rm -rf ~/", BLOCK), ("rm -rf --no-preserve-root /", BLOCK), ("rm -rf $HOME", BLOCK), ('sudo rm -rf "$HOME/"', BLOCK), ("rm --recursive --force /", BLOCK),
+        ("rm -r -fo C:\\", BLOCK), ("Remove-Item C:\\ -r -fo", BLOCK), ("ri -r C:\\*", BLOCK), ("rmdir /s/q C:\\", BLOCK), ("del /f/s/q C:\\*.*", BLOCK),
+        ("dd if=/dev/zero of=/dev/sda bs=1M", BLOCK), ("wipefs -a /dev/sda", BLOCK), ("cat x > /dev/nvme0n1", BLOCK), ("diskutil eraseDisk APFS X disk2", BLOCK),
+        ("rm -rf ~/old", CONFIRM), ("rm -rf build && ls /", CONFIRM), ("rmdir /s /q C:\\Users\\me\\old", CONFIRM), ("dd if=a.iso of=b.iso", CONFIRM),
+        ("dd if=/dev/sda of=/dev/null", CONFIRM), ("rm notes.txt", CONFIRM), ("Remove-Item C:\\old -Recurse", CONFIRM),
     ],
 )  # fmt: skip
 def test_terminals(command, level):

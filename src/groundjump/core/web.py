@@ -8,7 +8,7 @@ site, or it is one of the well-known ones below.
 from __future__ import annotations
 
 import re
-from urllib.parse import unquote, urlsplit
+from urllib.parse import parse_qsl, unquote, urlsplit
 
 from ..addresses import ONLINE, host_of, is_numeric, place
 
@@ -28,11 +28,23 @@ _BY_NAME = SITES | {
     "tiktok": "https://www.tiktok.com/", "ebay": "https://www.ebay.co.uk/", "stack overflow": "https://stackoverflow.com/",
     "hugging face": "https://huggingface.co/",
 }  # fmt: skip
-# Words in an address reach the site's owner. For these that is what a search is for.
-_SEARCH = {"www.google.com", "google.com", "www.google.co.uk", "www.bing.com", "duckduckgo.com", "www.youtube.com", "en.wikipedia.org"}  # fmt: skip
+# Words in an address reach the site's owner. For these that is what a search is for: host -> (pages, names of what they take).
+# Nothing else there, because the same sites forward to any address they are given: google.com/url?q=, duckduckgo.com/l/?uddg=
+_GOOGLE = r"/search", {"q", "hl", "gl", "tbm", "udm", "tbs", "num", "start", "safe", "source", "sourceid", "client", "ie", "oe"}
+_MAPS = r"/maps(?:/.*)?", {"q", "query", "api", "origin", "destination", "travelmode", "hl", "z", "ll"}
+_SEARCH = {
+    "www.google.com": (_GOOGLE, _MAPS), "google.com": (_GOOGLE, _MAPS), "www.google.co.uk": (_GOOGLE, _MAPS),
+    "www.bing.com": ((r"/(?:images/|videos/|news/)?search", {"q", "first", "count", "setlang", "cc"}),),
+    "duckduckgo.com": ((r"/?|/html/?", {"q", "ia", "iax", "iar", "t", "kl"}),),
+    "www.youtube.com": ((r"/results", {"search_query", "sp"}), (r"/watch|/playlist", {"v", "t", "list", "index"})),
+    "en.wikipedia.org": ((r"/w/index\.php|/wiki/Special:Search", {"search", "title", "fulltext", "go", "ns0"}), (r"/wiki/.*", set())),
+}  # fmt: skip
+_FORWARDS = re.compile(r"/(?:amp|url|l|redirect|redir|ck|aclk)(?:/|$)", re.I)  # also without a "?": google.com/amp/s/other.example
+_DETOUR = re.compile(r"/\.|//|%2[ef]|%5c", re.I)  # a browser reads /maps/../url as /url
+_LEADS_AWAY = re.compile(r"^\s*\\|(?:^|\s)(?:!\S|\S+!(?=\s|$))")  # DuckDuckGo: "\tea" opens the first result, "!w tea" another site
 _DOMAIN = re.compile(r"^(?:[a-z0-9-]+\.)+[a-z]{2,}(?:/\S*)?$", re.I)
 LONG = 120
-_KNOWN = {host_of(url) for url in SITES.values()} | _SEARCH
+_KNOWN = {host_of(url) for url in SITES.values()} | set(_SEARCH)
 _SECOND = {"co", "com", "org", "net", "gov", "ac", "edu"}  # as in bbc.co.uk
 _LOCAL_SCHEME = re.compile(r"^(?:javascript|file|data|about|chrome|edge|view-source|ms-[\w-]+):", re.I)
 
@@ -61,8 +73,22 @@ def named_site(name: str) -> str:
 
 def carries_data(url: str) -> bool:
     """Could this address be used to pass something from the screen to a stranger?"""
-    parts = urlsplit(url)
-    return len(url) > LONG or (bool(parts.query or parts.fragment) and parts.hostname not in _SEARCH)
+    parts, host = urlsplit(url), host_of(url)
+    if len(url) > LONG:
+        return True
+    if (host in _SEARCH or host.removeprefix("www.").startswith("google.")) and (_FORWARDS.match(parts.path) or _DETOUR.search(parts.path)):
+        return True
+    return bool(parts.query or parts.fragment) and not _only_searches(url)
+
+
+def _only_searches(url: str) -> bool:
+    """Whether the words after the "?" stay with a well-known search."""
+    parts, host = urlsplit(url), host_of(url)
+    given = parse_qsl(parts.query, keep_blank_values=True)
+    if host == "duckduckgo.com" and any(_LEADS_AWAY.search(value) for _, value in given):
+        return False
+    pages = _SEARCH.get(host, ())
+    return any(re.fullmatch(page, parts.path) and {name for name, _ in given} <= takes for page, takes in pages)
 
 
 def needs_yes(url: str, said: str) -> bool:
