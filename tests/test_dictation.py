@@ -26,6 +26,8 @@ def written(text):
     ("type first this then that", "first this then that"), ("type salt and pepper", "salt and pepper"), ("type hello, world", "hello, world"),
     ("type I live in the city", "I live in the city"), ("type my name is Bob", "my name is Bob"), ("type this is great", "this is great"),
     ("type the weather is nice", "the weather is nice"), ("type in it is late", "it is late"),
+    ("type on my way", "on my way"), ("type back in black", "back in black"), ("type call me now", "call me now"), ("type I'll do it now", "I'll do it now"),
+    ("type see you now", "see you now"), ("type yes please", "yes please"), ("type at the end of the day", "at the end of the day"), ("type a new day", "a new day"),
     ("set subject to Lunch then dinner", "Lunch then dinner"), ("set subject to are we late?", "are we late?"), ("set subject to large", "large"),
     ("set subject to dinner and a film", "dinner and a film"), ("set subject to my birthday party", "my birthday party"),
 ])  # fmt: skip
@@ -38,7 +40,7 @@ def test_what_is_clearly_text_is_written_as_it_was_said(order, text):
     "type into the search box cats", "type in the title hello", "type in Notepad hello", "type at the top hello",
     "type my name", "type my work email address", "type today's date", "type the time", "type it again", "type that in French", "type what I just said",
     "type a comma", "type the word hello", "type something nice", "type 200 words about bees", "type hello in capitals", "type hello three times",
-    "type see you now", "type hello, please", "type hello and make it bold", "type hello and save it",
+    "type what I said now", "type my name now", "type it now", "type hello to me in bold now", "type hello in black", "type hello, please", "type hello and make it bold", "type hello and save it",
     "set subject to hello and title to bye", "set subject to hello and close the window", "change the title to something shorter",
     "change the title to uppercase", "set title to my name", "set subject to tomorrow", "set title to bigger", "set title to the default",
 ])  # fmt: skip
