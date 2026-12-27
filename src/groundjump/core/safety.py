@@ -284,7 +284,7 @@ def _inside(target: Element | None, ctx: Context) -> Verdict | None:
     if target is None or target.role != "text" or target.clickable:
         return None
     name, says = plain(target.title), clip(target.title, 60)
-    if category := words.WHOLE.get(name) or risky(target.title, "link"):
+    if category := words.WHOLE.get(name) or ("delete" if words.TRASH_FOLDER.fullmatch(name) else risky(target.title, "link")):
         return Verdict(CONFIRM, category, f'press "{says}"')
     if dialog.loses(name, ctx.snapshot):
         return Verdict(CONFIRM, "unsaved", f'press "{says}", which may lose what is not saved')

@@ -13,8 +13,8 @@ clicking by sight where it cannot read what is under the pointer, opening a web 
 and drawing with the mouse in an app that is not known as a drawing app.
 
 It goes by the name of a button. "Confirm order", "Add extension" and "Enable content" ask, and so do "Leave" and "No" in a window that says that
-something is not saved. A link asks when it begins like a command, however long it is. An email, a file or a folder in a list only asks when its
-name begins with a command, such as "Delete", so opening an email about a payment does not.
+something is not saved. A link asks when it begins like a command, however long it is. A row in a list asks like a button, unless its name is clearly that of a thing: an email
+with its sender and time, a file name such as "payment 2026.pdf", a channel, or "Release notes". With any doubt it asks, so a song called "Drop it" gets a question.
 
 **It always refuses** to read or fill password fields, answer Windows security prompts, or type commands that
 would wipe a disk.

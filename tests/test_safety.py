@@ -32,7 +32,7 @@ def test_risky_buttons_need_a_yes(name):
 
 @pytest.mark.parametrize(
     "name", ["Bold", "New game", "7", "Sender", "Postpone", "Back", "Reset zoom", "Sort order", "Sign in", "Search", "Exit full screen", "Leave", "No", "Order history",
-             "Get started", "Merge & Center", "Merge layers", "Remove Duplicates", "Turn off microphone (ctrl + d)", "Turn off Night light", "Remove filter",
+             "Get started", "Merge & Center", "Merge layers", "Turn off microphone (ctrl + d)", "Turn off Night light",
              "Reset filters", "Exit reading mode"],
 )  # fmt: skip
 def test_ordinary_buttons_do_not(name):
@@ -49,15 +49,39 @@ def test_ordinary_buttons_do_not(name):
     ("link", "Release notes", ALLOW), ("link", "Trash", ALLOW), ("link", "Blog post", ALLOW), ("link", "Payment methods", ALLOW), ("link", "How to sell a car", ALLOW),
     # nor is a row, which opens an email, a file or a song
     ("listitem", "Amazon, Your payment was received, 10:42", ALLOW), ("dataitem", "Bob, Release notes 2.1, 09:12", ALLOW),
-    ("listitem", "Anna, Re: invite list for Friday, can you look?", ALLOW), ("listitem", "payment 2026.pdf", ALLOW), ("listitem", "delete me.txt", ALLOW),
-    ("treeitem", "Recycle Bin", ALLOW), ("treeitem", "Trash (3)", ALLOW), ("dataitem", "Drop It Like It's Hot", ALLOW),
-    # unless its whole name is a command
+    ("listitem", "Anna, Re: invite list for Friday, can you look?", ALLOW), ("listitem", "payment 2026.pdf", ALLOW), ("listitem", "delete_me.txt", ALLOW),
+    ("treeitem", "Recycle Bin", ALLOW), ("treeitem", "Trash (3)", ALLOW), ("treeitem", "#release", ALLOW), ("treeitem", "release-notes", ALLOW),
+    ("listitem", "Re: Delete my account", ALLOW), ("listitem", "Unread Amazon Your payment was received Thu 10:42 Hello", ALLOW), ("dataitem", "Bob, Can you sign this?, Yesterday", ALLOW),
+    # with any doubt it asks: this may be a song or a file, or something to do
+    ("dataitem", "Drop It Like It's Hot", CONFIRM), ("listitem", "delete me.txt", CONFIRM),
     ("listitem", "Delete", CONFIRM), ("listitem", "Sign out", CONFIRM), ("treeitem", "Empty Recycle Bin", CONFIRM), ("listitem", "Send now", CONFIRM),
     ("dataitem", "Delete conversation with Anna Smith from this phone", CONFIRM), ("listitem", "Trash", CONFIRM), ("listitem", "Reply", CONFIRM), ("listitem", "Payment", CONFIRM),
     ("dataitem", "Reply to everyone in this long thread", CONFIRM), ("button", "Remove filter and all data", CONFIRM), ("button", "Trash", CONFIRM),
 ])  # fmt: skip
 def test_links_and_rows(role, name, level):
     assert press(name, role) == level
+
+
+@pytest.mark.parametrize("role", ["listitem", "dataitem", "treeitem", "menuitem", "link"])
+@pytest.mark.parametrize("name", [
+    "Send to bob@example.com", "Pay bob@example.com", "Share with bob@gmail.com", "Transfer to bob@example.com", "Delete Report.docx",
+    "Subscribe for £4.99 a month", "Yes, delete everything from this account", "Submit my application to the company now", "Move to trash",
+    "Update and restart", "Save and publish", "Archive and delete", "Complete payment", "Go to checkout",
+    # what looks like the name of a thing, with something to do in it
+    "Release notes to all users", "Save payment details", "New payment method", "Share prices with your team", "Save and publish report.docx", "Complete payment.pdf",
+    "What's new? Install now", "How to pay and delete", "When finished, shut down", "deploy-prod", "sign-out", "Unread, delete all messages", "Reply, Re: invite",
+    "Nightly, restart, 02:00", "Move “My very long first post on this site” to the Trash", "Pay Bob, £5, 10:42",
+])  # fmt: skip
+def test_a_command_asks_wherever_it_stands(name, role):
+    assert press(name, role) == CONFIRM
+
+
+@pytest.mark.parametrize("name", [
+    "Turn off microphone access", "Turn off microphone and camera", "Merge layers and delete the rest", "Reset filters and settings", "Remove duplicates", "Remove filter",
+    "Share view", "Sign in and pay", "Exit reading mode and delete",
+])  # fmt: skip
+def test_a_harmless_name_with_more_in_it_asks(name):
+    assert press(name) == CONFIRM
 
 
 def test_leaving_without_saving_needs_a_yes():
@@ -272,7 +296,7 @@ def test_space_presses_a_button_too():
 
 @pytest.mark.parametrize(("name", "level"), [
     ("Send", CONFIRM), ("Place order", CONFIRM), ("Order", CONFIRM), ("Pay now", CONFIRM), ("Delete account", CONFIRM), ("Real-time protection", CONFIRM), ("Leave", CONFIRM),
-    ("Bold", ALLOW), ("Release notes", ALLOW), ("Trash", ALLOW), ("Next page", ALLOW), ("The parcel you send has to be smaller than this box here", ALLOW),
+    ("Bold", ALLOW), ("Release notes", ALLOW), ("Trash", CONFIRM), ("Next page", ALLOW), ("The parcel you send has to be smaller than this box here", ALLOW),
 ])  # fmt: skip
 def test_a_text_under_the_pointer_may_be_the_one_inside_a_button(name, level):
     """Windows names the innermost thing at a place. The model may have given no label, or one that says little."""
