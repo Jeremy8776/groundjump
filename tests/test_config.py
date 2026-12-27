@@ -1,5 +1,9 @@
 """The settings file: what goes wrong in it is explained, and nothing in it means the opposite of what it says."""
 
+import re
+import tomllib
+from pathlib import Path
+
 import pytest
 
 from groundjump.config import ConfigError, load, parse, recall
@@ -55,3 +59,9 @@ def test_a_mistake_names_the_file(tmp_path):
     file.write_text('overlay = "false"')
     with pytest.raises(ConfigError, match="config.toml"):
         load(file)
+
+
+def test_the_settings_in_the_guide_are_real_ones():
+    guide = (Path(__file__).parent.parent / "docs" / "guide.md").read_text(encoding="utf-8")
+    blocks = [parse(tomllib.loads(block)) for block in re.findall(r"```toml\n(.*?)```", guide, re.S)]
+    assert len(blocks) == 2 and blocks[1].mcp

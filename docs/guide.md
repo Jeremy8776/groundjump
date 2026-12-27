@@ -23,6 +23,12 @@
   later for longer text. Without one on screen, these words are ordinary orders, so `hide this` then minimises the window.
 - **Text size.** `make your text bubble bigger`, `your text is too small` or `I can't read your text` works at any time, with
   or without an answer on screen. It changes all its words, needs no model, and stays for the next start.
+- **Long texts.** A question or an answer that is too long for the screen gets smaller letters first. If that is not enough, it ends with
+  `It goes on. The terminal shows all of it`.
+- **Typing an order.** Ctrl+Alt+Enter opens a box beside the bubble. When a running task brings its window to the front, the box closes, and what
+  you typed is there again at the next opening. Esc empties it.
+- **If the bubble stops,** Groundjump starts it again once, and a question that is still open shows again. After a second time, everything is
+  only shown in the terminal. `uv run groundjump doctor` shows what the last problem was.
 - **Notes** point to their element with an arrow, for example after `show me where to change my password`. `hide the
   notes` clears them.
 - **Drawings on the screen.** `draw a tree`, `circle the total`, `underline when I have to pay`, `draw a box around Save`. The
@@ -154,7 +160,8 @@ uv run groundjump mic
 ```
 
 This lists your microphones and remembers the one you pick. You can also change it while Groundjump runs: type `mic`
-to see the list, then for example `mic 2`, or `mic default` to follow the system. `--mic` sets one for a single run.
+to see the list, then for example `mic 2`, or `mic default` to follow the system. `mic off` and `mic on` do the same as F9.
+`--mic` sets one for a single run.
 
 If your microphone is unplugged, Groundjump says so and looks for it, or for the default one, until sound comes in again.
 
@@ -175,7 +182,7 @@ uv run groundjump mic compare
 ```
 
 **Push to talk** is off unless you ask for it. Start with `--listen push`, or set `listen = "push"` in the
-settings, then hold F9 while you talk. `--listen off` turns voice off.
+settings, then hold F9 while you talk. `--listen off`, or `listen = "off"` in the settings, turns voice off.
 
 ## Keys
 
@@ -187,7 +194,8 @@ settings, then hold F9 while you talk. `--listen off` turns voice off.
 | Ctrl+Alt+Enter | Open a box to type an order |
 | Ctrl+Alt+Y / Ctrl+Alt+N | Yes / no |
 
-If the stop key is already used by another program, Groundjump does not start.
+If the stop key is already used by another program, or misspelt in the settings, Groundjump does not start. Any other key that does not work is
+named at the start and then left out.
 
 ## How much it asks
 
@@ -205,19 +213,38 @@ full list is in [Safety](safety.md#how-much-it-asks).
 | Command | What it does |
 |---|---|
 | `uv run groundjump setup` | Asks for the name, model, microphone and speech model again |
-| `uv run groundjump doctor` | Shows which models, keys, microphone and speech model it found |
-| `uv run groundjump bench` | Measures speed in the test window |
+| `uv run groundjump doctor` | Checks the settings, and shows which model is used, which models, keys, microphone and speech model it found, and the last problem of the bubble |
+| `uv run groundjump model default` | Forgets the model you picked. Then the one in the settings counts, or else the largest that fits |
+| `uv run groundjump key openai --delete` | Removes a stored API key |
+| `uv run groundjump bench` | Measures speed in the test window. `--runs` sets how often, `--rounds` how many rounds of each click game |
 | `uv run groundjump inspect` | Shows how well it can read the window behind the terminal. Add `--text` to list the elements |
-| `uv run groundjump --order "scroll down"` | Carries out one order, then leaves |
+| `uv run groundjump --order "scroll down"` | Carries out one order, then leaves. It ends with an error when that did not work |
+
+When something is asked during `--order`, type the answer in the terminal. Started from a script, where nobody can type, it stops at once, or after
+two minutes when the bubble is there and you could answer with the keys.
+
+These options work for one run, also with `demo`:
+
+| Option | What it does |
+|---|---|
+| `--model`, `--base-url`, `--effort` | Another model, the address of its server, and how hard it thinks. See [Models](models.md) |
+| `--pace careful` | Shows each step and looks at the screen again after it |
+| `--permissions`, `--listen`, `--mic` | As described above |
+| `--no-overlay` | No bubble and no drawings. Everything is only shown in the terminal |
+| `--config` | Another settings file |
 
 ## Settings
 
 Put a `config.toml` in `~/.groundjump`, or name another file with `--config`. Everything is optional. A `groundjump.toml` in the folder
 you start from, which earlier versions read, is no longer used.
-Do not put API keys in it.
+Do not put API keys in it. Save it as UTF-8, and write `true` and `false` without quotes. A mistake in it is named at the start.
 
 ```toml
-model = "ollama:gemma4:26b"
+model = "ollama:gemma4:26b"  # one picked with "groundjump model" wins, until you run "uv run groundjump model default"
+base_url = ""            # the address of your own server, for a "custom:" model
+effort = ""              # how hard the model thinks, if it supports that
+# vision = false         # only if Groundjump is wrong about whether a local model can see pictures
+claude_subscription = false  # allow your own Claude plan, see Models
 pace = "fast"            # or "careful"
 permissions = "edits"    # how much it asks: "ask", "edits" or "auto"
 overlay = true
@@ -225,7 +252,7 @@ mouse_stops = false      # true: moving the mouse by hand stops the running task
 log_latency = true
 
 [voice]
-listen = "open"          # always listening, orders start with the name. Or "push": hold F9 to talk
+listen = "open"          # always listening, orders start with the name. Or "push": hold F9 to talk. Or "off"
 name = "Groundjump"      # a name you gave by asking wins
 model = ""               # tiny, base, small, medium, large-v3-turbo. Empty: the best one installed
 language = "en"

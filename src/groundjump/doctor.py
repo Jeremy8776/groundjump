@@ -4,13 +4,20 @@ from __future__ import annotations
 
 import statistics
 import time
+from pathlib import Path
 
+from .config import PLACE, Config, ConfigError, load
+from .models import choice, registry
+from .models.base import ModelError
 from .models.ollama import list_models, online
+from .overlay import problems
 from .platform.factory import create_platform
 from .secrets import ENV_NAMES, get_key
 
 
-async def run() -> int:
+async def run(path: Path | None = None) -> int:
+    """1 when something here stops Groundjump from starting."""
+    config, broken = _settings(path)
     platform = create_platform()
     caps = platform.caps
     print(f"System: {caps.name}, backend {'tested' if caps.tested else 'NEVER TESTED'}")
@@ -20,6 +27,8 @@ async def run() -> int:
     for entry in models:
         abilities = [a for a in entry.get("capabilities") or [] if a in {"vision", "tools", "thinking", "audio"}]
         print(f"  ollama:{entry['name']:<26} {entry.get('size', 0) / 1e9:5.1f} GB  {', '.join(abilities)}{'  ONLINE, in the cloud of Ollama' * online(entry)}")
+
+    broken |= not await _model(config)
 
     print("API keys:")
     for provider in ENV_NAMES:
@@ -32,17 +41,57 @@ async def run() -> int:
     from .voice.whisper import WhisperTranscriber
 
     try:
-        print(listing(microphones(), remembered()))
+        print(listing(microphones(), remembered() or config.voice.microphone))
     except VoiceError as exc:
         print(f"  {exc}")
 
     try:
-        whisper = WhisperTranscriber()
+        whisper = WhisperTranscriber(config.voice.model, language=config.voice.language, device=config.voice.device)
         whisper.prepare()
-        print(f"  {whisper.name} works")
+        print(f"  {whisper.name} works{'' if config.voice.enabled else ', but voice is off in the settings'}")
     except VoiceError as exc:
         print(f"  {exc}")
-    return 0
+
+    if last := problems.latest():
+        print(f"Last problem of the bubble: {last}\n  All of them: {problems.PLACE}")
+    return int(broken)
+
+
+def _settings(path: Path | None) -> tuple[Config, bool]:
+    """The settings, and whether they are wrong. The rest is then checked with the defaults."""
+    place = path or PLACE
+    try:
+        config = load(path)
+    except ConfigError as exc:
+        print(f"Settings: WRONG, so Groundjump does not start. {exc}")
+        return Config(), True
+    print(f"Settings: {place}" if place.is_file() else f"Settings: the defaults. There is no {place}")
+    return config, False
+
+
+async def _model(config: Config) -> bool:
+    """Which model an order would go to, and who chose it. False when Groundjump cannot start with it."""
+    if spec := choice.remembered():
+        source = 'picked with "uv run groundjump model"'
+        if config.model and config.model != spec:
+            source += f", which wins over {config.model} in the settings"
+    elif spec := config.model:
+        source = "from the settings"
+    elif spec := await registry.pick_local_model():
+        source = "the largest on this computer that fits"
+    else:
+        print("Model: none, so only simple orders work. Choose one with: uv run groundjump model")
+        return True
+    print(f"Model: {spec}, {source}")
+    try:
+        model = registry.create_model(
+            spec, base_url=config.base_url, vision=config.vision, effort=config.effort, subscription=config.claude_subscription
+        )
+    except ModelError as exc:
+        print(f"  WRONG, so Groundjump does not start: {exc}")
+        return False
+    await model.close()
+    return True
 
 
 def inspect(*, show_text: bool) -> int:
