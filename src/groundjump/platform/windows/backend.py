@@ -297,6 +297,8 @@ class WindowsPlatform(Platform):
         guard = self._guard(self._bring_to_front())
         self.uia.focus(element)
         if not self.uia.is_focused(element):
+            if self.uia.holds(element, text):
+                return  # it took the text after all, only later
             raise PlatformError("that field would not take the focus")
         keyboard.press("ctrl+a", 1, cancel, guard)
         if text:

@@ -20,7 +20,7 @@ from ...core.elements import Element, Rect
 from ..base import PlatformError
 from . import slider, visible
 from .uia_act import COM_ERRORS, Acting
-from .win32 import shows_web
+from .win32 import root, shows_web
 
 comtypes.client.GetModule("UIAutomationCore.dll")
 from comtypes.gen import UIAutomationClient as U  # noqa: E402
@@ -79,6 +79,7 @@ class Uia(Acting):
         self._scrollable = self._all(
             self._is(U.UIA_IsOffscreenPropertyId, False), self._is(U.UIA_IsScrollPatternAvailablePropertyId, True)
         )
+        self._windowed = self.auto.CreateTreeWalker(self.auto.CreateNotCondition(self._is(U.UIA_NativeWindowHandlePropertyId, 0)))
 
     # ----------------------------------------------------------- conditions
 
@@ -193,19 +194,18 @@ class Uia(Acting):
                 if self.auto.CompareElements(hit, raw):
                     return True
                 hit = walker.GetParentElement(hit)
-            return bool(found) and self._inside(raw, found)
+            return bool(found) and self._inside(raw, found, _CLIMB_OUT)
         except COM_ERRORS:
             return False
 
-    def _inside(self, raw: Any, container: Any) -> bool:
-        walker, above = self.auto.RawViewWalker, raw
-        for _ in range(_CLIMB_OUT):
-            above = walker.GetParentElement(above)
-            if not above:
-                return False
-            if self.auto.CompareElements(above, container):
-                return True
-        return False
+    def window_of(self, raw: Any) -> int:
+        """The top-level window that an element is part of, 0 when that is not known. The process does not tell: Settings,
+        and apps with a web view, show what another process draws in a child window of theirs."""
+        try:
+            near = self._windowed.NormalizeElementBuildCache(raw, self.cache)  # itself, or the nearest around it
+            return root(near.CachedNativeWindowHandle) if near and near.CachedNativeWindowHandle else 0
+        except COM_ERRORS:
+            return 0
 
     def _convert(self, raw: Any, element_id: int) -> Element:
         get = raw.GetCachedPropertyValue
@@ -227,6 +227,8 @@ class Uia(Acting):
             if state in (0, 1, 2):  # 3 means it is a leaf
                 actions.add("expand")
                 expanded = state != 0
+                if role == "combobox":  # a list without free text has no value to write, but `choose` picks from it
+                    actions.add("set")
         if get(U.UIA_IsValuePatternAvailablePropertyId):
             if not password:
                 value = str(get(U.UIA_ValueValuePropertyId) or "")
