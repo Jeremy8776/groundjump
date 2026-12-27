@@ -210,9 +210,11 @@ async def test_after_a_call_that_hangs_the_next_one_fails_at_once():
 
 async def test_a_stop_gets_through_when_the_call_ends_at_the_same_moment():
     """In Python 3.11, asyncio.wait_for gave the result here, and the stop was lost."""
+    go = threading.Event()
     worker = Worker(mail())
-    waiting = asyncio.create_task(worker.run(lambda: 1))
-    await asyncio.sleep(0)  # the call has been handed over
+    waiting = asyncio.create_task(worker.run(go.wait))
+    await asyncio.sleep(0)  # the call has been handed over, and is still going on: else the task may have ended by now
+    go.set()
     worker._pool.submit(lambda: None).result()  # and is done, but the loop has not heard of it yet
     waiting.cancel()
     with pytest.raises(asyncio.CancelledError):
