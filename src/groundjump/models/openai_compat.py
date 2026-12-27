@@ -8,7 +8,6 @@ in which optional fields they accept: a refused optional field is dropped once a
 from __future__ import annotations
 
 import base64
-import re
 from collections.abc import AsyncIterator
 from contextlib import aclosing
 from dataclasses import dataclass
@@ -18,7 +17,7 @@ import httpx
 
 from ..addresses import HERE, ONLINE, place
 from .base import LARGE, Model, ModelCaps, ModelError, ReplyCut, Request, with_thinking
-from .http import RETRIES, BadRequest, events, new_client
+from .http import RETRIES, BadRequest, TooLarge, events, lower_limit_may_pass, new_client
 
 _OPTIONAL = ("reasoning_effort", "stream_options", "temperature")
 _ADDRESS = "Is the address right? It usually ends in /v1"
@@ -72,7 +71,7 @@ class OpenAICompatible(Model):
         self._key = key
         self._client = client or new_client()
         self._refused: set[str] = set()
-        self._room = True  # may the limit be raised for thinking? Some servers refuse one above their context
+        self._room = True  # may the limit be raised for thinking? Not above what the server or the account allows
 
     def _headers(self) -> dict[str, str]:
         return {"Authorization": f"Bearer {self._key}"} if self._key else {}
@@ -98,6 +97,7 @@ class OpenAICompatible(Model):
         return {k: v for k, v in body.items() if k not in self._refused}
 
     async def stream(self, request: Request) -> AsyncIterator[str]:
+        lowered = False
         while True:
             body = self._body(request)
             try:
@@ -111,13 +111,14 @@ class OpenAICompatible(Model):
                         if (event.get("choices") or [{}])[0].get("finish_reason") == "length":
                             raise ReplyCut
                 return
-            except BadRequest as exc:
+            except (BadRequest, TooLarge) as exc:
                 culprit = next((f for f in _OPTIONAL if f in body and f in str(exc)), None)
                 if culprit:
                     self._refused.add(culprit)
-                elif body[self.preset.token_field] > request.max_tokens and re.search(r"max\w*_tokens|context", str(exc)):
-                    self._room = False
+                elif body[self.preset.token_field] > request.max_tokens and lower_limit_may_pass(exc):
+                    self._room, lowered = False, isinstance(exc, TooLarge)
                 else:
+                    self._room = self._room or lowered  # the lower limit did not help, so it was not that
                     raise
 
     async def close(self) -> None:

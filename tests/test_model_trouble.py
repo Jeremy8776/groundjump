@@ -64,7 +64,6 @@ async def test_nothing_is_asked_again_once_text_has_arrived(waits):
     (429, {"message": "You exceeded your current quota", "type": "insufficient_quota"}),
     (429, {"message": "Limit reached", "code": "project_spend_limit_exceeded"}),
     (429, {"message": "Daily quota", "details": [{"violations": [{"quotaId": "GenerateRequestsPerDayPerProject"}]}]}),
-    (402, {"message": "Your Prepay credit balance is depleted", "code": "payment_required"}),
     (400, {"message": "bad"}), (401, {"message": "bad"}),
 ])  # fmt: skip
 async def test_used_up_credit_and_real_mistakes_are_not_asked_again(waits, status, error):
@@ -184,6 +183,37 @@ async def test_a_server_that_refuses_the_larger_limit_gets_the_old_one():
     assert [body["max_tokens"] for _, body in server.calls] == [8048, 2048, 2048]
     with pytest.raises(ModelError, match="too large"):
         await collect(model)
+
+
+CREDIT = (402, {"error": {"message": "This request requires more credits, or fewer max_tokens. You can only afford 5000", "code": 402}})
+SIZE = (413, {"error": {"message": "Request too large on tokens per minute (TPM): Limit 6000, Requested 8048"}})
+MINUTE = (429, {"error": {"message": "Request too large for m on tokens per min (TPM): Limit 6000, Requested 8048", "code": "rate_limit_exceeded"}})
+
+
+@pytest.mark.parametrize("no", [CREDIT, SIZE, MINUTE, sse(CREDIT[1])])
+async def test_a_limit_that_the_account_cannot_afford_is_lowered_once(waits, no):
+    server = Server(no, sse(chunk("a")), sse(chunk("b")))
+    model = openai(server)
+    assert await collect(model) + await collect(model) == "ab"
+    assert [body["max_completion_tokens"] for _, body in server.calls] == [8048, 2048, 2048] and waits == []
+    server = Server(no, GOOD_GEMINI, GOOD_GEMINI)
+    model = Gemini("m", key="k", client=server.client)
+    assert await collect(model) + await collect(model) == "aa"
+    assert [body["generationConfig"]["maxOutputTokens"] for _, body in server.calls] == [8048, 2048, 2048]
+
+
+@pytest.mark.parametrize("no", [CREDIT, SIZE, MINUTE])
+async def test_when_the_lower_limit_does_not_help_the_first_reason_is_told_and_nothing_is_remembered(waits, no):
+    server = Server(no, no, sse(chunk("a")))
+    model = openai(server)
+    with pytest.raises(ModelError, match="credit|too large"):
+        await collect(model)
+    assert len(server.calls) == 2 and waits == []
+    assert await collect(model) == "a" and server.calls[2][1]["max_completion_tokens"] == 8048  # there is credit again
+    server = Server(no)
+    with pytest.raises(ModelError):
+        await collect(openai(server, effort="none"))  # the limit was not raised, so there is nothing to lower
+    assert len(server.calls) == 1
 
 
 async def test_a_limit_used_up_by_thinking_is_one_call_and_a_clear_answer():
