@@ -9,7 +9,7 @@ import threading
 from collections.abc import Callable
 from typing import Any
 
-from . import naming, textsize
+from . import naming, sound, textsize
 from .commands.base import CommandRegistry
 from .commands.mcp import McpProvider
 from .commands.pins import Pins
@@ -20,6 +20,7 @@ from .core.events import Events
 from .core.eyes import Eyes
 from .core.latency import TraceLog, whereabouts
 from .core.takeover import MouseWatch
+from .itself import Itself
 from .models.base import Model, ModelError
 from .models.registry import create_model, pick_local_model
 from .overlay.client import OverlayClient
@@ -69,8 +70,10 @@ class App:
         self.events = Events(self.terminal)
         self.engine: Engine | None = None
         self.voice: VoiceControl | None = None
+        self.itself: Itself | None = None
         self._loop: asyncio.AbstractEventLoop | None = None
         self._quit = asyncio.Event()
+        self.typing = False  # is the command box open? See _typing
         self._bubble = False  # is there an overlay to show things?
         self._reading = False  # is the terminal read?
         self._patience: asyncio.TimerHandle | None = None  # with one order: how long a question may wait
@@ -88,14 +91,23 @@ class App:
 
     def _order(self, text: str) -> None:
         assert self.engine
+        plain = naming.without(text, self.engine.called)
+        if self.itself and self.itself(plain):  # before the engine, which takes anything as the answer to a question
+            return
         if self.voice:
             if self.voice.command(text):
                 return
             self.voice.typed()
-        self.engine.submit(naming.without(text, self.engine.called))
+        self.engine.submit(plain)
+
+    def _typing(self, there: bool) -> None:
+        """The command box was opened or closed."""
+        self.typing = there
 
     def _aside(self, text: str) -> bool:
-        """ "Can I call you Jarvis?" and "what is your name?" """
+        """ "Can I call you Jarvis?" and "what is your name?", and the orders in itself.py for --order."""
+        if self.itself and self.itself(text):
+            return True
         name = naming.asked(text)
         if name is None:
             return False
@@ -136,7 +148,7 @@ class App:
                 self.engine.submit(order)
                 await self.engine.wait()
             if interactive:
-                print("\nType an order and press Enter. It acts on the window behind this one. Type quit to leave.")
+                print("\nType an order and press Enter. It acts on the window behind this one. Type help for examples, quit to leave.")
                 self._read_terminal(self._quit.set)
                 await self._quit.wait()
         finally:
@@ -168,6 +180,11 @@ class App:
         for problem in await self.engine.start():
             print(f"  note: {problem}")
         self.voice = voice = self._make_voice() if config.voice.enabled else None
+        self.itself = Itself(self.engine, voice, config.keys, self._quit.set)
+        if voice:
+            voice.itself = self.itself
+        if config.question_sound:
+            self.events.sinks.append(sound.on_question)
         self._start_keys(voice)
         self._watch_mouse()
         if model:
@@ -183,7 +200,7 @@ class App:
             self.platform.own_pids |= overlay.pids  # type: ignore[attr-defined]
             self._soon(self._overlay_changed, there)
 
-        overlay = OverlayClient(self._typed, changed)
+        overlay = OverlayClient(self._typed, changed, lambda there: self._soon(self._typing, there))
         self._closers.append(overlay.close)
         ready = overlay.wait_ready()
         if ready:

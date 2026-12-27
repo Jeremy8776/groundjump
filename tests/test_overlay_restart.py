@@ -103,6 +103,16 @@ def test_one_that_does_not_start_is_not_ready_and_says_why(start):
     assert not client.changes and len(client.started) == 1  # that is for whoever starts it
 
 
+def test_the_command_box_closes_with_its_process(start, monkeypatch):
+    told = []
+    monkeypatch.setattr(OverlayClient.__init__, "__defaults__", (lambda there: None, told.append))
+    opened = CRASHES.replace("sys.stdin.readline()", 'print(json.dumps({"type": "bar", "open": True}), flush=True); sys.stdin.readline()')
+    client = start(opened, STAYS)
+    until(lambda: told == [True])
+    client({"type": "clear"})
+    until(lambda: told == [True, False])
+
+
 def test_quitting_is_not_a_crash(start, capsys):
     client = start(STAYS)
     assert client.wait_ready()

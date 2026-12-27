@@ -265,8 +265,28 @@ def test_captions_go_along_but_questions_and_answers_stand_still():
 
 
 def test_a_key_that_does_not_work_is_not_offered():
-    assert words("confirm", "OK?", "", "", "", {"approve": "", "deny": "ctrl+alt+n"})[2] == "Say yes.  No: ctrl+alt+n"
-    assert words("confirm", "OK?", "", "", "", {"approve": "", "deny": ""})[2] == "Say yes."
+    def hint(listening, **keys):
+        return words("confirm", "OK?", "", listening, "Bob", {"approve": "", "deny": "", **keys})[2]
+
+    assert hint("open", deny="ctrl+alt+n") == 'Say "Bob, yes".  No: ctrl+alt+n'
+    assert hint("open") == 'Say "Bob, yes".'
+    assert hint("push", talk="f9", approve="ctrl+alt+y") == "Hold F9 and say yes, or ctrl+alt+y."
+
+
+@pytest.mark.parametrize("listening", ["muted", ""])
+def test_nobody_is_told_to_say_yes_when_nobody_listens(listening):
+    everything = {"talk": "f9", "approve": "ctrl+alt+y", "deny": "ctrl+alt+n", "command_bar": "ctrl+alt+enter"}
+    hint = words("confirm", "OK?", "", listening, "Bob", everything)[2]
+    assert hint == "Yes: ctrl+alt+y.  No: ctrl+alt+n.  Or type yes or no after ctrl+alt+enter."
+    assert words("confirm", "OK?", "", listening, "Bob", {})[2] == "Type yes or no in the terminal."
+
+
+def test_help_shows_during_a_question_with_the_question_under_it():
+    card = ("Say, for example: scroll down", 2)
+    confirm = speech("confirm", "OK to press Send?", "Say yes.", message=False, hint=False, card=card, new=True)
+    assert confirm.title == card[0] and confirm.detail == "OK to press Send?\nSay yes."
+    asking = speech("asking", "Question", "Which Andrew?", message=False, hint=False, card=card, new=True)
+    assert asking.title == card[0] and asking.detail == "Which Andrew?"
 
 
 def test_the_users_own_words_do_not_look_like_an_answer():

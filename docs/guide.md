@@ -27,6 +27,8 @@
   `It goes on. The terminal shows all of it`.
 - **Typing an order.** Ctrl+Alt+Enter opens a box beside the bubble. When a running task brings its window to the front, the box closes, and what
   you typed is there again at the next opening. Esc empties it.
+- **A question** says how you can answer it now. With the microphone off, it names the keys and tells you where to type yes or no.
+  With `question_sound = true` in the settings, the usual sound of your system plays as well.
 - **If the bubble stops,** Groundjump starts it again once, and a question that is still open shows again. After a second time, everything is
   only shown in the terminal. `uv run groundjump doctor` shows what the last problem was.
 - **Notes** point to their element with an arrow, for example after `show me where to change my password`. `hide the
@@ -104,6 +106,25 @@ These run at once, also without a model. Said in another way, the same order goe
 - `mute` alone goes to the model when the window has a mute button, because in a call that is your microphone. `mute the sound` always means the
   computer.
 - `mute`, `pause the music` and `show my desktop` switch back and forth, as the keys on a keyboard do: `unmute` with the sound on turns it off.
+
+## About Groundjump itself
+
+These are about Groundjump and not about the app in front. They work while a task runs and while it asks you something, need no model, and
+neither the task nor the question goes away. Say them, type them, or use the box of Ctrl+Alt+Enter.
+
+| Say or type | What it does |
+|---|---|
+| `help`, `what can I say?` | Shows a few examples |
+| `show that again`, `what did you say?` | The last answer or message |
+| `what did you do?` | The last steps it took since you started it |
+| `microphone off`, `stop listening` | It stops listening. It cannot hear you then, so turn it on with F9 or type `microphone on` |
+| `quit`, `close Groundjump` | Stops the running task and ends Groundjump |
+
+- Only the whole order counts. `help Andrew with the form`, `quit Spotify` and `stop listening to this song` go to the app in front, and so does
+  `turn off my microphone`, which in a call is the one of the call.
+- When it asks which button or word you mean, `help`, `quit` and `exit` alone can be your answer. Then use `what can I say?` or `close Groundjump`.
+  In the terminal, `quit` always leaves.
+- The list of steps names buttons and fields, not what was typed into them. It is only kept in memory and gone when you quit.
 
 ## Things it makes
 
@@ -254,6 +275,7 @@ claude_subscription = false  # allow your own Claude plan, see Models
 pace = "fast"            # or "careful"
 permissions = "edits"    # how much it asks: "ask", "edits" or "auto"
 overlay = true
+question_sound = false   # true: the system's own sound when a question waits for you
 mouse_stops = false      # true: moving the mouse by hand stops the running task
 log_latency = true
 
