@@ -214,6 +214,20 @@ class MacPlatform(Platform):
             elements, truncated = self._elements(root, window.rect)
         return Snapshot(window, elements, windows, truncated=truncated, screens=self.screens())
 
+    def snapshot_of(self, window: Window) -> Snapshot | None:
+        try:
+            ref = self._ax_window(window)
+        except PlatformError:
+            return Snapshot(None, [])
+        got = self.reader.many(ref, WINDOW_ATTRIBUTES)
+        if got is None:  # it does not answer now, or it was kept from before and has closed since
+            return None if any(e.id == window.id for e in self._entries()) else Snapshot(None, [])
+        if self.reader.get(ref, "AXMinimized"):
+            return None
+        rect = self.reader.rect(got.get("AXPosition"), got.get("AXSize"))
+        elements, truncated = self._elements(ref, rect)
+        return Snapshot(replace(window, title=str(got.get("AXTitle") or window.title), rect=rect), elements, truncated=truncated)
+
     def _ask_for_elements(self, pid: int) -> bool:
         """Apps made with Electron, such as VS Code and Slack, only tell what is in their window once somebody sets this
         (Electron's documentation, "Accessibility"). Others do not know it, which does no harm. True when this is such an app

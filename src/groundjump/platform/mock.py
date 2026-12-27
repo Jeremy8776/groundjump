@@ -33,6 +33,7 @@ class MockPlatform(Platform):
             self.add(element)
         self.done: list[str] = []  # every input, in order
         self.typed = ""
+        self.behind: dict[int, Snapshot] = {}  # what windows that are not in front show, by id
         self.monitors: list[Screen] = []
         self.sights: dict[Screen, Sight] = {}
         self.key_delay = 0.0  # seconds per typed character
@@ -55,6 +56,9 @@ class MockPlatform(Platform):
     # -- looking
     def snapshot(self) -> Snapshot:
         return Snapshot(self.window, list(self.elements), [self.window, *self.others], screens=self.screens())
+
+    def snapshot_of(self, window: Window) -> Snapshot | None:
+        return self.behind.get(window.id)
 
     def screens(self) -> list[Screen]:
         return list(self.monitors)

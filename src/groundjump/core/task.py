@@ -78,6 +78,8 @@ class Task:
     acted_on: Snapshot | None = None  # the look at the screen that the last action went by
     opened: tuple[str, str] | None = None  # the app or page opened last, while nothing else was done since
     held: bool = False  # the last step waited for the command box, and a new order came before it
+    watching: bool = False  # it waits for words on the screen, see watching.py. The user does something else meanwhile
+    waits: int = 0  # how many such waits really waited. They are no steps of the model
     did: bool = False  # something was done on the computer
     plan: Plan | None = None  # the parts of what is being made, see making.py
     objected: str = ""  # the last objection to "done", so that it comes only once

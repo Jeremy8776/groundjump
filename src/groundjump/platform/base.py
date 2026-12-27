@@ -107,6 +107,11 @@ class Platform(ABC):
     @abstractmethod
     def snapshot(self) -> Snapshot: ...
 
+    def snapshot_of(self, window: Window) -> Snapshot | None:
+        """What this window shows, also when another one is in front. It must not move, focus or change anything. A Snapshot
+        without a window when it has been closed. None when it cannot be read now, or never by this backend."""
+        return None
+
     @abstractmethod
     def current_window(self) -> Window | None:
         """The window that would receive input now, or None."""

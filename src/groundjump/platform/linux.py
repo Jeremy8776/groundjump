@@ -253,6 +253,20 @@ class LinuxPlatform(Platform):
         elements, cut = self.tree.elements(frame, window.rect)
         return Snapshot(window, elements, windows, cut, screens)
 
+    def snapshot_of(self, window: Window) -> Snapshot | None:
+        if self.x is None:
+            return None  # Wayland only tells which window is active
+        if window.id not in self.x.stacking():
+            return Snapshot(None, [])
+        if not self.x.is_app_window(window.id):  # minimised
+            return None
+        now = self._describe(window.id)
+        frame = self._frame(now)
+        if frame is None:
+            return None
+        elements, cut = self.tree.elements(frame, now.rect)
+        return Snapshot(now, elements, truncated=cut)
+
     def refresh(self, element: Element) -> Element | None:
         return self.tree.refresh(element)
 

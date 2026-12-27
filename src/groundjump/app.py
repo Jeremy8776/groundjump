@@ -258,7 +258,7 @@ class App:
             command_bar=lambda: self._soon(self.events.emit, "command_bar"),
             approve=lambda: self._soon(engine.decide, True),
             deny=lambda: self._soon(engine.decide, False),
-            busy=lambda: engine.busy,
+            busy=lambda: engine.busy and not engine.watching,  # Esc belongs to the app that the user works in then
         )
         for problem in hotkeys.start(keys, handlers):
             print(f"  note: {problem}")

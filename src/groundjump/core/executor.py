@@ -13,7 +13,7 @@ from dataclasses import replace
 
 from ..commands.base import CommandError, CommandRegistry
 from ..platform.base import Platform, PlatformError, Shot
-from . import aim, alone, making, modes, quiet, reading, reflex, safety
+from . import aim, alone, making, modes, quiet, reading, reflex, safety, watching
 from .actions import PASSIVE, Action
 from .answers import ALWAYS
 from .cancel import Cancelled
@@ -135,6 +135,8 @@ class Executor(OnScreen, Switching, Targets):
                 return task.trouble(f"{action.short()} -> {needless}", "has_picture")
             return Outcome.LOOK
         elif action.do == "wait":
+            if action.until or action.gone:
+                return await watching.wait(self, task, action, snap)
             task.want_picture = task.want_picture or bool(task.picture)  # who waits on a picture wants to see what came of it
             with task.trace.span("wait"), suppress(TimeoutError):  # something new from the user ends it
                 await asyncio.wait_for(task.redirected.wait(), action.ms / 1000)
