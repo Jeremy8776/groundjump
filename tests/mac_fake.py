@@ -45,6 +45,8 @@ class Node:
     parent: Node | None = None
     pressed: int = 0
     opens_dialog: bool = False  # the press arrives, but the app does not answer it in time
+    asked: int = 0  # how often somebody asked an Electron app to show its elements
+    on_asked: Any = None  # what that app does then
 
     def add(self, *kids: Node) -> Node:
         for kid in kids:
@@ -90,6 +92,10 @@ class Desktop:
         self.displays: list[NS] = []
         self.observers: list[NS] = []
         self.activate_refused = False
+        self.bundles: dict[int, str] = {}  # pid -> where its .app is
+        self.held = 0  # the modifiers the user holds down. A new event takes them on
+        self.may_see = True  # the Screen Recording permission, and how often macOS was told to ask for it
+        self.asked_to_see = 0
         self.ax = self._ax()
         self.quartz = self._quartz()
         self.appkit = self._appkit()
@@ -185,6 +191,11 @@ class Desktop:
 
         @counted
         def AXUIElementSetAttributeValue(element, name, value):
+            if name == "AXManualAccessibility":
+                element.asked += 1
+                if element.on_asked:
+                    element.on_asked()
+                return 0 if element.on_asked else UNSUPPORTED
             if name not in element.settable and name not in {"AXFocused", "AXMain", "AXFrontmost"}:
                 return CANNOT
             if name == "AXFrontmost" and value:
@@ -241,6 +252,7 @@ class Desktop:
             AXUIElementCreateSystemWide=lambda: system,
             AXUIElementSetMessagingTimeout=lambda element, seconds: d.calls.update({f"timeout {element.attrs['AXRole']}": 1}),
             AXIsProcessTrustedWithOptions=lambda options: True,
+            AXIsProcessTrusted=lambda: True,
             kAXTrustedCheckOptionPrompt="AXTrustedCheckOptionPrompt",
             AXValueGetValue=AXValueGetValue,
             AXValueCreate=AXValueCreate,
@@ -294,7 +306,7 @@ class Desktop:
 
         def mouse_event(source, kind, point, button):
             assert isinstance(point, tuple) and len(point) == 2
-            return NS(kind=kind, at=point, button=button, flags=0, clicks=0)
+            return NS(kind=kind, at=point, button=button, flags=d.held, clicks=0)
 
         def post(tap, event):
             assert tap == 0
@@ -304,7 +316,11 @@ class Desktop:
 
         def scroll_event(source, units, count, *wheels):
             assert len(wheels) == count, "CGEventCreateScrollWheelEvent takes wheelCount wheels"
-            return NS(kind="scroll", units=units, wheels=wheels)
+            return NS(kind="scroll", units=units, wheels=wheels, flags=d.held)
+
+        def ask_to_see():
+            d.asked_to_see += 1
+            return False
 
         def unicode(event, length, text):
             assert length == len(text.encode("utf-16-le")) // 2 <= 20
@@ -337,7 +353,8 @@ class Desktop:
             kCGEventLeftMouseDown=1, kCGEventLeftMouseUp=2, kCGEventRightMouseDown=3, kCGEventRightMouseUp=4,
             kCGEventMouseMoved=5, kCGEventLeftMouseDragged=6, kCGScrollEventUnitLine=1,
             CGEventCreateScrollWheelEvent=scroll_event,
-            CGEventCreateKeyboardEvent=lambda source, code, down: NS(kind="key", code=code, down=down, flags=None),
+            CGEventCreateKeyboardEvent=lambda source, code, down: NS(kind="key", code=code, down=down, flags=d.held),
+            CGPreflightScreenCaptureAccess=lambda: d.may_see, CGRequestScreenCaptureAccess=ask_to_see,
             CGEventSetFlags=set_flags, CGEventKeyboardSetUnicodeString=unicode,
             kCGEventFlagMaskCommand=1 << 20, kCGEventFlagMaskControl=1 << 18, kCGEventFlagMaskAlternate=1 << 19,
             kCGEventFlagMaskShift=1 << 17,
@@ -364,7 +381,8 @@ class Desktop:
                     d.front = pid
                 return not d.activate_refused
 
-            return NS(processIdentifier=lambda: pid, activateWithOptions_=activate) if pid in d.apps else None
+            bundle = NS(path=lambda: d.bundles[pid]) if pid in d.bundles else None  # a program without one has no URL
+            return NS(processIdentifier=lambda: pid, activateWithOptions_=activate, bundleURL=lambda: bundle) if pid in d.apps else None
 
         stale = NS(processIdentifier=lambda: d.stale_front)
         return NS(

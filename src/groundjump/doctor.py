@@ -14,6 +14,7 @@ async def run() -> int:
     platform = create_platform()
     caps = platform.caps
     print(f"System: {caps.name}, backend {'tested' if caps.tested else 'NEVER TESTED'}")
+    print("".join(f"  To do: {what}\n" for what in getattr(platform, "missing_permissions", list)()), end="")
 
     models = await list_models()
     print(f"Ollama: {len(models)} models" if models else "Ollama: not running, or no models")
