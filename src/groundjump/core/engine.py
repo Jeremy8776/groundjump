@@ -157,9 +157,15 @@ class Engine(Talking, Thinking, Resuming):
 
     @property
     def working(self) -> bool:
-        """Busy, and not waiting for the user, nor for the rest of a sentence."""
+        """Busy, and not waiting for the user, nor for the rest of a sentence, nor for something on the screen."""
         task = self.task
-        return task is not None and not task.talking and not self.waiting_for
+        return task is not None and not task.talking and not task.watching and not self.waiting_for
+
+    @property
+    def watching(self) -> bool:
+        """It waits for something on the screen, perhaps for long, and the user does other things. Any thread may ask."""
+        task = self.task
+        return task is not None and task.watching
 
     async def wait(self) -> None:
         """Until the current task ends."""
@@ -334,14 +340,14 @@ class Engine(Talking, Thinking, Resuming):
                 return task.closing
             if self.model is None:
                 raise ModelError("That order needs a model, and none is set up. Run: uv run groundjump model")
-            if task.turns >= self.config.max_turns + (making.TURNS_PER_PART * len(task.plan.parts) if task.plan else 0):
+            if task.turns >= self.config.max_turns + min(task.waits, self.config.max_turns) + (making.TURNS_PER_PART * len(task.plan.parts) if task.plan else 0):
                 raise ModelError(f"I gave up after {task.turns} steps without finishing.")
             if task.troubles >= self.config.max_troubles:
                 raise ModelError("I got stuck, so I stopped. Last step: " + clip(task.history[-1].lstrip("- "), 300))
             task.turns += 1
             task.reported, task.fresh = [], []
             task.moved = task.by_sight = task.touched = False
-            tried = len(task.tried)
+            tried, waits = len(task.tried), task.waits
             outcome, snap = await self._think(task, look)
             if outcome is Outcome.DENIED and not task.inbox:
                 return "OK, I left it."
@@ -355,7 +361,7 @@ class Engine(Talking, Thinking, Resuming):
             else:  # it only read or looked, so there is nothing to wait for
                 look = Look(await self._snapshot(task))
             snap = look.snap
-            if steps == tried and snap.signature() == old:
+            if steps == tried and waits == task.waits and snap.signature() == old:
                 task.idle += 1  # it only waited, looked or talked, and nothing happened
                 if task.idle > IDLE_TURNS:
                     task.trouble("nothing has changed for a while. Do a step, or say why not and finish", "idle")

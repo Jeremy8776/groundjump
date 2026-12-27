@@ -144,7 +144,7 @@ class Thinking:
                 reply.ran()
         finally:
             if reply.started_writing:
-                self._answered_at = time.monotonic()
+                self._answered_at = reply.wrote_at
             reader.cancel()
             if guard:
                 guard.cancel()

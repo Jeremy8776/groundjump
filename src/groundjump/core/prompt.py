@@ -27,6 +27,7 @@ Actions:
 {"do":"open","app":"Notepad"}  start an app
 {"do":"browse","url":"https://..."}  open a web page in the user's browser. Use it for websites instead of clicking through a browser
 {"do":"wait","ms":500}  only when something is loading
+{"do":"wait","until":"Download complete"}  for "tell me when ..." and whatever takes long: waits up to 30 minutes, until these words show in the window. "gone":"Downloading" waits until they have gone. Few words, as the screen writes them. End your reply after it, and then tell the user in "done"
 {"do":"text_size","to":"bigger"}  bigger or smaller: the size of your own words on the screen, in the bubble, for when the user finds them hard to read
 {"do":"label","id":7,"text":"..."}  draw a note next to an element, when the user wants to be shown something
 {"do":"say","text":"..."}  tell the user something in the middle of a task. One short sentence. Never right before "done": put it in "done" instead

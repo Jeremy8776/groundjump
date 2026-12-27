@@ -126,6 +126,16 @@ neither the task nor the question goes away. Say them, type them, or use the box
   In the terminal, `quit` always leaves.
 - The list of steps names buttons and fields, not what was typed into them. It is only kept in memory and gone when you quit.
 
+## Waiting for something
+
+`Tell me when the download is finished` or `when the build is done, press Install`: it waits for the words that will show, or for those that will
+disappear, for up to 30 minutes at a time and without asking the model meanwhile. The bubble says what it waits for.
+
+- You can go on working in other windows. It keeps reading the window it started in, and never brings one to the front while it waits. It cannot
+  read a minimised window, and on Linux with Wayland only the one in front. It tells you then, and goes on when the window is back.
+- The stop key, "stop" and a new order end it at once. A plain Esc and your mouse do not, because they belong to your own work then.
+- It can only wait for text that the app shows to Groundjump, not for something in a picture or a video.
+
 ## Things it makes
 
 "Make a presentation about bees" or "write a report on last month" is more than one step, so the model first writes a plan with every part.

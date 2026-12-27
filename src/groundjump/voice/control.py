@@ -256,7 +256,7 @@ class VoiceControl:
         self._spoken = False
 
     def _accept(self, text: str) -> str | None:
-        if self._spoken and self.engine.busy:  # "no, the other one" while it works needs no name
+        if self._spoken and self.engine.busy and not self.engine.watching:  # "no, the other one" while it works needs no name
             self.attention.wake()
         waiting = self.engine.waiting_for
         return self.attention.order(text, confirming=waiting == "confirm", asking=waiting == "question")
@@ -264,7 +264,7 @@ class VoiceControl:
     def _preview(self, text: str) -> str | None:
         """Voice thread. What `_accept` would give, without waking anything: for an early guess."""
         waiting = self.engine.waiting_for
-        awake = self._spoken and self.engine.busy
+        awake = self._spoken and self.engine.busy and not self.engine.watching
         return self.attention.peek(text, confirming=waiting == "confirm", asking=waiting == "question", awake=awake)
 
     def drop(self) -> None:

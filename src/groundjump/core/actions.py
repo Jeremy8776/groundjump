@@ -23,6 +23,7 @@ from typing import Any
 
 from .arrange import PLACES
 from .drawing import SHAPES, SPOTS, DrawingError, strokes
+from .matching import normalise
 
 # do -> (required fields, optional fields)
 SPECS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
@@ -46,7 +47,7 @@ SPECS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
     "paint": (("path",), ("id", "x", "y", "to_x", "to_y")),
     "text_size": (("to",), ()),
     "erase": ((), ()),
-    "wait": ((), ("ms",)),
+    "wait": ((), ("ms", "until", "gone")),  # with words: see watching.py
     "say": (("text",), ()),
     "ask": (("text",), ()),
     "call": (("tool",), ("args",)),
@@ -89,7 +90,8 @@ class Action:
     at: str = ""  # where a drawing goes, see drawing.SPOTS
     label: str = ""
     name: str = ""  # what a reflex presses, found again by name on every new screen
-    until: str = ""  # a reflex ends when this shows
+    until: str = ""  # a reflex or a wait ends when this shows
+    gone: str = ""  # a wait ends when this does not show any more
     x: float | None = None
     y: float | None = None
     to_x: float | None = None
@@ -161,6 +163,8 @@ def parse_action(raw: Any) -> Action:
             raise ActionError("repeat needs a name to press")
         # times: an exact count when there is no "until", else only a limit. 0: not given
         return replace(action, times=action.times if "times" in values else 0)
+    if do == "wait" and not all(normalise(words) for words in (action.until, action.gone) if words):
+        raise ActionError("wait needs words in until or gone")
     if do == "text_size" and action.to not in SIZE_WAYS:
         raise ActionError(f"to must be one of {SIZE_WAYS}")
     if do == "label" and action.id is None and (action.x is None or action.y is None):

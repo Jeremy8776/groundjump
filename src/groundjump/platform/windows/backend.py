@@ -10,6 +10,7 @@ from __future__ import annotations
 import os
 import sys
 import time
+from collections.abc import Callable
 from dataclasses import replace
 from typing import TYPE_CHECKING
 
@@ -190,18 +191,33 @@ class WindowsPlatform(Platform):
         hwnd = self._target()
         if not hwnd:
             return Snapshot(None, [], self._windows(), screens=self.screens())
-        elements: list[Element] = []
-        truncated = False
         if self.tree:
             self.watcher.follow(hwnd, pinned=bool(self.pin))
+        elements, truncated = self._read(hwnd, self.tree.elements if self.tree else self.uia.window_elements)
+        return Snapshot(win32.describe(hwnd), elements, self._windows(), truncated, self.screens())
+
+    def snapshot_of(self, window: Window) -> Snapshot | None:
+        """Read in full, and not through the tree: that one belongs to the window in front."""
+        hwnd = window.id
+        if not win32.user32.IsWindow(hwnd) or (window.pid and win32.pid_of(hwnd) != window.pid):
+            return Snapshot(None, [])
+        if self._is_ours(hwnd) or not win32.is_app_window(hwnd):  # minimised, hidden, or on another desktop
+            return None
+        elements, truncated = self._read(hwnd, self.uia.window_elements)
+        return Snapshot(win32.describe(hwnd), elements, truncated=truncated)
+
+    def _read(self, hwnd: int, whole: Callable[[int, int, int], tuple[list[Element], bool]]) -> tuple[list[Element], bool]:
+        """The window and its open menus. `whole` reads the window itself."""
+        elements: list[Element] = []
+        truncated = False
         for handle in [*self._popups(hwnd), hwnd]:
-            read = self.tree.elements if self.tree and handle == hwnd else self.uia.window_elements
+            read = whole if handle == hwnd else self.uia.window_elements
             found, cut = read(handle, len(elements) + 1, MAX_ELEMENTS - len(elements))
             elements += [replace(e, id=len(elements) + i) for i, e in enumerate(found, 1)]
             truncated |= cut
             if len(elements) >= MAX_ELEMENTS:
                 break
-        return Snapshot(win32.describe(hwnd), elements, self._windows(), truncated, self.screens())
+        return elements, truncated
 
     def refresh(self, element: Element) -> Element | None:
         return self.uia.refresh(element)

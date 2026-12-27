@@ -17,7 +17,7 @@ STATES = {
     "idle": ("#5aa9a0", "Ready"), "listening": ("#5eead4", "Listening"), "thinking": ("#fbbf24", "Thinking"),
     "acting": ("#2dd4bf", "Working"), "confirm": ("#fb923c", "Waiting for your yes"), "asking": ("#fb923c", "Question"),
     "stopped": ("#9aa0aa", "Stopped"), "error": ("#f87171", "Problem"), "muted": ("#7c8593", "Microphone off"),
-    "telling": ("#2dd4bf", "Answer"),
+    "telling": ("#2dd4bf", "Answer"), "waiting": ("#5aa9a0", "Waiting"),
 }  # fmt: skip
 BUSY = {"thinking", "acting"}
 HAPPY_SECONDS, SULK_SECONDS, SLEEPY_AFTER = 1.8, 2.5, 25.0
