@@ -6,15 +6,19 @@ shapes. None is always safe: the caller hands the order to the model instead.
 Several presses ("press A, B and C", "press next three times", "keep pressing next until finish")
 are only planned when every name is one exact match, and a name that itself has "and" or a comma
 in it is never split.
+
+Words to type or to put in a field are only written when they are clearly text, see dictation.py.
 """
 
 from __future__ import annotations
 
 import re
 from collections.abc import Callable
+from dataclasses import replace
 
-from . import everyday
+from . import dictation, everyday
 from .actions import Action
+from .appnames import spoken_app
 from .arrange import find_window, spoken_place
 from .elements import Element, Snapshot
 from .matching import find
@@ -22,25 +26,36 @@ from .screens import asks_about_screens, describe, find_screen
 from .web import named_site
 
 _POLITE = re.compile(
-    r"^(?:(?:ok|okay|now|and|then|please|just|no|actually|sorry|can you|could you|would you|hey)[,\s]+)+", re.I
+    r"^(?:(?:ok|okay|now|and|then|please|just|no|actually|sorry|can you|could you|would you|hey|um|uh|erm|let['’]?s|"
+    r"i want to|i(?:['’]d| would) like to|i want you to)[,\s]+)+", re.I
 )
 _TRAIL = re.compile(r"(?:[,\s]+(?:please|now|thanks|thank you|for me))+$", re.I)
 # Nothing but these words may be in it: "stop stop, please" is for us, "stop the music" is an order.
-_HALT = r"(?:stop|cancel|abort|halt|never ?mind|forget it)"
-_STOP = re.compile(
-    rf"(?:(?:ok|okay|oh|no|please|just|hey|right|wait|hang on|hold on) )*{_HALT}(?: (?:{_HALT}|it|that|this|there|now|everything|please|no|wait))*"
+# So is "stop typing", because that is what Groundjump does. "Stop sharing" and "stop the timer" are about an app.
+_OWN_WORK = (
+    r"(?:typing|writing|scrolling|clicking|pressing|drawing|talking|(?:doing |with )?(?:it|that|this)|what(?:ever)? (?:youre|you are) doing|"
+    r"right (?:there|now|away)|immediately|at once|the task|there|now|everything)"
 )
-AGREE = r"(?:yes|yeah|yep|yup|sure|ok|okay|confirm(?:ed)?|of course|(?:please )?(?:go ahead|go on|do it|do that|send it))"
+_HALT = r"(?:stop|cancel|abort|halt|never ?mind|forget it|thats (?:quite )?enough)"
+_STOP = re.compile(
+    rf"(?:(?:ok|okay|oh|no|please|just|hey|right|wait|hang on|hold on) )*{_HALT}(?: (?:{_HALT}|{_OWN_WORK}|please|thanks|thank you|no|wait))*"
+)
+SENDS = "send it"  # a yes only when the question is about sending, see answers.answer
+AGREE = rf"(?:yes|yeah|yep|yup|sure|ok|okay|confirm(?:ed)?|of course|(?:please )?(?:go ahead|go on|do it|do that|{SENDS}))"
 _YES = re.compile(rf"{AGREE}(?: (?:{AGREE}|then|please|thanks|thank you))*")
 REFUSE = r"(?:no|nope|nah|deny|not now|not yet|leave it|(?:please )?(?:dont|do not)(?: (?:do|send|press) (?:it|that))?)"
 _NO = re.compile(rf"{REFUSE}(?: (?:{REFUSE}|thanks|thank you|please))*")
 
-_COUNTS = {"once": 1, "twice": 2, "a": 1, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "ten": 10}
-_COUNT = r"(?:\s+(?P<n>\d+|once|twice|one|two|three|four|five|ten)(?:\s+times?)?)?"
+_COUNTS = {word: n for n, word in enumerate(
+    "one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty".split(), 1
+)} | {"once": 1, "twice": 2}  # fmt: skip
+_NUMBER = rf"\d+|{'|'.join(_COUNTS)}"
+_COUNT = rf"(?:\s+(?P<n>{_NUMBER})(?:\s+times?)?)?"
 _ARROW = re.compile(rf"^(?:(?:press|go|move|arrow)\s+)?(?P<d>left|right|up|down)(?:\s+arrow)?{_COUNT}$")
 _SCROLL = re.compile(
-    r"^(?:scroll|page)\s+(?:to\s+(?:the\s+)?)?(?P<d>up|down|left|right|top|bottom)"
-    r"(?P<more>\s+(?:some more|more|further|a lot(?: more| further)?|a (?:little )?bit(?: more| further)?|a little(?: more| further)?))?$"
+    r"^(?:scroll|page)\s+(?P<all>all the way\s+)?(?:to\s+(?:the\s+)?(?:very\s+)?)?(?P<d>up|down|left|right|top|bottom)"
+    r"(?P<more>\s+(?:some more|more|further|a page|one page|a lot(?: more| further)?|a (?:little )?bit(?: more| further)?|a little(?: more| further)?))?"
+    r"(?:\s+(?:of|on|in) (?:the|this) (?:page|window|document|list|screen))?$"
 )
 _SCROLL_ON = re.compile(r"^(?:keep scrolling|scroll (?:some )?more)$")
 _PRESS = re.compile(r"^(?P<v>press|click|tap|hit|push|select|choose|open|launch|start|run|play|check|tick|uncheck|untick|double click|right click)"
@@ -48,13 +63,14 @@ _PRESS = re.compile(r"^(?P<v>press|click|tap|hit|push|select|choose|open|launch|
 _STARTS = {"open", "launch", "start", "run", "play"}
 _CLICKS = {"press", "click", "tap", "hit", "push", "double click", "right click"}
 EXACT = everyday.EXACT
-_TIMES = re.compile(r"^(?P<what>.+?)\s+(?:(?P<n>\d+|two|three|four|five|ten)\s+times|(?P<w>twice))$", re.I)
+_TIMES = re.compile(rf"^(?P<what>.+?)\s+(?:(?P<n>{_NUMBER})\s+times|(?P<w>twice))$", re.I)
+_ONLY_ONCE = ("close_window", "close_tab", "desktop", "mute", "play_pause", "save", "copy", "select_all")  # twice loses work, or undoes itself
 _UNTIL = re.compile(
     r"^(?:keep\s+)?(?:press|click|tap|hit|push)(?:ing)?\s+(?:on\s+)?(?P<what>.+?)\s+until\s+"
     r"(?:it says|you see|you get to|you reach|i see|there is|it shows)?\s*(?:an?\s+|the\s+)?(?P<until>.+?)"
     r"(?:\s+(?:appears|shows|shows up|comes up|is there))?$", re.I)  # fmt: skip
 _AND = re.compile(r"(\s*,\s*and\s+|\s*,\s*|\s+and\s+)", re.I)
-_TYPE = re.compile(r"^(?:type in|type|dictate)[:\s]+(?P<text>.+)$", re.I | re.S)
+_TYPE = re.compile(r"^(?P<v>type in|type|dictate)[:\s]+(?P<text>.+)$", re.I | re.S)
 # "type an email to Andrew" asks for one to be written, not for those words
 _COMPOSE = re.compile(
     r"^(?:(?:me|him|her|them|us) )?(?:an?|some|the|my|another|up|out)\s+(?:[\w-]+\s+){0,2}"
@@ -86,9 +102,12 @@ _RESUME = re.compile(
 
 
 def clean(text: str) -> str:
-    text = " ".join(text.strip().split()) if "\n" not in text else text.strip()
-    text = _TRAIL.sub("", _POLITE.sub("", text.rstrip(".!? ")))
-    return text.strip()
+    return _TRAIL.sub("", _begun(text).rstrip(".!? ")).strip()
+
+
+def _begun(text: str) -> str:
+    """Without "could you please" in front, and with the end as it was said: that may be text to write."""
+    return _POLITE.sub("", " ".join(text.split()) if "\n" not in text else text.strip())
 
 
 def is_stop(text: str) -> bool:
@@ -145,19 +164,44 @@ def plan(
     has_app: Callable[[str], bool] = lambda name: False,
 ) -> list[Action] | None:
     """One simple order -> actions. `shortcuts` maps names like "copy" to this OS's chord."""
+    return _once(text, snapshot, shortcuts, has_app) or _repeated(text, snapshot, shortcuts, has_app)
+
+
+def _repeated(text: str, snapshot: Snapshot, shortcuts: dict[str, str], has_app: Callable[[str], bool]) -> list[Action] | None:
+    """ "scroll down twice", "press enter three times": an order for one key or for scrolling, with a count behind it."""
+    match = _TIMES.match(normalise_words(clean(text)))
+    times = 2 if match and match["w"] else _count(match["n"]) if match else 0
+    actions = _once(match["what"], snapshot, shortcuts, has_app) if match and times else None
+    if not actions or len(actions) != 1:
+        return None
+    (action,) = actions
+    if action.do == "scroll" and action.dir not in {"top", "bottom"}:
+        return [replace(action, amount=min(action.amount * times, 50))]
+    if action.do == "key" and action.keys not in {shortcuts.get(name) for name in _ONLY_ONCE}:
+        return [replace(action, times=min(action.times * times, 50))]
+    return None
+
+
+def _once(text: str, snapshot: Snapshot, shortcuts: dict[str, str], has_app: Callable[[str], bool]) -> list[Action] | None:
     order = clean(text)
     words = normalise_words(order)
     if not words:
         return None
 
-    if match := _TYPE.match(order):
-        return None if _COMPOSE.match(match["text"]) else [Action("type", text=match["text"])]
-    if match := _SET.match(order):
+    said = _begun(text)
+    if match := _TYPE.match(said):
+        written = dictation.spoken(match["text"])
+        inside = " " in match["v"]
+        sure = not _COMPOSE.match(written) and dictation.to_type(written, normalise_words(written), inside, snapshot, has_app)
+        return [Action("type", text=written)] if sure else None
+    if match := _SET.match(said):
         field, _ = find(match["field"], snapshot.elements, need="set")
-        return [Action("set", id=field.id, text=match["text"])] if field else None
+        written = dictation.spoken(match["text"])
+        return [Action("set", id=field.id, text=written)] if field and dictation.to_set(written, normalise_words(written), snapshot) else None
     if match := _SCROLL.match(words):
         more = match["more"] or ""
-        return [Action("scroll", dir=match["d"], amount=10 if "lot" in more else 1 if "bit" in more or "little" in more else 4)]
+        way = {"up": "top", "down": "bottom"}.get(match["d"], match["d"]) if match["all"] else match["d"]
+        return [Action("scroll", dir=way, amount=10 if "lot" in more or "page" in more else 1 if "bit" in more or "little" in more else 4)]
     if _SCROLL_ON.match(words):
         return [Action("scroll", dir="down", amount=4)]
     if asks_about_screens(words):
@@ -165,7 +209,7 @@ def plan(
     if found := spoken_place(words):
         return _arrange(*found, snapshot)
     if words in _SHORTCUTS:
-        return _whole_or_chord(words, shortcuts)
+        return _shortcut(words, snapshot, shortcuts)
     if found := everyday.plan(order, words, snapshot, shortcuts, has_app):
         return found
     if match := _ARROW.match(words):
@@ -186,8 +230,15 @@ def plan(
     return None
 
 
-def _whole_or_chord(words: str, shortcuts: dict[str, str]) -> list[Action] | None:
-    chord = shortcuts.get(_SHORTCUTS[words])
+def _shortcut(words: str, snapshot: Snapshot, shortcuts: dict[str, str]) -> list[Action] | None:
+    name = _SHORTCUTS[words]
+    if name in {"save", "back"}:  # the app's own button knows better than the key what that means here
+        button = _exact(name, snapshot)
+        if button and button.clickable:
+            return [Action("click", id=button.id)]
+        if name == "save" and everyday.in_browser(snapshot):
+            return None  # there the key saves the web page as a file
+    chord = shortcuts.get(name)
     return [Action("key", keys=chord)] if chord else None
 
 
@@ -201,8 +252,8 @@ def _press(verb: str, what: str, snapshot: Snapshot, has_app: Callable[[str], bo
     if chord and quality < 0.97:
         return [Action("key", keys=chord)]
     if verb in _STARTS and quality < 0.97:
-        if has_app(what):
-            return [Action("open", app=what)]
+        if app := spoken_app(what, has_app):
+            return [Action("open", app=app)]
         if url := named_site(what):
             return [Action("browse", url=url)]
         if verb != "open":  # "start", "run" and "play" mean too many things for a loose match
@@ -289,4 +340,4 @@ def _chord(what: str) -> str | None:
 def _count(word: str | None) -> int:
     if not word:
         return 1
-    return min(int(word), 50) if word.isdigit() else _COUNTS[word]
+    return min(int(word), 50) if word.isdigit() else _COUNTS[word.casefold()]

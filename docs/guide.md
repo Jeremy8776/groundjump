@@ -73,16 +73,22 @@ These run at once, also without a model. Said in another way, the same order goe
 |---|---|
 | Go to a website | `go to YouTube`, `take me to Gmail`, `visit bbc.co.uk`. A window that shows it already comes to the front instead |
 | Search | `search the web for ...`, `google ...`, `search YouTube for ...`, `look up ... on Wikipedia` |
+| Apps | `open Chrome`, `open the calculator`, `open Chrome browser` |
 | Tabs and pages, in a browser | `new tab`, `close this tab`, `reopen the last tab`, `next tab`, `previous tab`, `refresh`, `go back`, `go forward`, `zoom in`, `reset the zoom` |
 | Close the window in front | `close this window`, or `close Chrome` when Chrome is in front. It asks first |
 | Sound, on Windows | `volume up`, `turn the volume down a bit`, `mute`, `pause the music`, `next song` |
-| Text | `copy this`, `paste it here`, `select everything`, `save this`, `undo` |
+| Text | `type hello`, `type hello and press enter`, `set the subject to Lunch`, `copy this`, `paste it here`, `select everything`, `save this`, `undo twice` |
 | Move a slider in the app, on Windows | `set brightness to 40`. The word is the name of the slider |
-| Scroll and press | `scroll down a bit more`, `keep scrolling`, `press Save` |
+| Scroll and press | `scroll down a bit more`, `scroll down twice`, `scroll to the bottom of the page`, `keep scrolling`, `press Save`, `press enter twice` |
 | Show the desktop, on Windows | `show my desktop` |
 
 - Apps open by the name people use: `open Chrome` finds Google Chrome, and `open Photoshop` finds Adobe Photoshop 2027, not its beta. When a short
   name fits two apps, the model decides.
+- After `type`, only words that are clearly text are written as they are. `Type my name`, `type hello in the search box` and `change the title to
+  something shorter` go to the model. A question mark at the end stays, a single full stop goes.
+- `save` and `go back` press the Save or Back button when there is one on screen. In a browser without a Save button, `save` goes to the model, because
+  the key would save the web page as a file.
+- A name has to fit. When only "Unsubscribe" or "Chapter 13" is there, `press subscribe` and `press chapter 12` go to the model.
 - Two of them can be one order: `open Chrome and go to YouTube`. If only the first half is simple, it runs at once and the model does the rest.
   An order with "not", "if" or a correction in it goes to the model as a whole, and a button called "Save and close" is never cut in two.
 - `search for ...` alone goes to the web only from a browser, and only when the page has no search box of its own. In a mail app it means your mail.

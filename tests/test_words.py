@@ -139,6 +139,19 @@ def fast(text):
         ("type a quick brown fox", Action("type", text="a quick brown fox")),
         ("set subject to Lunch then dinner", Action("set", id=1, text="Lunch then dinner")),
         ("undo that", Action("key", keys="ctrl+z")),
+        ("undo twice", Action("key", keys="ctrl+z", times=2)),
+        ("press enter twice", Action("key", keys="enter", times=2)),
+        ("press tab six times", Action("key", keys="tab", times=6)),
+        ("enter twice", Action("key", keys="enter", times=2)),
+        ("press down twelve times", Action("key", keys="down", times=12)),
+        ("scroll down twice", Action("scroll", dir="down", amount=8)),
+        ("scroll down 40 times", Action("scroll", dir="down", amount=50)),
+        ("scroll down a page", Action("scroll", dir="down", amount=10)),
+        ("scroll to the bottom of the page", Action("scroll", dir="bottom", amount=4)),
+        ("scroll all the way up", Action("scroll", dir="top", amount=4)),
+        ("um, let's scroll down", Action("scroll", dir="down", amount=4)),
+        ("open the notepad app", Action("open", app="notepad")),
+        ("I'd like to open my notepad", Action("open", app="notepad")),
         ("open notepad", Action("open", app="notepad")),
         ("Can you open Gmail?", Action("browse", url="https://mail.google.com/")),
         ("open bbc.co.uk", Action("browse", url="https://bbc.co.uk")),
@@ -160,7 +173,7 @@ def test_simple_orders(text, expected):
     assert fast(text) == [expected]
 
 
-@pytest.mark.parametrize("text", ["write Andrew an email", "play some music", "start sending it", "open the pod bay doors", "minimise the risk", "move the third paragraph to the top", "press the thing on the left", "copy", "", "send it to Bob"])
+@pytest.mark.parametrize("text", ["write Andrew an email", "play some music", "start sending it", "open the pod bay doors", "minimise the risk", "move the third paragraph to the top", "press the thing on the left", "copy", "", "send it to Bob", "undo 0 times", "scroll to the top twice", "scroll down to the comments"])
 def test_anything_else_is_for_the_model(text):
     assert fast(text) is None
 
@@ -180,6 +193,23 @@ def test_short_answers():
     assert not is_yes("okay stop") and not is_stop("cancel the meeting")
     assert is_yes("Yes, please.") and is_no("Don't") and not is_yes("yes but change the title")
     assert clean("OK, can you please press send now?") == "press send"
+
+
+@pytest.mark.parametrize("text", [
+    "stop typing", "Stop writing that, please.", "stop scrolling", "stop clicking", "stop drawing now", "stop talking", "stop doing that",
+    "please stop doing that", "stop what you're doing", "stop what you are doing", "Stop right there!", "stop immediately", "stop the task",
+    "that's enough", "That’s enough, thanks.", "okay, that's enough",
+])  # fmt: skip
+def test_stopping_what_groundjump_does(text):
+    assert is_stop(text)
+
+
+@pytest.mark.parametrize("text", [
+    "stop the music", "stop the timer", "stop sharing", "stop recording", "wait", "hold on", "hang on", "don't stop", "don't stop typing",
+    "stop typing notifications", "stop writing the letter and open Chrome", "that's enough milk", "is that enough", "press stop", "stop " + "that " * 5000 + "bus",
+])  # fmt: skip
+def test_what_is_not_a_stop(text):
+    assert not is_stop(text)
 
 
 def test_places_meet_without_gaps_and_stay_on_the_screen():

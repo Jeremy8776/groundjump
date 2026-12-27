@@ -8,6 +8,8 @@ and when all of this holds:
 - the words before it are a simple order on this screen;
 - nothing on screen has a name with that joint in it;
 - the sentence has no condition, correction or "not" in it, because those can be about the first half too;
+- after words to type or to set, the second half presses a key or something that is on screen now: "type hello and press enter".
+  Anything else may still be text, as in "type rock and open the door", so the model gets it;
 - nothing is to be typed or set in the second half with more words joined to it, because no one can tell where that text ends.
 
 The second half is planned later, on the screen that the first half leaves. If it is not simple, the model gets the
@@ -25,6 +27,7 @@ from .fastpath import clean, is_whole, normalise_words, opens_an_order, plan
 from .matching import normalise
 
 _WRITES = re.compile(r"\b(?:type|dictate|set|change)\b", re.I)
+_PRESSES = re.compile(r"(?:press|click|hit|tap|push)\b", re.I)
 
 
 def halves(step: str, snap: Snapshot, shortcuts: dict[str, str], has_app: Callable[[str], bool]) -> tuple[str, str] | None:
@@ -36,6 +39,8 @@ def halves(step: str, snap: Snapshot, shortcuts: dict[str, str], has_app: Callab
         if not _begins(rest):
             continue
         if _in_a_name(first, joint[0], rest, snap) or _endless(rest) or not plan(first, snap, shortcuts, has_app):
+            return None
+        if _WRITES.match(clean(first)) and not (_PRESSES.match(clean(rest)) and plan(rest, snap, shortcuts, has_app)):
             return None
         return first, rest
     return None

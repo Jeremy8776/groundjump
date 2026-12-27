@@ -2,7 +2,7 @@
 
 import pytest
 
-from groundjump.core.appnames import closest, named
+from groundjump.core.appnames import closest, named, spoken_app
 
 INSTALLED = [
     "google chrome", "chrome remote desktop", "microsoft edge", "microsoft to do", "adobe photoshop beta", "adobe photoshop 2027",
@@ -23,3 +23,12 @@ def test_a_short_name_fits_one_app(said, app):
 def test_a_short_name_wins_over_a_longer_app_that_begins_with_it():
     assert closest("chrome", INSTALLED) == "google chrome"
     assert closest("notepadd", INSTALLED) == "notepad" and closest("spotify", INSTALLED) == "" == closest("chrome", [])
+
+
+@pytest.mark.parametrize(("said", "app"), [
+    ("Chrome", "Chrome"), ("Chrome browser", "Chrome"), ("the calculator", "calculator"), ("my calculator app", "calculator"), ("settings", "settings"),
+    ("the settings app", "settings"), ("the settings", ""),  # those of the app in front
+    ("the browser", ""), ("the pod bay doors", ""), ("app", ""),
+])  # fmt: skip
+def test_words_around_the_name_of_an_app(said, app):
+    assert spoken_app(said, lambda name: name.casefold() in {"chrome", "calculator", "settings"}) == app
