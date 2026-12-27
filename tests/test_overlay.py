@@ -14,8 +14,9 @@ from groundjump.overlay import __main__ as overlay_process
 from groundjump.overlay import client as overlay_client
 from groundjump.overlay import native
 from groundjump.overlay.__main__ import CommandBar, Overlay, place
-from groundjump.overlay.character import speech
+from groundjump.overlay.character import Speech, speech
 from groundjump.overlay.client import OverlayClient
+from groundjump.overlay.speech import Page
 
 windows_only = pytest.mark.skipif(sys.platform != "win32", reason="Windows only")
 
@@ -143,6 +144,29 @@ def test_the_command_box_keeps_a_half_typed_order_when_a_task_takes_the_front(ov
     bar.shown = True
     bar._submit(None)
     assert sent == [{"type": "text", "text": "no, the other"}] and not bar.entry.text and not overlay.message
+
+
+@windows_only
+@pytest.mark.parametrize("size", range(7))
+@pytest.mark.parametrize(("screen", "scale"), [((1366, 728), 1.0), ((1920, 1040), 1.5), ((3840, 2080), 1.5)])
+def test_a_long_question_always_keeps_its_last_line_and_the_yes_or_no(size, screen, scale):
+    question = "Run mail.send with " + ", ".join(f'field{n} = "{"word " * 20}"' for n in range(9)) + "?"
+    page = Page(Speech(question, "Say yes, or ctrl+alt+y.  No: ctrl+alt+n", calm=True, size=size), screen, scale)
+    assert page.size[1] <= screen[1]
+    assert page._title.height + page._detail.height + 2 * page.pad[1] <= page.size[1]  # nothing is cut off
+    last = page._title.crop((0, page._title.height - page._line, *page._title.size))
+    assert last.getbbox()  # it ends in words, not in half a line
+
+
+@windows_only
+def test_words_that_do_not_fit_at_any_size_say_that_they_go_on():
+    short = Page(Speech("Paris", step=2, calm=True), (1920, 1040), 1.0)
+    assert short._detail is None
+    for long in ("\n".join(f"{n}. item" for n in range(90)), "word " * 600):
+        page = Page(Speech(long, step=2, calm=True), (1920, 1040), 1.0)
+        assert page._detail is not None and page._title.height + page._detail.height + 2 * page.pad[1] <= page.size[1] <= 1040
+    tiny = Page(Speech("\n".join("abcdefghi"), "Say yes.", calm=True, size=2), (300, 120), 1.0)
+    assert tiny._detail.height > 1.5 * tiny._line and tiny._title.height % tiny._line == 0  # both lines, and whole lines above them
 
 
 @windows_only

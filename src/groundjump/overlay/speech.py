@@ -22,6 +22,7 @@ POINTS = (13, 17, 22, 29, 38, 50, 66)  # one per size of card the engine can ask
 CAPTION = (9, 10, 11, 14, 18, 23, 30)  # the same for captions and questions
 YOURS, SOLID, FAINT = (205, 210, 218), 247, 205  # the user's own words: greyer, on a fainter shape without an edge
 MAX_TEXT = 1500
+MORE = "It goes on. The terminal shows all of it"
 _WRAP, _CALCULATE, _NO_PREFIX, _BREAK_WORDS = 0x10, 0x400, 0x800, 0x2000
 
 
@@ -32,32 +33,49 @@ class Page:
         self.speech, self.scale = speech, scale
         card = speech.step is not None
         self.pad = (22 * scale, 15 * scale) if card else (14 * scale, 8 * scale)
-        small = CAPTION[min(max(speech.size, 0), len(CAPTION) - 1)]
+        sizes = POINTS if card else CAPTION
         self.radius = round((20 if card else 17) * scale)
         room = screen[0] * 0.8 - 2 * self.pad[0], screen[1] * 0.9 - 2 * self.pad[1]
         strong = not speech.yours  # thin letters, no edge and no pen: Groundjump is not the one who speaks
-        step = min(max(speech.step or 0, 0), len(POINTS) - 1)
-        text = speech.title if len(speech.title) <= MAX_TEXT else speech.title[:MAX_TEXT] + "…"
+        step = min(max((speech.step or 0) if card else speech.size, 0), len(sizes) - 1)
+        cut = len(speech.title) > MAX_TEXT
+        text = speech.title[:MAX_TEXT] + "…" if cut else speech.title
         while True:
-            height = round((POINTS[step] if card else small) * 96 / 72 * scale)
+            height = round(sizes[step] * 96 / 72 * scale)
+            # what to do about it is under the words, and never makes way for them
+            self._detail, below = self._under(speech.detail, sizes[step], cut, room[0])
             # a comfortable line at this size, so that larger text also gets a wider card
             self._title = text_mask(text, height, strong, round(min(height * 19, room[0])))
             if self._title.height > room[1] * 0.5:  # a long answer: rather wide than tall
                 self._title = text_mask(text, height, strong, round(min(height * 34, room[0])))
-            if step == 0 or (self._title.width <= room[0] and self._title.height <= room[1]):
+            if self._title.width <= room[0] and self._title.height + below <= room[1]:
+                break
+            if step == 0:
+                cut = True
+                self._detail, below = self._under(speech.detail, sizes[step], cut, room[0])
                 break
             step -= 1
         self._line = round(height * 1.33)
-        detail = speech.detail
-        self._detail = text_mask(detail, round(13.5 * small / 11 * scale), False, round(380 * small / 11 * scale)) if detail else None
+        if self._title.height + below > room[1]:  # too long at any size: whole lines only, and MORE says that it goes on
+            lines = max(int((room[1] - below) // self._line), 1)
+            self._title = self._title.crop((0, 0, self._title.width, min(lines * self._line, self._title.height)))
         wide, high = self._title.size
         if self._detail:
-            wide, high = max(wide, self._detail.width), high + self._detail.height + round(2 * scale)
+            wide, high = max(wide, self._detail.width), high + below
         self.size = (
             min(wide + 2 * self.pad[0], screen[0] - 2 * scale),
             min(high + 2 * self.pad[1], screen[1] - 2 * scale),
         )
         self._rows = self._measure()
+
+    def _under(self, detail: str, points: int, cut: bool, room: float) -> tuple[Image | None, int]:
+        """The smaller words under the title, and the height they take."""
+        text = "\n".join(part for part in (MORE if cut else "", detail) if part)
+        if not text:
+            return None, 0
+        small = points * (0.6 if self.speech.step is not None else 1)  # under an answer, which is large already
+        mask = text_mask(text, round(13.5 * small / 11 * self.scale), False, round(min(380 * small / 11 * self.scale, room)))
+        return mask, mask.height + round(2 * self.scale)
 
     @property
     def writing_seconds(self) -> float:
