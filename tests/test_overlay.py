@@ -13,7 +13,7 @@ import pytest
 from groundjump.overlay import __main__ as overlay_process
 from groundjump.overlay import client as overlay_client
 from groundjump.overlay import native
-from groundjump.overlay.__main__ import Overlay, place
+from groundjump.overlay.__main__ import CommandBar, Overlay, place
 from groundjump.overlay.character import speech
 from groundjump.overlay.client import OverlayClient
 
@@ -115,6 +115,34 @@ def test_a_long_error_stays_until_it_can_be_read_but_not_over_the_next_order(ove
     assert "scroll down" in _reads(overlay)
     overlay.handle({"type": "say", "text": "Done."})
     assert 5 < overlay.message_until - time.monotonic() <= 6.1
+
+
+class _Entry:
+    text = ""
+
+    def get(self):
+        return self.text
+
+    def delete(self, first, last):
+        self.text = ""
+
+
+def test_the_command_box_keeps_a_half_typed_order_when_a_task_takes_the_front(overlay, monkeypatch):
+    sent = []
+    monkeypatch.setattr(overlay_process, "send", sent.append)
+    bar = CommandBar.__new__(CommandBar)
+    bar.overlay, bar.entry, bar.shown = overlay, _Entry(), True
+    bar.window = type("Window", (), {"withdraw": lambda self: bar.lost()})()  # closing it takes the focus away as well
+    overlay.keys = {"command_bar": "ctrl+alt+enter"}
+    bar.entry.text = "no, the other"
+    bar.lost()
+    assert not bar.shown and bar.entry.text == "no, the other" and "Press ctrl+alt+enter" in overlay.message
+    bar.shown, overlay.message = True, ""
+    bar.toggle()  # closed with the key: kept as well, and there is nothing to explain
+    assert bar.entry.text == "no, the other" and not overlay.message
+    bar.shown = True
+    bar._submit(None)
+    assert sent == [{"type": "text", "text": "no, the other"}] and not bar.entry.text and not overlay.message
 
 
 @windows_only

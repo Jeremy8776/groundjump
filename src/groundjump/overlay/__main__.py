@@ -221,7 +221,7 @@ class Overlay:
             if self.text and self.text == self.card.text:
                 self.text = ""  # the card says it already
             elif self.state in RESTING and self.text:
-                self._tell(self.text)
+                self.tell(self.text)
                 self.text = ""
         elif kind == "highlight":
             self.highlight = (event["rect"], event["text"], now + HIGHLIGHT_SECONDS)
@@ -248,10 +248,10 @@ class Overlay:
         elif kind in {"say", "heard", "hearing"}:
             if kind == "heard":
                 self.card.hide()  # the last answer has been read: this is about something new
-            self._tell(event["text"], yours=kind != "say")
+            self.tell(event["text"], yours=kind != "say")
         elif kind == "ignored":
             if self.state == "idle":
-                self._tell(event["text"], MESSAGE_SECONDS / 2)
+                self.tell(event["text"], MESSAGE_SECONDS / 2)
         elif kind == "clear":
             self.highlight = None
             if self.pointer:
@@ -263,7 +263,7 @@ class Overlay:
         elif kind == "command_bar":
             self.bar.toggle()
 
-    def _tell(self, text: str, seconds: float = 0.0, *, yours: bool = False) -> None:
+    def tell(self, text: str, seconds: float = 0.0, *, yours: bool = False) -> None:
         seconds = seconds or (MESSAGE_SECONDS if yours else max(MESSAGE_SECONDS, reading_seconds(text)))
         self.message, self.message_until, self.message_yours = text, time.monotonic() + seconds, yours
 
@@ -366,7 +366,10 @@ def rounded(canvas: tk.Canvas, x: float, y: float, w: float, h: float, r: float,
 
 
 class CommandBar:
-    """A one-line box for typing an order without a terminal."""
+    """A one-line box for typing an order without a terminal.
+
+    A running task can bring its window to the front at any moment, which closes the box. So what was typed is kept for
+    the next opening. Only Enter and Esc empty it."""
 
     def __init__(self, overlay: Overlay) -> None:
         self.overlay = overlay
@@ -380,8 +383,8 @@ class CommandBar:
         )
         self.entry.pack()
         self.entry.bind("<Return>", self._submit)
-        self.entry.bind("<Escape>", lambda _: self.hide())
-        self.window.bind("<FocusOut>", lambda _: self.hide())
+        self.entry.bind("<Escape>", lambda _: self.hide(empty=True))
+        self.window.bind("<FocusOut>", lambda _: self.lost())
         self.window.withdraw()
         self.shown = False
 
@@ -400,16 +403,27 @@ class CommandBar:
         self.window.lift()
         self.window.focus_force()
         self.entry.focus_set()
+        self.entry.icursor("end")  # go on where it was left
         self.shown = True
 
-    def hide(self) -> None:
-        self.entry.delete(0, "end")
+    def hide(self, *, empty: bool = False) -> None:
+        if empty:
+            self.entry.delete(0, "end")
+        self.shown = False  # first, see lost()
         self.window.withdraw()
-        self.shown = False
+
+    def lost(self) -> None:
+        """Another window came to the front."""
+        if not self.shown:
+            return  # it was closed on purpose, which takes the focus away too
+        self.hide()
+        if self.entry.get().strip():
+            key = self.overlay.keys.get("command_bar", "")
+            self.overlay.tell(f"I kept what you typed.{f' Press {key} to go on.' if key else ''}")
 
     def _submit(self, _: object) -> None:
         text = self.entry.get().strip()
-        self.hide()
+        self.hide(empty=True)
         if text:
             send({"type": "text", "text": text})
 
