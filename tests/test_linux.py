@@ -160,6 +160,21 @@ def test_real_keys_and_typing_and_stopping_them(platform, app):
     assert 0 < app.state()["subject"].count("x") < 5000
 
 
+@pytest.mark.skipif(not XVFB, reason="turns Caps Lock on")
+def test_caps_lock_does_not_turn_typed_letters_round(platform, app):
+    subject, x = named(platform, "Subject", "edit"), platform.x
+    platform.set_text(subject, "", GO)
+    platform.click(subject, "left", GO)
+    x.chord("capslock", 1, GO, lambda: None)
+    try:
+        assert x._caps_lock()
+        platform.type_text("Hello é, ÀB", GO)
+        app.wait_for(lambda s: s["subject"] == "Hello é, ÀB")
+        assert x._caps_lock()
+    finally:
+        x.chord("capslock", 1, GO, lambda: None)
+
+
 def test_typing_never_spills_into_another_window(platform, app, tmp_path):
     subject = named(platform, "Subject", "edit")
     platform.set_text(subject, "", GO)

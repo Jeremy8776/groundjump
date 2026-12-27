@@ -6,6 +6,8 @@ them, including when the scripted model presses the wrong cell on purpose.
 
 import asyncio
 
+import pytest
+
 from groundjump.demo import clicks
 from groundjump.demo.clicks_models import PolicyModel, TargetReader, known_order, read_screen
 from groundjump.demo.clicks_runs import KNOWN_NAMES, next_button, targets
@@ -120,9 +122,14 @@ def test_parts_that_need_a_model_say_so_without_one():
     assert "needs a model" in asyncio.run(targets(PretendBoard(), None, rounds=1))
 
 
-def test_the_simulated_run_prints_three_parts_on_any_os():
-    results = asyncio.run(clicks.simulated(runs=10))
-    known, aimed, plain = results
+@pytest.fixture(scope="module")
+def one_round():
+    """The simulated run with one round of each part. It takes a second, so the tests that only read it share it."""
+    return asyncio.run(clicks.simulated(runs=10))
+
+
+def test_the_simulated_run_prints_three_parts_on_any_os(one_round):
+    known, aimed, plain = one_round
     assert known.right == 9 and aimed.right == TARGET_COUNT and (plain.right, plain.wrong, plain.missed) == (20, 0, 0)
 
 
@@ -132,9 +139,8 @@ def test_the_snapshot_time_is_what_the_pretend_window_takes():
     assert slow.median_ms > fast.median_ms
 
 
-def test_the_click_games_play_as_many_rounds_as_asked() -> None:
+def test_the_click_games_play_as_many_rounds_as_asked(one_round) -> None:
     assert clicks.rounds_for(20) == 2 and clicks.rounds_for(5) == 1
     assert clicks.rounds_for(20, 10) == 10 and clicks.rounds_for(200, 1) == 1
-    few = asyncio.run(clicks.simulated(runs=10))[0]
-    many = asyncio.run(clicks.simulated(runs=10, rounds=3))[0]
-    assert not isinstance(few, str) and not isinstance(many, str) and many.right == 3 * few.right
+    few, many = one_round[0], asyncio.run(clicks.simulated(runs=10, rounds=2))[0]
+    assert not isinstance(few, str) and not isinstance(many, str) and many.right == 2 * few.right

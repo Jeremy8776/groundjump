@@ -63,12 +63,19 @@ def _wait(test: Callable[[], Any], seconds: float = 3) -> Any:
 
 def run() -> int:
     from ..core.cancel import CancelToken
+    from .base import KeyBindings, KeyHandlers
     from .macos import MacPlatform
 
     check, token = Check(), CancelToken()
     platform = MacPlatform()
     platform.use_terminal_as_host()
     platform.start()
+    missing = platform.missing_permissions()
+    check.report(not missing, "the permissions", "; ".join(missing))
+    keys = platform.hotkeys()
+    problems = check.step("listen for the stop key", lambda: keys.start(KeyBindings(), KeyHandlers(stop=lambda: None)))
+    check.report(problems == [], "the stop key is listened for")
+    keys.close()
     folder = tempfile.TemporaryDirectory(prefix="groundjump-mac-")
     state_file = Path(folder.name) / "state.json"
     child = subprocess.Popen([sys.executable, "-c", WINDOW, str(state_file), TITLE])

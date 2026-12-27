@@ -1,7 +1,9 @@
 """Keyboard and mouse input on macOS through Quartz events, and where the pointer is.
 
 Every event goes through `post`, which first checks that the app in front is still the one meant (the
-guard), so input never lands in a window that came forward meanwhile. Event places are points from the top
+guard), so input never lands in a window that came forward meanwhile. Every event also says which modifiers it has,
+because a new one takes on those the user is holding: with Ctrl still down from the yes key, a click would be a right
+click. Event places are points from the top
 left of the main screen, the same as AX positions (CGEventCreateMouseEvent, "global display coordinates").
 
 Key codes are positions on the keyboard (kVK_ANSI_* in Events.h), named after the US layout. On another
@@ -41,9 +43,10 @@ BURST = 12  # UTF-16 units per key event. The event system cuts a string at 20
 
 
 def split_keys(keys: str) -> tuple[list[str], str]:
-    """ "cmd+shift+z" -> (["cmd", "shift"], "z")."""
-    *mods, key = keys.casefold().replace(" ", "").split("+")
-    return mods, key
+    """ "cmd+shift+z" -> (["cmd", "shift"], "z"). A plus is Shift and the key with the equals sign, as on a US keyboard."""
+    text = keys.casefold().replace(" ", "")
+    *mods, key = ("plus" if text == "+" else text.replace("++", "+plus")).split("+")
+    return ([*mods, "shift"], "=") if key == "plus" else (mods, key)
 
 
 def bursts(line: str) -> list[str]:
@@ -84,6 +87,7 @@ class Input:
     def mouse(self, kind: int, x: int, y: int, button: int, guard: Callable[[], None], clicks: int = 1) -> None:
         event = self.q.CGEventCreateMouseEvent(None, kind, (float(x), float(y)), button)
         self.q.CGEventSetIntegerValueField(event, self.q.kCGMouseEventClickState, clicks)
+        self.q.CGEventSetFlags(event, 0)
         with self._lock:
             self._moves += 1  # before and after, so the new place is never seen with the old count
             try:
@@ -129,6 +133,7 @@ class Input:
         cancel.check()
         self.move(x, y, guard)
         event = q.CGEventCreateScrollWheelEvent(None, q.kCGScrollEventUnitLine, 2, down, across)
+        q.CGEventSetFlags(event, 0)
         self.post(event, guard)
 
     # -------------------------------------------------------- the keyboard
