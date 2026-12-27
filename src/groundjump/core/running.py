@@ -12,10 +12,9 @@ from __future__ import annotations
 import re
 
 from . import safety_words as words
-from .elements import Element, Rect, Snapshot, Window, clip
+from .elements import EDITABLE, Element, Rect, Snapshot, Window, clip
 from .safety_words import plain
 
-EDITABLE = frozenset({"edit", "document", "combobox", "spinner"})
 _UNCLEAR = frozenset({"pane", "window", "document", "custom", "group"})
 _ITEMS = frozenset({"listitem", "dataitem"})
 _ENDING = re.compile(r"\.(\w{1,12})$")
