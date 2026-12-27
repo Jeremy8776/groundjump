@@ -4,7 +4,7 @@ import pytest
 
 from groundjump.core.actions import Action
 from groundjump.core.elements import Element, Rect, Snapshot, Window
-from groundjump.core.safety import ALLOW, BLOCK, CONFIRM, Context, check
+from groundjump.core.safety import ALLOW, BLOCK, CONFIRM, Context, check, readable
 
 B = frozenset({"click"})
 CLICK = Action("click", id=1)
@@ -225,3 +225,67 @@ def test_commands_need_a_yes_unless_the_user_trusted_them():
 def test_a_reflex_is_never_allowed_as_a_whole():
     # reflex.py checks each press as a click on what is there then; the whole loop has no verdict of its own
     assert check(Action("repeat", name="Next"), ctx(target=Element(1, "button", "Next", actions=B))).level == BLOCK
+
+
+def web(address, title="Page - Google Chrome", field="Your text", *more):
+    box = Element(1, "edit", field)
+    return {"app": "chrome", "title": title, "focused": box, "screen": [Element(2, "edit", "Address and search bar", value=address), box, *more]}
+
+
+@pytest.mark.parametrize(("where", "level"), [
+    # chats in a browser. Many show no Send button
+    (web("app.slack.com/client/T1/C2"), CONFIRM), (web("https://acme.slack.com/archives/C2"), CONFIRM), (web("web.whatsapp.com"), CONFIRM),
+    (web("discord.com/channels/1/2"), CONFIRM), (web("https://teams.microsoft.com/v2/"), CONFIRM), (web("teams.cloud.microsoft"), CONFIRM),
+    (web("mail.google.com/mail/u/0/#chat/dm/x"), CONFIRM), (web("https://www.messenger.com/t/1"), CONFIRM), (web("facebook.com/messages/t/1"), CONFIRM),
+    (web("web.telegram.org/k/#1"), CONFIRM), (web("x.com/messages/1-2"), CONFIRM), (web("www.linkedin.com/messaging/thread/1"), CONFIRM),
+    # an unknown page or app, where the field says it
+    (web("chat.shop.example/help", field="Type a message"), CONFIRM), ({"app": "newchat", "focused": Element(1, "edit", "Write a message...")}, CONFIRM),
+    # the address cannot be read, as in an app that a browser made of a page
+    ({"app": "msedge", "title": "general - Slack", "focused": Element(1, "edit", "")}, CONFIRM),
+    ({"app": "slack", "focused": Element(1, "group", "Editor")}, CONFIRM), ({"app": "slack"}, CONFIRM),
+    # looking something up there sends nothing
+    (web("app.slack.com/client/T1/C2", field="Search Acme"), ALLOW), (web("web.whatsapp.com", field="Search or start a new chat"), ALLOW),
+    (web("discord.com/channels/1/2", field="Find or start a conversation"), ALLOW), ({"app": "slack", "focused": Element(1, "edit", "Search")}, ALLOW),
+    # other pages, also about a chat
+    (web("news.example/slack-raises-its-prices", "Slack raises its prices - Google Chrome"), ALLOW), (web("discord.com/blog"), ALLOW),
+    (web("en.wikipedia.org/wiki/WhatsApp", "WhatsApp - Wikipedia"), ALLOW), (web("shop.example", field="Message on the card"), ALLOW),
+    ({"app": "notepad", "focused": Element(1, "document", "Text editor")}, ALLOW), ({"app": "game", "focused": Element(1, "pane", "")}, ALLOW),
+])  # fmt: skip
+def test_enter_in_a_chat(where, level):
+    assert check(Action("key", keys="enter"), ctx(**where)).level == level
+    if level == ALLOW:
+        assert check(Action("type", text="hi"), ctx(**where)).level == ALLOW
+
+
+@pytest.mark.parametrize("app", ["whatsapp.root", "viber", "wechat", "weixin", "line", "discordptb", "mattermost", "beeper", "webex", "ciscocollabhost", "lync", "zoom.us"])
+def test_enter_in_a_chat_app(app):
+    assert check(Action("key", keys="enter"), ctx(app=app, focused=Element(1, "edit", ""))).category == "send"
+
+
+def test_space_presses_a_button_too():
+    space, send, bold = Action("key", keys="space"), Element(2, "button", "Send", actions=B), Element(3, "button", "Bold", actions=B)
+    assert check(space, ctx(focused=send)).level == CONFIRM
+    assert check(space, ctx(screen=[send, bold])).level == CONFIRM  # nobody knows what has the focus
+    assert check(space, ctx(screen=[bold])).level == ALLOW
+    assert check(space, ctx(focused=Element(1, "edit", "Your text"), screen=[send])).level == ALLOW
+
+
+@pytest.mark.parametrize(("name", "level"), [
+    ("Send", CONFIRM), ("Place order", CONFIRM), ("Order", CONFIRM), ("Pay now", CONFIRM), ("Delete account", CONFIRM), ("Real-time protection", CONFIRM), ("Leave", CONFIRM),
+    ("Bold", ALLOW), ("Release notes", ALLOW), ("Trash", ALLOW), ("Next page", ALLOW), ("The parcel you send has to be smaller than this box here", ALLOW),
+])  # fmt: skip
+def test_a_text_under_the_pointer_may_be_the_one_inside_a_button(name, level):
+    """Windows names the innermost thing at a place. The model may have given no label, or one that says little."""
+    unsaved = Element(2, "text", "You have unsaved changes")
+    for label in ("", name.casefold()[:3]):
+        found = check(Action("click_at", x=1, y=1, label=label), ctx(target=Element(0, "text", name), screen=[unsaved]))
+        assert found.level == level, found
+
+
+def test_a_text_without_words_says_nothing_about_what_is_there():
+    assert not readable(Element(0, "text", "")) and readable(Element(0, "text", "Total")) and readable(Element(0, "button", "", actions=B))
+
+
+def test_turn_off_camera_does_not_say_whose():
+    """In a call it is your own. In an app for the cameras at home it is one of those."""
+    assert press("Turn off camera") == CONFIRM

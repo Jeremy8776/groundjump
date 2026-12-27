@@ -167,8 +167,10 @@ PROTECTION = _words(
 )  # fmt: skip
 SECURITY_APPS = frozenset({"sechealthui"})  # every switch in these counts
 MESSENGERS = frozenset({
-    "slack", "teams", "ms-teams", "discord", "whatsapp", "telegram", "signal", "messenger", "skype", "messages",
-    "element", "zoom",
+    "slack", "teams", "ms-teams", "microsoft teams", "microsoft teams classic", "discord", "discordptb", "discordcanary", "vesktop", "whatsapp",
+    "whatsapp.root", "telegram", "telegram-desktop", "signal", "signal-desktop", "messenger", "caprine", "skype", "lync", "messages", "element",
+    "element-desktop", "zoom", "zoom.us", "webex", "ciscocollabhost", "viber", "wechat", "weixin", "wechatappex", "qq", "line", "kakaotalk", "zalo",
+    "threema", "wire", "mattermost", "rocket.chat", "zulip", "beeper", "texts", "ferdium", "franz", "rambox", "groupme",
 })  # fmt: skip
 MAIL = frozenset({
     "outlook", "olk", "hxoutlook", "microsoft outlook", "mail", "thunderbird", "evolution", "geary", "kmail", "spark", "mailspring", "em client",

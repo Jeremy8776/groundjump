@@ -9,10 +9,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 
-from . import editing, keynames, modes, own, running, web
+from . import chats, dialog, editing, keynames, modes, own, running, web
 from . import safety_words as words
 from .actions import Action
 from .elements import EDITABLE, Element, Rect, Snapshot, Window, clip
+from .evidence import timeless
 from .risk import risky
 from .safety_words import plain
 
@@ -21,8 +22,8 @@ ALLOW, CONFIRM, BLOCK = "allow", "confirm", "block"
 _NEEDS_NAME = frozenset({"button", "link", "image", "custom", "menuitem", "splitbutton"})
 _LISTS = frozenset({"combobox", "list"})
 _VAGUE = frozenset({"pane", "window", "document", "custom", "group", "image"})
-_DIALOG_SIZE = 40
-_SENTENCE = 200  # characters. A longer text is an article, not a question
+_AROUND = frozenset({"pane", "window", "group"})  # has the focus when the system cannot tell which part of it does
+_ENTRIES = frozenset({"listitem", "dataitem", "treeitem", "menuitem"})
 _CONTROLS = frozenset({"button", "splitbutton", "menuitem", "tab", "link", "checkbox"})
 _OPEN = frozenset({"open", "öffnen", "ouvrir", "abrir"})
 _OPENING = ({"cmd", "o"}, {"cmd", "down"}, {"ctrl", "o"})  # in a file manager
@@ -45,6 +46,12 @@ class Verdict:
     lasting: bool = False  # the grant holds until Groundjump ends, not only for this order
     sure: bool = False  # the document is known by its program or address, not only by the title that a page gave itself
     standing: str = ""  # what "don't ask me again" covers until Groundjump ends. "": nothing, so it asks next time too
+    about: str = ""  # what a small window says that the question is about, all of it. Never shown
+
+    def same_question(self, other: Verdict) -> bool:
+        """Whether a yes to this one is a yes to the other. A clock may go on."""
+        mine, others = ((v.level, v.category, v.grant, timeless(v.reason), timeless(v.about)) for v in (self, other))
+        return mine == others
 
 
 @dataclass(frozen=True)
@@ -69,7 +76,25 @@ def check(action: Action, ctx: Context) -> Verdict:
             return Verdict(CONFIRM, "settings", f"run the command {clip(action.tool, 60)}, which may change my own settings,")
         reason = "do a step where my own settings may be kept, which only you should change"
         return Verdict(CONFIRM, "settings", reason, grant=f"settings:{ctx.window.id if ctx.window else 0}")
+    if verdict.level == CONFIRM and action.do in {"click", "click_at", "key"} and dialog.risk(ctx.snapshot):
+        return replace(verdict, about="\n".join(dialog.texts(ctx.snapshot)))
     return verdict
+
+
+def looks_around(action: Action, window: Window | None, target: Element | None, focused: Element | None) -> bool:
+    """Whether the answer of `check` may depend on what else is in the window. Then it needs a new look at it once something
+    has been done there. Every doubt is a yes. It is there for speed: typing into a field or pressing "7" need no look."""
+    if action.do in {"read", "scroll"}:
+        return False
+    if action.do == "key":
+        return keynames.plain(action.keys) not in SOUND | _NAVIGATION
+    if action.do in {"set", "type"}:
+        field = target if action.do == "set" else focused
+        return field is None or field.role not in EDITABLE or (action.do == "type" and "\n" in action.text)
+    if action.do == "click" and target and target.title.strip() and target.role not in _ENTRIES:
+        said = plain(target.title) in words.GENERIC_YES | words.LOSES or risky(target.title, target.role)
+        return bool(said) or window is None or window.app.casefold() in words.FILE_MANAGERS
+    return True
 
 
 def _moves(action: Action) -> bool:
@@ -112,7 +137,7 @@ def _ease(verdict: Verdict, ctx: Context, app: str) -> Verdict:
     """Fewer questions about a step that only edits, or that cannot be read, as far as the mode allows."""
     document = editing.document(app, ctx.window, ctx.snapshot)
     kind = (verdict.grant or verdict.category).partition(":")[0]  # "sight", "paint", "unnamed", "delete", ...
-    unreadable = kind in {"sight", "unnamed", "paint"} and not _dialog_risk(ctx.snapshot)
+    unreadable = kind in {"sight", "unnamed", "paint"} and not dialog.risk(ctx.snapshot)
     place = document or (modes.place(app, ctx.window, ctx.snapshot) if unreadable else "")
     sure = document and (app not in words.BROWSERS or editing.address(ctx.snapshot) is not None)  # a page picks its own title
     if ctx.mode == modes.AUTO and (sure or (place and not document and kind != "paint")):
@@ -173,11 +198,11 @@ def _click(target: Element | None, ctx: Context, app: str, how: str = "left") ->
         return Verdict(CONFIRM, "unnamed", f"press an {target.describe()} that does not say what it does", edit=True)
     if category := risky(target.title, target.role):
         return Verdict(CONFIRM, category, f"press {target.describe()}", edit=bool(words.PAGE_EDIT.fullmatch(plain(target.title))))
-    if target.role in _NEEDS_NAME and _loses(target.title, ctx.snapshot):
+    if target.role in _NEEDS_NAME and dialog.loses(target.title, ctx.snapshot):
         return Verdict(CONFIRM, "unsaved", f"press {target.describe()}, which may lose what is not saved")
     if _closes_window(target, ctx.window):
         return Verdict(CONFIRM, "close", f'close "{clip(ctx.window.title if ctx.window else "", 60)}"')
-    if plain(target.title) in words.GENERIC_YES and (found := _dialog_risk(ctx.snapshot)):
+    if plain(target.title) in words.GENERIC_YES and (found := dialog.risk(ctx.snapshot)):
         return Verdict(CONFIRM, found[0], f'press {target.describe()} in a window that says "{clip(found[1], 80)}"')
     return Verdict()
 
@@ -193,15 +218,6 @@ def _pastes(target: Element | None, name: str, app: str, how: str) -> str:
 
 def _paste(place: str) -> Verdict:
     return Verdict(CONFIRM, "terminal", f"paste what was copied into {place}, which may run it")
-
-
-def _loses(name: str, snapshot: Snapshot) -> bool:
-    """A bare "No" or "Leave" in a window that says that something is not saved."""
-    return plain(name) in words.LOSES and _unsaved(snapshot)
-
-
-def _unsaved(snapshot: Snapshot) -> bool:
-    return any(len(text) <= _SENTENCE and words.LOSES_WORK.search(plain(text)) for text in _texts(snapshot))
 
 
 def _file(target: Element, ctx: Context, app: str, opens: bool) -> str:
@@ -230,14 +246,16 @@ def _closes_window(target: Element, window: Window | None) -> bool:
 
 def readable(target: Element | None) -> bool:
     """Whether the operating system says what is under the pointer."""
-    return target is not None and (target.role not in _VAGUE or target.clickable)
+    return target is not None and (target.clickable or (target.role not in _VAGUE and bool(target.title or target.role != "text")))
 
 
 def _point(action: Action, ctx: Context, app: str) -> Verdict:
     """Clicks placed by sight. The label is the model's claim, so it may only add caution."""
     if category := risky(action.label, "button"):
         return Verdict(CONFIRM, category, f'press what looks like "{clip(action.label, 60)}"')
-    if _loses(action.label, ctx.snapshot):
+    if action.do == "click_at" and (asks := _inside(ctx.target, ctx)):
+        return asks
+    if dialog.loses(action.label, ctx.snapshot):
         return Verdict(CONFIRM, "unsaved", f'press what looks like "{clip(action.label, 60)}", which may lose what is not saved')
     if action.do == "click_at" and (place := _pastes(ctx.target, action.label, app, action.how)):
         return _paste(place)  # by itself, because a yes to clicks by sight covers the whole window
@@ -259,6 +277,20 @@ def _point(action: Action, ctx: Context, app: str) -> Verdict:
             edit=True,
         )
     return _click(target, ctx, app, action.how)
+
+
+def _inside(target: Element | None, ctx: Context) -> Verdict | None:
+    """The question about a text under the pointer. It may be the one inside a button: Windows names the innermost thing there."""
+    if target is None or target.role != "text" or target.clickable:
+        return None
+    name, says = plain(target.title), clip(target.title, 60)
+    if category := words.WHOLE.get(name) or risky(target.title, "link"):
+        return Verdict(CONFIRM, category, f'press "{says}"')
+    if dialog.loses(name, ctx.snapshot):
+        return Verdict(CONFIRM, "unsaved", f'press "{says}", which may lose what is not saved')
+    if words.PROTECTION.search(name):
+        return Verdict(CONFIRM, "security", f'press "{says}", which may be a security setting')
+    return None
 
 
 def is_canvas(element: Element, area: Rect | None) -> bool:
@@ -330,7 +362,7 @@ def _write(text: str, field: Element | None, ctx: Context, app: str, *, pressed_
         if effect := running.catastrophic(text):
             return Verdict(BLOCK, "catastrophic", f"that command would {effect}")
         return Verdict(CONFIRM, "terminal", f'type "{clip(text.strip(), 200)}" into {place or _UNSURE}')
-    if _answers_unsaved(field, ctx):
+    if dialog.answers_unsaved(field, ctx.snapshot):
         return Verdict(CONFIRM, "unsaved", f'type "{clip(text.strip(), 60)}" in a window that asks about unsaved work')
     if field and words.PERSONAL_FIELD.search(plain(field.title)):
         return Verdict(CONFIRM, "personal", f"fill in {field.describe()}")
@@ -385,8 +417,8 @@ def _key(keys: str, ctx: Context, app: str) -> Verdict:
         if not single:
             return Verdict(CONFIRM, "send", f"press {keys}, which often sends")
         return _enter(focused, ctx, app)
-    if "space" in parts and focused and focused.role not in EDITABLE:
-        return _click(focused, ctx, app)
+    if "space" in parts and (focused is None or focused.role not in EDITABLE):
+        return _click(focused, ctx, app) if focused else _any_button(ctx, "Space")
     deletes = parts & {"delete", "backspace"} or (parts == {"ctrl", "d"} and app == "explorer")
     if deletes and not (focused and focused.role in EDITABLE):
         what = f" with {focused.describe()} selected" if focused else ""
@@ -394,7 +426,7 @@ def _key(keys: str, ctx: Context, app: str) -> Verdict:
     if len(parts) == 2 and "alt" in parts and "s" in parts:
         return Verdict(CONFIRM, "send", f"press {keys}, which often sends")
     letter = parts - {"alt"}
-    if len(letter) == 1 and len(*letter) == 1 and _answers_unsaved(None if "alt" in parts else focused, ctx):
+    if len(letter) == 1 and len(*letter) == 1 and dialog.answers_unsaved(None if "alt" in parts else focused, ctx.snapshot):
         return Verdict(CONFIRM, "unsaved", f"press {keys} in a window that asks about unsaved work")
     if focused and focused.password and not (single and parts <= _NAVIGATION):
         return Verdict(BLOCK, "password", "I do not type into password fields")
@@ -408,25 +440,32 @@ def _enter(focused: Element | None, ctx: Context, app: str) -> Verdict:
     if focused is None and (file := running.opens(None, ctx.snapshot, app, ctx.said)):
         return Verdict(CONFIRM, "program", f"open {file}")
     if focused and focused.role not in EDITABLE:
-        return _click(focused, ctx, app, "double")
+        pressed = _click(focused, ctx, app, "double")
+        if pressed.level != ALLOW or focused.role not in _AROUND or not chats.sends(None, app, ctx.window, ctx.snapshot):
+            return pressed
     if focused and _address_bar(focused, app) and (url := web.typed(focused.value)):  # it may be typed in pieces
         return _visit(url, ctx)
     if focused and words.SEARCH_FIELD.search(plain(focused.title)):
         return Verdict()
-    if app in words.MESSENGERS:
-        return Verdict(CONFIRM, "send", "press Enter, which sends a message in this app")
+    if chats.sends(focused, app, ctx.window, ctx.snapshot):
+        return Verdict(CONFIRM, "send", f"press Enter, which {'sends' if app in words.MESSENGERS else 'may send'} a message here")
+    return _any_button(ctx, "Enter")
+
+
+def _any_button(ctx: Context, key: str) -> Verdict:
+    """For a key that presses something, when nobody can tell what: the riskiest button that it could be."""
     found = [
         (category, element) for element in ctx.snapshot.elements
         if element.enabled and element.role in {"button", "splitbutton"} and (category := risky(element.title, "button")) not in {"", "close"}
     ]  # fmt: skip
     if not found:
-        small = len(ctx.snapshot.elements) <= _DIALOG_SIZE
-        lost = next((e for e in ctx.snapshot.elements if small and e.enabled and e.role == "button" and _loses(e.title, ctx.snapshot)), None)
-        return Verdict(CONFIRM, "unsaved", f"press Enter, which may press {lost.describe()}") if lost else Verdict()
+        small = len(ctx.snapshot.elements) <= dialog.SIZE
+        lost = next((e for e in ctx.snapshot.elements if small and e.enabled and e.role == "button" and dialog.loses(e.title, ctx.snapshot)), None)
+        return Verdict(CONFIRM, "unsaved", f"press {key}, which may press {lost.describe()}") if lost else Verdict()
     # A toolbar always shows Share and Delete, and Enter does not press them. A dialog with Send is another matter.
     edit = all(category == "delete" or words.TOOLBAR.match(plain(element.title)) for category, element in found)
     category, element = next((pair for pair in found if pair[0] != "delete" and not words.TOOLBAR.match(plain(pair[1].title))), found[0])
-    return Verdict(CONFIRM, category, f"press Enter, which may press {element.describe()}", edit=edit)
+    return Verdict(CONFIRM, category, f"press {key}, which may press {element.describe()}", edit=edit)
 
 
 # ------------------------------------------------------------------ helpers
@@ -438,26 +477,3 @@ def _secret(field: Element | None, verb: str) -> Verdict | None:
     if field.secret:
         return Verdict(BLOCK, "password", f"I do not {verb} password fields")
     return None
-
-
-def _dialog_risk(snapshot: Snapshot) -> tuple[str, str] | None:
-    if len(snapshot.elements) > _DIALOG_SIZE:
-        return None
-    for text in _texts(snapshot):
-        if category := risky(text, "button"):
-            return category, text
-    return None
-
-
-def _texts(snapshot: Snapshot) -> list[str]:
-    """What the window says, without its buttons."""
-    title = [snapshot.window.title] if snapshot.window else []
-    return title + [e.name for e in snapshot.elements if e.role in {"text", "pane", "group", "window", "document"}]
-
-
-def _answers_unsaved(field: Element | None, ctx: Context) -> bool:
-    """Whether a letter could press "No" or "Don't save": a small window asks about unsaved work, and no field takes the letter."""
-    if (field and field.role in EDITABLE) or len(ctx.snapshot.elements) > _DIALOG_SIZE or not _unsaved(ctx.snapshot):
-        return False
-    names = [plain(e.title) for e in ctx.snapshot.elements if e.role == "button"]
-    return any(name in words.LOSES or words.UNSAVED.search(name) for name in names)
