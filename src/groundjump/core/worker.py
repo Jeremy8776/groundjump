@@ -1,4 +1,8 @@
-"""Runs blocking platform calls on one dedicated thread, off the event loop."""
+"""Runs blocking platform calls on one dedicated thread, off the event loop.
+
+Invariant: a stop always gets through. So here, and wherever else a task waits, it is `asyncio.timeout` and never
+`asyncio.wait_for`: in Python 3.11 that one drops a cancel that comes just as the call ends, and the task goes on.
+"""
 
 from __future__ import annotations
 
@@ -27,7 +31,8 @@ class Worker:
             raise PlatformError("the app on screen is still not responding")
         future = self._pool.submit(call, *args)
         try:
-            return await asyncio.wait_for(asyncio.wrap_future(future), timeout or self.timeout)
+            async with asyncio.timeout(timeout or self.timeout):
+                return await asyncio.wrap_future(future)
         except TimeoutError as exc:
             self._stuck = future
             raise PlatformError("the app on screen is not responding") from exc

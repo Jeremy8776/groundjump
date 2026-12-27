@@ -100,6 +100,8 @@ class Executor(OnScreen, Switching, Targets):
                 return await self._passive(task, action, snap)
             outcome = await self._active(task, action, snap)
         except Cancelled:
+            if task.stop_token.cancelled:  # a stop, not a new order. The step may hear of it before the task is cancelled
+                raise asyncio.CancelledError from None
             task.note(f"{action.short()} -> interrupted by the user, possibly half done")
             return Outcome.LOOK
         except (PlatformError, CommandError) as exc:
@@ -140,7 +142,8 @@ class Executor(OnScreen, Switching, Targets):
                 return await watching.wait(self, task, action, snap)
             task.want_picture = task.want_picture or bool(task.picture)  # who waits on a picture wants to see what came of it
             with task.trace.span("wait"), suppress(TimeoutError):  # something new from the user ends it
-                await asyncio.wait_for(task.redirected.wait(), action.ms / 1000)
+                async with asyncio.timeout(action.ms / 1000):
+                    await task.redirected.wait()
             return Outcome.LOOK
         elif action.do == "label":
             self._label(task, action, snap)

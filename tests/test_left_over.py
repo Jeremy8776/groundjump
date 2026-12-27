@@ -130,6 +130,22 @@ async def test_continue_presses_only_the_times_that_are_left():
         assert 4 <= len(rig.done) <= 5 and not rig.model.requests
 
 
+@pytest.mark.parametrize(("order", "presses"), [
+    ("press plus four times", ["click Plus"] * 4),
+    ("press plus, 1 and 2", ["click Plus", "click 1", "click 2"]),
+])  # fmt: skip
+async def test_a_step_may_hear_of_the_stop_before_the_task_does(order, presses):
+    """`stop` sets the flag that steps look at first, and cancels the task a moment later."""
+    async with rig_for(True) as rig:
+        rig.platform.on_click["Plus"] = lambda: rig.engine.task.stop_token.cancel()
+        rig.engine.submit(order)
+        assert (await rig.finish())["state"] == "stopped"
+        assert rig.done == ["click Plus"] and not rig.model.requests
+        rig.platform.on_click.clear()
+        await rig.order("continue")
+        assert rig.done == presses and not rig.model.requests
+
+
 # ------------------------------------------------------------------ put off
 
 

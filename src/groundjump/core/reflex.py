@@ -64,6 +64,8 @@ async def repeat(ex: Executor, task: Task, action: Action, snap: Snapshot) -> Ou
     try:
         outcome = await loop.run()
     except Cancelled:
+        if task.stop_token.cancelled:
+            raise  # what is left stays as it is, for "continue"
         loop.why, outcome = "interrupted by the user", Outcome.LOOK
     except PlatformError as exc:
         loop.why, loop.failed, outcome = f"failed: {exc}", True, Outcome.LOOK

@@ -165,7 +165,8 @@ class Talking:
             self.live.follow(REST_SECONDS)
             self.events.status("listening")
             with contextlib.suppress(TimeoutError):
-                await asyncio.wait_for(task.redirected.wait(), REST_SECONDS)
+                async with asyncio.timeout(REST_SECONDS):
+                    await task.redirected.wait()
             self.live.leave()
             if self.live.snap.signature() != snap.signature():  # the look may be from the middle of a change
                 snap = (await self.settler.after(task, Stale(self.live.snap, 0.0), speculate=False)).snap

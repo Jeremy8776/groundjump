@@ -215,7 +215,8 @@ class _Watch:
 
 async def _pause(task: Task, seconds: float) -> None:
     with suppress(TimeoutError):  # something new from the user ends it
-        await asyncio.wait_for(task.redirected.wait(), seconds)
+        async with asyncio.timeout(seconds):
+            await task.redirected.wait()
 
 
 def _see(platform: Platform, window: Window, at_once: bool, since: float) -> tuple[bool, bool, Snapshot | None]:
