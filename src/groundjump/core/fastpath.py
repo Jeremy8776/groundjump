@@ -101,6 +101,12 @@ _RESUME = re.compile(
 )
 
 
+_RETRY = re.compile(r"(?:try (?:(?:that|it|this) )?(?:again|once more)|retry|(?:have|give it) another (?:go|try|shot)|another (?:go|try))")
+_THAT = r"(?:that|it|this|the same(?: thing)?)"
+_AGAIN = re.compile(rf"(?:again|once more|one more time|same again|repeat(?: {_THAT})?|(?:do|repeat) {_THAT} (?:again|once more|one more time)|do the same(?: thing)?)")
+_AGAIN_TOO = re.compile(r"\s+(?:again|once more|one more time)$")  # "scroll down again"
+
+
 def clean(text: str) -> str:
     return _TRAIL.sub("", _begun(text).rstrip(".!? ")).strip()
 
@@ -115,8 +121,21 @@ def is_stop(text: str) -> bool:
 
 
 def is_resume(text: str) -> bool:
-    """Go on with the order that was stopped. Nothing else may be in it: "continue shopping" is a button."""
-    return bool(_RESUME.fullmatch(normalise_words(clean(text))))
+    """Go on with the order that was stopped or failed. Nothing else may be in it: "continue shopping" is a button."""
+    return bool(_RESUME.fullmatch(normalise_words(clean(text)))) or is_retry(text)
+
+
+def is_retry(text: str) -> bool:
+    return bool(_RETRY.fullmatch(normalise_words(clean(text))))
+
+
+def is_again(text: str) -> bool:
+    """The last order once more."""
+    return bool(_AGAIN.fullmatch(normalise_words(clean(text))))
+
+
+def is_dictation(step: str) -> bool:
+    return bool(_TYPE.match(_begun(step)))
 
 
 def is_yes(text: str) -> bool:
@@ -169,7 +188,11 @@ def plan(
 
 def _repeated(text: str, snapshot: Snapshot, shortcuts: dict[str, str], has_app: Callable[[str], bool]) -> list[Action] | None:
     """ "scroll down twice", "press enter three times": an order for one key or for scrolling, with a count behind it."""
-    match = _TIMES.match(normalise_words(clean(text)))
+    said = normalise_words(clean(text))
+    if (once := _AGAIN_TOO.sub("", said)) != said:
+        actions = _once(once, snapshot, shortcuts, has_app)
+        return actions if actions and actions[0].do not in {"type", "set"} else None  # there it may be text
+    match = _TIMES.match(said)
     times = 2 if match and match["w"] else _count(match["n"]) if match else 0
     actions = _once(match["what"], snapshot, shortcuts, has_app) if match and times else None
     if not actions or len(actions) != 1:
@@ -307,7 +330,7 @@ def _until(what: str, until: str, snapshot: Snapshot) -> list[Action] | None:
 
 
 def _focus(what: str, snapshot: Snapshot) -> list[Action] | None:
-    if window := find_window(what, snapshot.windows):
+    if window := find_window(what, snapshot.windows, front=snapshot.window):
         return [Action("focus_window", title=window.title)]
     element, _ = find(what, snapshot.elements)
     return [Action("click", id=element.id)] if element else None

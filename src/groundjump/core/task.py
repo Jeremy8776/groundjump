@@ -34,6 +34,10 @@ class Task:
     trace: Trace
     goals: list[str] = field(default_factory=list)  # orders that need the model, oldest first
     said: list[str] = field(default_factory=list)  # every word from the user: orders, also simple ones, and answers
+    orders: list[str] = field(default_factory=list)  # only the orders, in the words that ran
+    left: list[str] = field(default_factory=list)  # steps of a simple order that are not done yet, with the one that is running
+    due: deque[tuple[str, list[str]]] = field(default_factory=deque)  # interrupted simple orders, and their steps to run after the inbox
+    ended: str = ""  # how it failed, once it has. "" when it was stopped
     history: list[str] = field(default_factory=list)
     inbox: deque[str] = field(default_factory=deque)  # new orders not looked at yet
     grants: set[str] = field(default_factory=set)
@@ -71,6 +75,8 @@ class Task:
 
     shown: Snapshot | None = None  # what the model was shown last, when the screen may have changed without it
     interrupted: int = 0  # how often a change on screen ended the model's turn
+    acted_on: Snapshot | None = None  # the look at the screen that the last action went by
+    opened: tuple[str, str] | None = None  # the app or page opened last, while nothing else was done since
     did: bool = False  # something was done on the computer
     plan: Plan | None = None  # the parts of what is being made, see making.py
     objected: str = ""  # the last objection to "done", so that it comes only once
@@ -94,6 +100,8 @@ class Task:
 
     def ready_for_orders(self) -> None:
         self.just_approved = None
+        if not self.begun:  # else it is the sentence whose first step has just opened it
+            self.opened = None
         self.redirected.clear()
         self.action_token = CancelToken(self.stop_token)
 

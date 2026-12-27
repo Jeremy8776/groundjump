@@ -29,12 +29,14 @@ from .eyes import Eyes
 from .joined import halves
 from .latency import Trace, TraceLog, whereabouts
 from .live import Live
+from .resuming import Resuming
 from .settle import Look, Settler
 from .shown import Shown
 from .surface import surface
+from .switch import OPENS
 from .talking import Talking
 from .task import Outcome, Task
-from .thinking import Thinking, as_listed
+from .thinking import Thinking
 from .worker import Worker
 
 log = logging.getLogger("groundjump")
@@ -64,7 +66,7 @@ class _Waiting:
     about: str = ""  # the category of what needs a yes, see answers.answer
 
 
-class Engine(Talking, Thinking):
+class Engine(Talking, Thinking, Resuming):
     def __init__(
         self,
         platform: Platform,
@@ -101,7 +103,9 @@ class Engine(Talking, Thinking):
         self._runner: asyncio.Task[None] | None = None
         self._waiting: _Waiting | None = None
         self._earlier: deque[str] = deque(maxlen=3)
-        self._unfinished: tuple[Task, str] | None = None  # the last order that did not get done, and its line in `_earlier`
+        self._unfinished: tuple[Task, str] | None = None
+        self._last: Task | None = None
+        self._late: deque[tuple[str, Trace | None]] = deque()  # said while a stopped task was still ending
         self._loop: asyncio.AbstractEventLoop | None = None
         self._answered_at = float("-inf")  # when the model last finished a reply
 
@@ -176,6 +180,9 @@ class Engine(Talking, Thinking):
             return
         if self.waiting_for != "question" and self.shown.order(text):
             return  # "bigger", "hide that": a running task goes on, and a pending yes or no stays open
+        if self.task and self.task.stop_token.cancelled:
+            self._late.append((text, trace))
+            return
         if self._waiting and self._answer(text):
             return
         if self.task and not self._waiting and answer(text, self.called, "") == ALWAYS and self.executor.no_more(self.task):
@@ -186,21 +193,9 @@ class Engine(Talking, Thinking):
             self._release(None)
             return
         self.task = Task(trace or Trace())
-        if not (self._unfinished and fastpath.is_resume(text) and self._resume(self.task, *self._unfinished)):
+        if not self._take_up(self.task, text):
             self.task.inbox.append(text)
         self._runner = asyncio.get_running_loop().create_task(self._run(self.task))
-
-    def _resume(self, task: Task, old: Task, line: str) -> bool:
-        """"Continue": the same orders again, and the model is told what ran before. Permissions are asked for anew."""
-        self._unfinished = None
-        if line in self._earlier:
-            self._earlier.remove(line)  # which lists what must not be done again
-        task.goals, task.surface, task.approved = list(old.goals), old.surface, set(old.approved)
-        task.said = list(old.said)
-        making.resumed(task, old)
-        task.history = [*old.history, "- then it was stopped, perhaps in the middle of a step. Now the user says: continue. "
-                        "Look at the screen, skip what is already done and go on from there"]  # fmt: skip
-        return True
 
     def decide(self, yes: bool) -> None:
         """A yes or no from the approve and deny keys."""
@@ -209,6 +204,7 @@ class Engine(Talking, Thinking):
 
     def stop(self, why: str = "") -> None:
         """Stop everything now. Safe from any thread, and safe to call twice."""
+        self._late.clear()
         task, runner, loop = self.task, self._runner, self._loop
         if task is None or runner is None or loop is None:
             return
@@ -263,19 +259,22 @@ class Engine(Talking, Thinking):
             task.trace.error = whereabouts(exc)
             state, text = "error", f"Something went wrong: {exc}"
         finally:
+            task.stop_token.cancel()  # each task has its own. A late step in an app that hung must not happen after the end
             task.trace.mark("finished")
             task.trace.end = state
             self.last_trace = task.trace
             self.trace_log.write(task.trace)
-            if task.goals:
-                self._earlier.append(f"{as_listed(task.goals[-1])} ({state}: {clip(text, 300)})")
-                self._unfinished = (task, self._earlier[-1]) if state != "done" else None
+            self._remember(task, state, text)
             self._hushed = task.talking and state == "stopped"
             self.task = None
             self.live.leave()
             self.events.emit("clear")
             self.events.emit("finished", ok=state == "done", state=state, text=text, timing=task.trace.line())
             self.events.status("idle" if state == "done" else state, text)
+            waiting = list(self._late)
+            self._late.clear()
+            for order, trace in waiting:
+                self.submit(order, trace=trace)
 
     async def _work(self, task: Task) -> str:
         snap, early = await self._first_look(task)
@@ -283,18 +282,23 @@ class Engine(Talking, Thinking):
             snap, early = await self._ahead(task, snap), False
         look = Look(snap)
         while True:
-            if task.inbox:  # a simple order is never matched on a screen that has not held still
+            if task.inbox or task.due:  # a simple order is never matched on a screen that has not held still
                 snap = await self.settler.steady(task, look)
-            while task.inbox:
+            while task.inbox or task.due:
                 task.ready_for_orders()
-                text = task.inbox.popleft()
+                text, steps = (task.inbox.popleft(), None) if task.inbox else task.due.popleft()
+                if steps is None:
+                    task.orders.append(text)
+                    task.said.append(text)
+                if snap is task.acted_on:  # an order before this one did something, so that look is old
+                    snap = await self.settler.settle(task, snap)
                 known, acted = len(task.goals), len(task.tried)
-                outcome, snap = await self._order(task, text, snap)
+                outcome, snap = await self._order(task, text, snap, steps)
                 # no match on the early look, so look properly. Not when a part is done already: "undo, then ..."
-                if early and len(task.goals) > known and len(task.tried) == acted:
+                if early and len(task.goals) > known and len(task.tried) == acted and not task.inbox:
                     early = False
                     task.goals.pop()
-                    outcome, snap = await self._order(task, text, await self._snapshot(task))
+                    outcome, snap = await self._order(task, text, await self._snapshot(task), steps)
                 if outcome is Outcome.DENIED and not task.inbox:
                     return "OK, I left it."
                 look = Look(snap)
@@ -305,7 +309,7 @@ class Engine(Talking, Thinking):
             if task.turns >= self.config.max_turns + (making.TURNS_PER_PART * len(task.plan.parts) if task.plan else 0):
                 raise ModelError(f"I gave up after {task.turns} steps without finishing.")
             if task.troubles >= self.config.max_troubles:
-                raise ModelError("I got stuck, so I stopped. Last step: " + task.history[-1].lstrip("- "))
+                raise ModelError("I got stuck, so I stopped. Last step: " + clip(task.history[-1].lstrip("- "), 300))
             task.turns += 1
             task.reported, task.fresh = [], []
             task.moved = task.by_sight = task.touched = False
@@ -335,11 +339,11 @@ class Engine(Talking, Thinking):
             if snap.signature() != old:
                 task.worked()
 
-    async def _order(self, task: Task, text: str, snap: Snapshot) -> tuple[Outcome, Snapshot]:
-        """Try the fast path, step by step. Whatever it cannot do becomes a goal for the model."""
-        task.said.append(text)
+    async def _order(self, task: Task, text: str, snap: Snapshot, left: list[str] | None = None) -> tuple[Outcome, Snapshot]:
+        """Try the fast path, step by step. Whatever it cannot do becomes a goal for the model. `left`: the steps still to do,
+        when some of them have run before."""
         rest, task.begun = rest_of(text, task.begun) if task.begun else None, ""
-        steps = deque(fastpath.split_steps(text) if rest is None else rest)
+        steps = deque(left or (fastpath.split_steps(text) if rest is None else rest))
         first = True
         while steps:
             if not first:
@@ -350,33 +354,66 @@ class Engine(Talking, Thinking):
                 actions = fastpath.plan(step, *known)
                 if actions is None and (two := halves(step, *known)):
                     actions = fastpath.plan(two[0], *known)
+                    step = two[0]
                     steps.appendleft(two[1])
+            task.left = [step, *steps]
             if actions is None:
-                task.goals.append(text)
-                task.surface = surface(text, snap, drawing=bool(task.surface)) or task.surface
+                self._for_the_model(task, text, snap)
                 return Outcome.NEXT, snap
             task.trace.used("fast")
             task.moved = False
-            for action in actions:
-                before = task.troubles
+            for number, action in enumerate(actions, 1):
+                before, noted = task.troubles, len(task.history)
                 outcome = await self._perform(task, action, snap)
-                if outcome is Outcome.DENIED or task.inbox:
+                if outcome is Outcome.DENIED:
+                    return outcome, snap
+                if task.inbox:
+                    unasked = outcome is Outcome.LOOK and len(task.history) == noted
+                    self._put_off(task, text, action, snap, unasked=unasked, more=number < len(actions))
                     return outcome, snap
                 if task.troubles > before:  # it looked simple but did not work, so let the model look
                     if self.model is None:
                         raise PlatformError(task.history[-1].lstrip("- "))
-                    task.goals.append(text)
+                    self._for_the_model(task, text, snap)
                     return Outcome.NEXT, await self.settler.settle(task, snap)
+        task.left = []
         if task.goals:
             task.note(f"the user also ordered {text!r} directly, and it is already done")
             snap = await self.settler.settle(task, snap)
         return Outcome.NEXT, snap
 
+    def _for_the_model(self, task: Task, text: str, snap: Snapshot) -> None:
+        task.goals.append(text)
+        task.left = []
+        task.surface = surface(text, snap, drawing=bool(task.surface)) or task.surface
+
+    def _put_off(self, task: Task, text: str, action: Action, snap: Snapshot, *, unasked: bool, more: bool) -> None:
+        """The user said something new during a simple order. What is left of that order still counts: the model sees both,
+        and without a model it comes after the new one. `unasked`: this action needed a yes and got other words, so it was
+        not done. As the last step it is dropped. `more`: this step has other presses after it."""
+        half = not unasked and action.do in {"type", "repeat"} and "interrupted by the user" in task.history[-1]
+        step, *steps = task.left
+        if not (steps or more or half):
+            return
+        if self.model:
+            if unasked:
+                task.note(f"{action.short()} -> not done: the user was asked about it and said something else. Only do it if they still want it")
+            self._for_the_model(task, text, snap)
+            return
+        if due := [step] * unasked + steps:
+            task.due.append((text, due))
+        if half or (more and not unasked):
+            self.events.emit("say", text=f"I did not finish this: {clip(step, 80)}")
+
     async def _perform(self, task: Task, action: Action, snap: Snapshot) -> Outcome:
         if touches := action.do not in PASSIVE:
             await self.settler.watch()  # from here on, a change on screen is a sign that this action shows
+        before = task.troubles
         outcome = await self.executor.perform(task, action, snap)
         if touches:
+            task.acted_on = snap
+            if action.do not in OPENS and task.troubles <= before:
+                task.opened = None
             task.touched = True  # only now, so that an action can tell whether a line before it did something
             task.trace.acted()
         return outcome
