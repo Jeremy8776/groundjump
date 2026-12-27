@@ -3,18 +3,26 @@
 A part of the Executor (a mixin), split out by responsibility. The model chose from a screen that is some time old, so
 everything is read again here, on the worker thread, just before the safety check.
 
-Invariant: a target that may not be the one the model meant is refused, and the model looks again.
+Many forms draw themselves again after each change, and then the next field that the model named is a new element, or it
+stands elsewhere. When a step of this same reply came before, one new look at the window can find it, see `redrawn`.
+
+Invariants:
+- A target that may not be the one the model meant is refused, and the model looks again.
+- The safety check gets a window that was read after the last thing done in it, whenever its answer depends on that.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+import time
+from collections import Counter
+from dataclasses import dataclass, replace
 
 from ..platform.base import Platform, Shot
 from . import aim, safety
 from .actions import Action
 from .drawing import within
-from .elements import Element, Rect, Snapshot, Window, anchors, twins
+from .elements import Element, Rect, Snapshot, Window, anchors, apart, twins
+from .evidence import timeless
 from .looking import moved_on
 from .matching import ACCEPT, normalise, score
 from .pointing import Convention
@@ -22,6 +30,7 @@ from .task import Task
 
 KEYBOARD = frozenset({"type", "key"})
 _NUDGE = 3  # pixels a neighbour may shift against the target, from rounding in a layout
+_OLD_S = 1.0  # a look at the window from before the model began to think
 
 
 @dataclass(frozen=True)
@@ -35,35 +44,50 @@ class Refusal:
         return self.text
 
 
+@dataclass(frozen=True)
+class Found:
+    """What `action` lands on. Its number is the one in `seen`, which is a newer look when the form was drawn again."""
+
+    context: safety.Context
+    action: Action
+    seen: Snapshot
+
+
 class Targets:
     platform: Platform
     mode: str
     convention: Convention | None
     _before: Shot | None
 
-    def _look_up(self, task: Task, action: Action, snap: Snapshot) -> safety.Context | Refusal:
-        """Worker thread. Returns the live context, or the reason the action cannot run."""
+    def _look_up(self, task: Task, action: Action, snap: Snapshot, answered: bool = False) -> Found | Refusal:
+        """Worker thread. What the action lands on, or the reason that it cannot run. `answered`: the user has just said
+        yes to it, which can take any time, so the window is read again."""
         window = self.platform.current_window()
         if window is None:
             return Refusal("no_window", "there is no window to act on")
         if snap.window and window.id != snap.window.id:
             return Refusal("other_window", "a different window is in front now")
         target: Element | None = None
+        now: Snapshot | None = None
         if action.id is not None:
             known = snap.by_id(action.id)
             if known is None:
                 return Refusal("no_element", f"there is no element {action.id} on this screen")
-            target = self.platform.refresh(known)
-            if target is None or not target.same_target(known):
-                return Refusal("gone", "that element is gone or has changed")
-            if twins(known, snap.elements) and not self._same_place(known, target, snap):
-                return Refusal("list_changed", f"the list around {target.describe()} changed, so it may not be the one you meant any more")
+            live = self._live(known, snap)
+            if isinstance(live, Refusal):
+                if not task.fresh or answered:  # nothing was done in this reply, so it changed for another reason
+                    return live
+                now = self.platform.snapshot()
+                if (again := redrawn(known, snap, now)) is None:
+                    return live
+                live, snap, action = again, now, replace(action, id=again.id)
+            target = live
             if action.do in {"click", "set"} and not target.enabled:
-                return Refusal("disabled", f"element {action.id} is {target.describe()}, and it is disabled")
+                return Refusal("disabled", f"element {known.id} is {target.describe()}, and it is disabled")
             if action.do == "set" and "set" not in target.actions:
                 if target.role == "edit":
                     return Refusal("read_only", f"{target.describe()} is read-only: the app fills it in. Press what makes it change")
-                return Refusal("not_a_field", f"element {action.id} is {target.describe()}, not something I can set. Check the id")
+                return Refusal("not_a_field", f"element {known.id} is {target.describe()}, not something I can set. Check the id")
         elif action.do in {"click_at", "drag", "paint"}:
             point = aim.to_screen(task, action.x, action.y, self.convention)
             if action.do == "paint" and (canvas := aim.marked(task, action, snap, window.rect, self.convention)):
@@ -88,7 +112,22 @@ class Targets:
         if action.do == "paint" and (button := self._button_in_the_way(task, action, snap, target, window)):
             return Refusal("button_in_the_way", f"a line would start on {button.describe()}, which is not part of the canvas")
         focused = self.platform.focused() if action.do in KEYBOARD else None
-        return safety.Context(snap, window, target, focused, said="\n".join(task.said), mode=self.mode)
+        old = task.touched or time.monotonic() - snap.taken_at > _OLD_S
+        if now is None and (answered or (old and safety.looks_around(action, window, target, focused))):
+            now = self.platform.snapshot()
+            if now.window is None or now.window.id != window.id:
+                return Refusal("other_window", "a different window is in front now")
+        context = safety.Context(now or snap, window, target, focused, said="\n".join(task.said), mode=self.mode)
+        return Found(context, action, snap)
+
+    def _live(self, known: Element, snap: Snapshot) -> Element | Refusal:
+        """Worker thread. The element that the model was shown, as it is now."""
+        target = self.platform.refresh(known)
+        if target is None or not target.same_target(known):
+            return Refusal("gone", "that element is gone or has changed")
+        if twins(known, snap.elements) and not self._same_place(known, target, snap):
+            return Refusal("list_changed", f"the list around {target.describe()} changed, so it may not be the one you meant any more")
+        return target
 
     def _same_place(self, known: Element, live: Element, snap: Snapshot) -> bool:
         """Worker thread. A target with twins still has the same neighbours, in the same places around it."""
@@ -120,6 +159,42 @@ class Targets:
             if e.clickable and e.rect and e.id != action.id and not safety.is_canvas(e, canvas)
         )  # fmt: skip
         return next((e for e in others if any(e.rect.contains(start) for start in starts)), None)
+
+
+def redrawn(known: Element, before: Snapshot, now: Snapshot) -> Element | None:
+    """The same element after the app has drawn its window again, or None with any doubt. It has to be the same page, with
+    everything on it that could be used before, and as many elements that look like this one. Among those it is the one with
+    the same number, next to the same text."""
+    if not known.title or not _same_page(before, now):
+        return None
+    old, new = ([e for e in snap.elements if e.same_target(known) and e.title == known.title] for snap in (before, now))
+    if len(old) != len(new) or known not in old:
+        return None
+    found = new[old.index(known)]
+    if len(old) == 1:
+        return found
+    if before.truncated or now.truncated or not (beside := anchors(known, before.elements)):
+        return None
+    texts = [e for e in now.elements if e.same_target(beside[0])]
+    if len(texts) != 1 or _nearest(old, beside[0]) is not known or _nearest(new, texts[0]) is not found:
+        return None
+    return found
+
+
+def _same_page(before: Snapshot, now: Snapshot) -> bool:
+    if before.window is None or now.window is None or before.window.id != now.window.id:
+        return False
+    return timeless(before.window.title) == timeless(now.window.title) and not _controls(before) - _controls(now)
+
+
+def _controls(snap: Snapshot) -> Counter[tuple[str, str]]:
+    return Counter((e.role, timeless(e.title)) for e in snap.elements if e.clickable or "set" in e.actions)
+
+
+def _nearest(elements: list[Element], to: Element) -> Element | None:
+    """The one that is nearer to it than all others."""
+    first, second = sorted(elements, key=lambda e: apart(e, to))[:2]
+    return first if apart(first, to) < apart(second, to) else None
 
 
 def _other_name(label: str, target: Element) -> bool:

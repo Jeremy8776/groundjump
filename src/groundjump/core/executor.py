@@ -1,7 +1,7 @@
 """Carries out one action: find the live target, check safety, ask if needed, act, record.
 
 Invariant: the safety verdict is always about a freshly read target, and after the user says
-yes the target is read again. If it changed while they were deciding, nothing happens.
+yes the window is read again and the whole check runs again. If they would now be asked something else, nothing happens.
 """
 
 from __future__ import annotations
@@ -190,7 +190,7 @@ class Executor(OnScreen, Switching, Targets):
             task.want_picture = task.by_sight = True
         if isinstance(found, Refusal):
             return task.trouble(f"{asked.short()} -> not done: {found}", found.why)
-        context = found
+        context, action = found.context, found.action
         # changing back to a colour used before is not going in circles
         what = f"{_fingerprint(asked, context.target)}|{task.painted}"
         attempt = (what, snap.signature())
@@ -203,7 +203,7 @@ class Executor(OnScreen, Switching, Targets):
         verdict = safety.check(action, context)
         if verdict.level == safety.BLOCK:
             self.events.emit("say", text=f"I did not do that: {verdict.reason}.")
-            return task.trouble(f"{action.short()} -> blocked for safety: {verdict.reason}", "blocked")
+            return task.trouble(f"{asked.short()} -> blocked for safety: {verdict.reason}", "blocked")
         if verdict.level == safety.CONFIRM and not verdict.lasting and reading.forgotten(task, what, snap):
             return task.trouble(
                 f"{asked.short()} -> not repeated: you have just done exactly this, the user said yes to it and it worked. "
@@ -222,19 +222,19 @@ class Executor(OnScreen, Switching, Targets):
             if answer is None:
                 return Outcome.LOOK
             if not answer:
-                task.note(f"{action.short()} -> the user said no")
+                task.note(f"{asked.short()} -> the user said no")
                 return Outcome.DENIED
-            again = await self.worker.run(self._look_up, task, action, snap)
-            if isinstance(again, Refusal) or not same(context, again):
-                return task.trouble(f"{action.short()} -> not done: the screen changed while waiting for a yes", "changed_while_asking")
-            context = again
+            again = await self.worker.run(self._look_up, task, action, found.seen, True)
+            if isinstance(again, Refusal) or not same(context, again.context) or not verdict.same_question(safety.check(action, again.context)):
+                return task.trouble(f"{asked.short()} -> not done: the screen changed while waiting for a yes", "changed_while_asking")
+            context = again.context
             self.remember(task, verdict)
         elif self.careful:
             await asyncio.sleep(self.pause)
 
         self.events.status("acting", caption)
         with task.trace.span("act"):
-            result = await self.worker.run(self._act, task, action, context, timeout=120)
+            result = await self.worker.run(self._act, task, action, context, found.seen, timeout=120)
         task.trace.mark("first_action")
         task.tried.add(attempt)
         task.fresh.append(attempt)
@@ -255,8 +255,8 @@ class Executor(OnScreen, Switching, Targets):
         task.note(f"{asked.short()}{named} -> {result}")
         return Outcome.NEXT
 
-    def _act(self, task: Task, action: Action, context: safety.Context) -> str:
-        """Worker thread. Every branch takes the token, so stop and redirect reach it."""
+    def _act(self, task: Task, action: Action, context: safety.Context, seen: Snapshot) -> str:
+        """Worker thread. `seen`: the look at the window that the number in the action comes from. Every branch takes the token, so stop and redirect reach it."""
         platform, token, target = self.platform, task.action_token, context.target
         token.check()
         if action.do == "click":
@@ -271,7 +271,7 @@ class Executor(OnScreen, Switching, Targets):
             platform.scroll(action.dir, action.amount, target, token)
         elif action.do == "read":
             text = platform.read_text(target)
-            listed = context.snapshot.by_id(action.id)  # as the model saw it, not as it is now
+            listed = seen.by_id(action.id)  # as the model saw it, not as it is now
             known = ". The list already showed all of that, so do not read it again" if listed and text == listed.value else ""
             return "data from the screen: " + quote(text, MAX_READ) + known
         elif action.do == "click_at":
@@ -281,7 +281,7 @@ class Executor(OnScreen, Switching, Targets):
             end = aim.to_screen(task, action.to_x, action.to_y, self.convention)
             platform.drag(*start, *end, token)
         elif action.do == "paint":
-            canvas = self._canvas(task, action, context.snapshot, target, context.window)
+            canvas = self._canvas(task, action, seen, target, context.window)
             if canvas is None:
                 raise PlatformError("there is no canvas to draw on")
             platform.paint(within(action.path, canvas), token)

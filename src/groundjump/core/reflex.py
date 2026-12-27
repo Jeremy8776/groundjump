@@ -169,8 +169,9 @@ class _Loop:
             if not answer:
                 self.why = "the user said no"
                 return Outcome.DENIED
+            self.snap = await self.ex.worker.run(self.platform.snapshot)
             again = await self.ex.worker.run(self._read, element)
-            if again is None or again.target is None or not again.target.same_target(target):
+            if again is None or again.target is None or not verdict.same_question(safety.check(click, again)):
                 self.why, self.failed = "the screen changed while waiting for a yes", True
                 return Outcome.LOOK
             context, target = again, again.target
@@ -262,14 +263,14 @@ def _shows(text: str, snap: Snapshot) -> bool:
     """Whether the words that end the loop are on the screen: as a name, or inside a text or value."""
     if (exact := written(text)) and exact[2] is not None:  # edit "Target" = "Finished"
         role, name, value = exact
-        return any(e.role == role and e.name == name and e.value == value and not e.password for e in snap.elements)
+        return any(e.role == role and e.name == name and e.value == value and not e.secret for e in snap.elements)
     wanted = normalise(exact[1] if exact else text)
     if not wanted:
         return False
     for e in snap.elements:
         if e.clickable and not e.enabled:
             continue  # a greyed out "Finish" is often there from the start
-        for said in (normalise(e.name), "" if e.password else normalise(e.value)):
+        for said in (normalise(e.name), "" if e.secret else normalise(e.value)):
             if score(wanted, said) >= ACCEPT or f" {wanted} " in f" {said} ":
                 return True
     return False
