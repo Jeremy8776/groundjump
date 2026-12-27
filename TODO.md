@@ -22,11 +22,6 @@ Try on the real desktop, the most useful first:
 - [ ] Open the command box during a task, type, press Enter or Esc: the keyboard is back in the app.
 - [ ] Drop-down lists in Windows Settings, a page that changes a button under the pointer, a hung app, a very long chat.
 - [ ] Two Windows Terminal windows, with Groundjump in one of them: an order goes to the window used last.
-- [ ] Run the tests marked `desktop` once, because switching and clicking changed underneath them.
-
-After the next push:
-
-- [ ] Look at the new jobs on GitHub, above all the Caps Lock test in `linux-desktop`: it never ran before.
 
 Still open:
 

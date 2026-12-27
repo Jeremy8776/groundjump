@@ -253,7 +253,7 @@ def test_a_minimised_window_and_one_with_a_dialog_come_to_the_front(platform):
     window = platform.snapshot().window
     platform.arrange_window(window, "minimise")
     platform.focus_window(window)
-    assert win32.root(win32.foreground()) == window.id
+    assert win32.root(win32.foreground()) == window.id and not layout.user32.IsIconic(window.id)
     platform.click(named(platform, "Show dialog"), "left", GO)
     time.sleep(0.3)
     platform.focus_window(window)  # Windows takes no input there while the dialog is open

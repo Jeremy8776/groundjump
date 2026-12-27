@@ -4,6 +4,7 @@ Invariants:
 - Nothing here waits for another app. A window is shown and raised by messages that are only posted, and the input queue
   of the app in front is borrowed only when that app answers. One app that hangs would otherwise hold up the one
   thread that everything runs on, and the stop key with it.
+- A minimised window is never in front, whatever Windows says: right after it was minimised, Windows may still call it that.
 - Windows changes the front a moment after it was asked, and for a while there is none. So it is looked at for WAIT seconds.
 """
 
@@ -53,7 +54,7 @@ def reach(hwnd: int) -> bool:
 
 def _in_front(hwnd: int) -> bool:
     front = root(foreground())
-    return bool(front) and front in {root(hwnd), _dialog_over(hwnd)}
+    return bool(front) and not user32.IsIconic(hwnd) and front in {root(hwnd), _dialog_over(hwnd)}
 
 
 def _dialog_over(hwnd: int) -> int:

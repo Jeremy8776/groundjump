@@ -109,6 +109,13 @@ def test_a_minimised_window_is_shown_before_it_is_brought_forward(monkeypatch):
     assert desk.front == 6 and not desk.iconic
 
 
+def test_a_window_that_was_just_minimised_is_shown_again_though_windows_still_calls_it_the_front(monkeypatch):
+    desk = Desktop(monkeypatch, {**WORD, **MAIL}, 5)
+    desk.iconic = {5}
+    focus.switch(5)
+    assert desk.front == 5 and not desk.iconic
+
+
 def test_a_hung_app_is_told_at_once_and_one_in_front_is_not_waited_for(monkeypatch):
     desk = Desktop(monkeypatch, {**WORD, **MAIL}, 5)
     desk.hung = {6}
