@@ -88,6 +88,25 @@ def test_the_mouse_can_paste_into_a_terminal_too(app, role, name, how, level):
     assert by_sight.level == level and (level == ALLOW or not by_sight.grant)  # a yes to clicks by sight does not cover it
 
 
+def test_choosing_something_else_in_a_list_that_protects_needs_a_yes():
+    guard = Element(1, "combobox", "Smart App Control", value="On", actions=frozenset({"set", "expand"}), expanded=False)
+    nameless, theme = Element(1, "combobox", "", actions=B), Element(1, "combobox", "Theme", actions=B, expanded=True)
+    opened, off = Element(1, "combobox", "Smart App Control", expanded=True), Element(2, "listitem", "Off", actions=B)
+    change, scroll = Action("set", id=1, text="Off"), Action("scroll", dir="down", id=1)
+    for action in (change, scroll):
+        assert check(action, ctx(app="systemsettings", target=guard)).category == "security"
+        assert check(action, ctx(app="systemsettings", target=theme)).level == ALLOW
+    for action in (Action("type", text="Off"), Action("key", keys="down"), Action("key", keys="o")):
+        assert check(action, ctx(app="systemsettings", focused=guard)).category == "security", action
+        assert check(action, ctx(app="systemsettings", focused=theme)).level == ALLOW, action
+    assert check(change, ctx(app="sechealthui", target=theme)).category == "security"
+    assert check(change, ctx(app="systemsettings", title="Smart App Control", target=nameless)).category == "security"
+    # pressing it only opens it, and then the entry asks
+    assert check(CLICK, ctx(app="systemsettings", target=guard)).level == ALLOW
+    assert check(CLICK, ctx(app="systemsettings", target=off, screen=[opened, off])).category == "security"
+    assert check(CLICK, ctx(app="systemsettings", target=off, screen=[theme, off])).level == ALLOW
+
+
 def test_a_button_without_a_name_needs_a_yes():
     assert press("") == CONFIRM
 

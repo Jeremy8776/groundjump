@@ -13,11 +13,13 @@ from . import editing, keynames, modes, own, running, web
 from . import safety_words as words
 from .actions import Action
 from .elements import EDITABLE, Element, Rect, Snapshot, Window, clip
+from .risk import risky
 from .safety_words import plain
 
 ALLOW, CONFIRM, BLOCK = "allow", "confirm", "block"
 
 _NEEDS_NAME = frozenset({"button", "link", "image", "custom", "menuitem", "splitbutton"})
+_LISTS = frozenset({"combobox", "list"})
 _VAGUE = frozenset({"pane", "window", "document", "custom", "group", "image"})
 _DIALOG_SIZE = 40
 _SENTENCE = 200  # characters. A longer text is an article, not a question
@@ -97,7 +99,8 @@ def _check(action: Action, ctx: Context) -> Verdict:
     if do == "read":
         return _secret(ctx.target, "read") or Verdict()
     if do == "scroll":
-        return _slider(ctx.target, ctx, app) or Verdict()  # the wheel moves some
+        closed = ctx.target if ctx.target and ctx.target.role == "combobox" else None  # the wheel moves some of these too
+        return _slider(ctx.target, ctx, app) or _list(closed, ctx, app) or Verdict()
 
     verdict = _by_kind(action, ctx, app)
     if verdict.level == ALLOW and app in words.GUARDED_APPS:
@@ -155,7 +158,7 @@ def _click(target: Element | None, ctx: Context, app: str, how: str = "left") ->
     """`how` is "double" for Enter too: both open what a single click only selects."""
     if target is None:
         return Verdict(BLOCK, "missing", "the target is gone")
-    if asks := _slider(target, ctx, app):  # pressing or dragging one moves it
+    if asks := _slider(target, ctx, app) or _choice(target, ctx, app):  # pressing or dragging a slider moves it
         return asks
     if place := _pastes(target, target.title, app, how):
         return _paste(place)
@@ -293,12 +296,33 @@ def _slider(target: Element | None, ctx: Context, app: str) -> Verdict | None:
     return None
 
 
+def _list(target: Element | None, ctx: Context, app: str) -> Verdict | None:
+    """The question before something else is chosen in a list that protects the computer: "Smart App Control" to "Off". Set, typed, or
+    with the arrow keys or the wheel. Pressing it only opens it, and then `_choice` asks."""
+    if target is None or target.role not in _LISTS:
+        return None
+    named = plain(target.title or (ctx.window.title if ctx.window and app not in words.BROWSERS else ""))
+    if app in words.SECURITY_APPS or words.PROTECTION.search(named):
+        return Verdict(CONFIRM, "security", f"change {target.describe()}, which may be a security setting")
+    return None
+
+
+def _choice(target: Element, ctx: Context, app: str) -> Verdict | None:
+    """The same for a press on one of its entries, while such a list is open."""
+    if target.role not in {"listitem", "menuitem"}:
+        return None
+    opened = next((e for e in ctx.snapshot.elements if e.expanded and _list(e, ctx, app)), None)
+    if opened is None:
+        return None
+    return Verdict(CONFIRM, "security", f'choose "{clip(target.title, 60)}" in {opened.describe()}, which may be a security setting')
+
+
 # ----------------------------------------------------------------- keyboard
 
 
 def _write(text: str, field: Element | None, ctx: Context, app: str, *, pressed_enter: bool) -> Verdict:
-    if secret := _secret(field, "type into"):
-        return secret
+    if stop := _secret(field, "type into") or _list(field, ctx, app):
+        return stop
     if place := running.box(field, ctx.window, app):
         return _command(text, place, app)
     place = running.terminal(field, app)
@@ -337,7 +361,9 @@ def _key(keys: str, ctx: Context, app: str) -> Verdict:
         return Verdict(BLOCK, "reserved", "Ctrl+Alt shortcuts are reserved for you")
     single = len(parts) == 1
     focused = ctx.focused
-    if parts & _MOVING and (asks := _slider(focused, ctx, app)):
+    if parts & _MOVING and (asks := _slider(focused, ctx, app) or _list(focused, ctx, app)):
+        return asks
+    if single and len(keys) == 1 and (asks := _list(focused, ctx, app)):  # a letter chooses the entry that begins with it
         return asks
     place = running.terminal(focused, app)
     if place and not (single and parts <= _NAVIGATION):
@@ -404,47 +430,6 @@ def _enter(focused: Element | None, ctx: Context, app: str) -> Verdict:
 
 
 # ------------------------------------------------------------------ helpers
-
-
-def risky(name: str, role: str) -> str:
-    """Category of danger in a control's name, or "". """
-    text = " ".join(words.HARMLESS.sub(" ", plain(name)).split())
-    if role in {"edit", "document", "combobox", "text", "tab"}:
-        return ""
-    if role == "link" or role in words.ROWS:
-        text = _command_in(text, name, role)
-    elif text in words.WHOLE:
-        return words.WHOLE[text]
-    for category, pattern in words.RISKY.items():
-        if pattern.search(text):
-            return category
-    return ""
-
-
-def _command_in(text: str, name: str, role: str) -> str:
-    """What is left to look for in a link or a row. These are mostly the names of what they open, so a risky word counts
-    where a command has it: at the start. In a short link it counts anywhere, but not in a question such as "How to sell"."""
-    if role in {"link", "treeitem"} and words.TRASH_FOLDER.fullmatch(text):
-        return ""
-    text = " ".join(words.THINGS.sub(" ", text).split())
-    begins = _begins_a_command(text)
-    if role == "link":
-        short = len(text.split()) <= 6
-        return text if begins or (short and not words.HEADLINE.match(text)) else ""
-    if not begins or text.startswith("payment ") or words.FILE_NAME.fullmatch(name.strip()):
-        return ""
-    return text if len(text.split()) <= 4 or words.STRONG.match(text) else ""
-
-
-def _begins_a_command(text: str) -> bool:
-    """Also after words such as "yes" or "click here to"."""
-    while text:
-        if any(pattern.match(text) for pattern in words.RISKY.values()):
-            return True
-        first, _, text = text.partition(" ")
-        if first not in words.FILLER:
-            return False
-    return False
 
 
 def _secret(field: Element | None, verb: str) -> Verdict | None:

@@ -70,8 +70,8 @@ Also:
 - **Files:** opening a program, script, installer or shortcut from a file manager needs a yes, and so does opening a download in a browser.
   Explorer hides file endings, and only its Details view says what a file is. In the other views it asks about every file
   or folder that you did not name yourself.
-- **Security settings:** switches such as real-time protection, the firewall or remote desktop need a yes, on or off. So does a slider among them,
-  and one that acts as a button, such as "slide to pay". That holds for the mouse and the arrow keys too.
+- **Security settings:** switches such as real-time protection, the firewall or remote desktop need a yes, on or off. So does
+  choosing something else in a list with such a name, a slider among them, and one that acts as a button, such as "slide to pay". That holds for the mouse and the arrow keys too.
 - **Searching the web** opens Google, YouTube or Wikipedia without a question, with the words you said in the address. A simple search order never
   takes words from the screen.
 - **Keys** count by what they do, not by how a model spells them: `shift+del` is `shift+delete`.
