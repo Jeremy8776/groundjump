@@ -66,12 +66,14 @@ def test_a_long_error_stays_until_it_can_be_read_but_not_over_the_next_order(ove
 
 class _Entry:
     text = ""
+    changed = staticmethod(lambda: None)
 
     def get(self):
         return self.text
 
     def delete(self, first, last):
         self.text = ""
+        self.changed()
 
     def focus_set(self): ...
 
@@ -83,6 +85,7 @@ def test_the_command_box_keeps_a_half_typed_order_when_a_task_takes_the_front(ov
     monkeypatch.setattr(overlay_process, "send", sent.append)
     bar = CommandBar.__new__(CommandBar)
     bar.overlay, bar.entry, bar.shown = overlay, _Entry(), True
+    monkeypatch.setattr(overlay_process.native, "WINDOWS", False)
     bar.window = type("Window", (), {"withdraw": lambda self: bar.lost()})()  # closing it takes the focus away as well
     overlay.keys = {"command_bar": "ctrl+alt+enter"}
     bar.entry.text = "no, the other"
@@ -100,21 +103,53 @@ def test_the_command_box_keeps_a_half_typed_order_when_a_task_takes_the_front(ov
     assert not bar.entry.text and not overlay.message
 
 
-def test_the_command_box_says_that_it_is_open(overlay, monkeypatch):
-    sent = []
-    monkeypatch.setattr(overlay_process, "send", sent.append)
+@pytest.fixture
+def box(overlay, monkeypatch):
+    """A command box without its window. `box.log` has what happens, in order."""
+    log = []
+    monkeypatch.setattr(overlay_process, "send", log.append)
+    monkeypatch.setattr(overlay_process.native, "WINDOWS", True)
+    monkeypatch.setattr(overlay_process.native, "front", lambda: "Mail", raising=False)
+    monkeypatch.setattr(overlay_process.native, "give_back", lambda before: log.append(f"focus to {before}"), raising=False)
     bar = CommandBar.__new__(CommandBar)
-    bar.overlay, bar.entry, bar.shown = overlay, _Entry(), False
+    bar.overlay, bar.entry, bar.shown, bar.log = overlay, _Entry(), False, log
+    bar.entry.changed = bar.changed
     overlay.scale, overlay.bubble = 1.0, None
     overlay.root = type("Root", (), {"winfo_screenwidth": lambda self: 1920, "winfo_screenheight": lambda self: 1080})()
-    names = ("update_idletasks", "geometry", "deiconify", "lift", "focus_force", "withdraw")
-    window = {name: lambda self, *_: None for name in names}
+    window = {name: lambda self, *_: None for name in ("update_idletasks", "geometry", "deiconify", "lift", "focus_force")}
     sizes = {"winfo_reqwidth": lambda self: 400, "winfo_reqheight": lambda self: 40}
-    bar.window = type("Window", (), {**window, **sizes})()
-    bar.toggle()
-    assert sent == [{"type": "bar", "open": True}]
-    bar.hide(empty=True)
-    assert sent[1:] == [{"type": "bar", "open": False}]
+    bar.window = type("Window", (), {**window, **sizes, "withdraw": lambda self: bar.lost() or log.append("hidden")})()
+    return bar
+
+
+OPEN, CLOSED = {"type": "bar", "open": True}, {"type": "bar", "open": False}
+
+
+@pytest.mark.parametrize("leave, sent", [
+    (lambda box: box._submit(None), [{"type": "text", "text": "secret"}, CLOSED]),
+    (lambda box: box.hide(empty=True), [CLOSED]),  # Esc
+    (lambda box: box.toggle(), [CLOSED]),
+])  # fmt: skip
+def test_the_keyboard_is_back_in_the_app_before_the_command_box_is_closed(box, leave, sent):
+    box.toggle()
+    assert box.log == [OPEN]
+    box.entry.text = "secret"
+    box.told = 0.0
+    leave(box)
+    assert box.log[1:] == ["focus to Mail", "hidden", *sent]
+
+
+def test_the_engine_hears_that_the_text_changes_but_not_the_text(box, monkeypatch):
+    now = [100.0]
+    monkeypatch.setattr(overlay_process.time, "monotonic", lambda: now[0])
+    box.changed()
+    assert box.log == []  # it is not open
+    box.toggle()
+    for _ in range(25):
+        now[0] += 0.1
+        box.entry.text += "x"
+        box.changed()
+    assert box.log == [OPEN] * 3
 
 
 @windows_only

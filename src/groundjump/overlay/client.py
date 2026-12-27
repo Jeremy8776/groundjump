@@ -32,7 +32,7 @@ LEAVE_OUT_SECONDS = 0.15  # the longest a picture waits for the overlay. It norm
 class OverlayClient:
     """`on_text` is called on a reader thread with orders typed into the command bar. `on_change` is called on one too:
     True when another process has taken over, so that `pids` has changed, and False when the overlay is gone for good.
-    `on_bar` as well: whether the command box is open. It also closes when its process ends."""
+    `on_bar` as well: whether the command box is open, told again while its text changes. It also closes when its process ends."""
 
     def __init__(
         self,

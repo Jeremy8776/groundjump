@@ -88,7 +88,7 @@ async def test_without_the_bubble_nothing_is_offered_that_needs_it():
 
 class _Overlay:
     def __init__(self, on_text, on_change, on_bar):
-        self.pids, self.closed, self.on_change, self.on_bar = {1}, 0, on_change, on_bar
+        self.pids, self.closed, self.on_text, self.on_change, self.on_bar = {1}, 0, on_text, on_change, on_bar
         _Overlay.last = self
 
     def wait_ready(self):
@@ -129,14 +129,45 @@ async def test_the_windows_of_a_new_overlay_are_our_own_too(app, monkeypatch):
     assert not app._bubble
 
 
-async def test_the_app_knows_when_the_command_box_is_open(app, monkeypatch):
+@pytest.fixture
+async def with_box(app, monkeypatch):
+    """The real engine on the mock desktop, and an overlay whose command box is open."""
     monkeypatch.setattr(_Overlay, "up", True, raising=False)
-    app._loop = asyncio.get_running_loop()
-    app._start_overlay()
-    for there in (True, False):
-        _Overlay.last.on_bar(there)
-        await asyncio.sleep(0)
-        assert app.typing is there
+    async with Rig([say({"do": "click", "id": 7}, {"do": "done"})] * 2) as rig:
+        app._loop, app.engine = asyncio.get_running_loop(), rig.engine
+        app._start_overlay()
+        rig.box = _Overlay.last
+        rig.engine.submit("begin")
+        rig.box.on_bar(True)
+        await rig.until(lambda: rig.model.requests)
+        await asyncio.sleep(0.1)
+        assert rig.done == [] and rig.engine.busy
+        yield rig
+
+
+async def test_a_step_waits_while_the_command_box_is_open(with_box):
+    with_box.box.on_bar(False)
+    assert (await with_box.finish())["ok"] and with_box.done == ["click Bold"]
+
+
+async def test_an_order_from_the_box_is_there_before_the_step_goes_on(with_box):
+    with_box.box.on_text("press urgent")
+    with_box.box.on_bar(False)
+    await with_box.finish()
+    assert with_box.done[0] == "click Urgent"
+
+
+async def test_changes_in_the_box_keep_the_step_waiting(with_box, monkeypatch):
+    monkeypatch.setattr("groundjump.core.engine.HOLD_SECONDS", 0.2)
+    for _ in range(5):
+        with_box.box.on_bar(True)
+        await asyncio.sleep(0.1)
+    assert with_box.done == []
+    assert (await with_box.finish())["ok"] and with_box.done == ["click Bold"]  # nobody types any more
+
+
+async def test_a_box_that_opens_before_the_engine_is_there_does_no_harm(app):
+    app._typing(True)
 
 
 async def test_leaving_closes_everything_whatever_fails(caplog):

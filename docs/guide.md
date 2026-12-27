@@ -25,8 +25,9 @@
   or without an answer on screen. It changes all its words, needs no model, and stays for the next start.
 - **Long texts.** A question or an answer that is too long for the screen gets smaller letters first. If that is not enough, it ends with
   `It goes on. The terminal shows all of it`.
-- **Typing an order.** Ctrl+Alt+Enter opens a box beside the bubble. When a running task brings its window to the front, the box closes, and what
-  you typed is there again at the next opening. Esc empties it.
+- **Typing an order.** Ctrl+Alt+Enter opens a box beside the bubble. A running task takes no new step while you write, until you have not changed
+  anything for a minute. When another window comes to the front, the box closes, and what you typed is there again at the next opening. Esc
+  empties it.
 - **A question** says how you can answer it now. With the microphone off, it names the keys and tells you where to type yes or no.
   With `question_sound = true` in the settings, the usual sound of your system plays as well.
 - **If the bubble stops,** Groundjump starts it again once, and a question that is still open shows again. After a second time, everything is

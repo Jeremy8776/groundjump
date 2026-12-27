@@ -73,7 +73,6 @@ class App:
         self.itself: Itself | None = None
         self._loop: asyncio.AbstractEventLoop | None = None
         self._quit = asyncio.Event()
-        self.typing = False  # is the command box open? See _typing
         self._bubble = False  # is there an overlay to show things?
         self._reading = False  # is the terminal read?
         self._patience: asyncio.TimerHandle | None = None  # with one order: how long a question may wait
@@ -101,8 +100,10 @@ class App:
         self.engine.submit(plain)
 
     def _typing(self, there: bool) -> None:
-        """The command box was opened or closed."""
-        self.typing = there
+        """The command box was opened, its text has changed, or it was closed: a running task leaves the keyboard alone
+        meanwhile. On the loop, so that an order from the box is there before the next step may go on."""
+        if self.engine:
+            self.engine.hold(there)
 
     def _aside(self, text: str) -> bool:
         """ "Can I call you Jarvis?" and "what is your name?", and the orders in itself.py for --order."""
