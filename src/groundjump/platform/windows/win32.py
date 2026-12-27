@@ -13,6 +13,7 @@ user32 = ctypes.WinDLL("user32", use_last_error=True)
 kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
 advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
 dwmapi = ctypes.WinDLL("dwmapi")
+shlwapi = ctypes.WinDLL("shlwapi")
 
 _ENUM = ctypes.WINFUNCTYPE(w.BOOL, w.HWND, w.LPARAM)
 user32.EnumWindows.argtypes = [_ENUM, w.LPARAM]
@@ -47,6 +48,7 @@ kernel32.QueryFullProcessImageNameW.argtypes = [w.HANDLE, w.DWORD, w.LPWSTR, cty
 advapi32.OpenProcessToken.argtypes = [w.HANDLE, w.DWORD, ctypes.POINTER(w.HANDLE)]
 advapi32.GetTokenInformation.argtypes = [w.HANDLE, ctypes.c_int, ctypes.c_void_p, w.DWORD, ctypes.POINTER(w.DWORD)]
 dwmapi.DwmGetWindowAttribute.argtypes = [w.HWND, w.DWORD, ctypes.c_void_p, w.DWORD]
+shlwapi.AssocQueryStringW.argtypes = [w.DWORD, ctypes.c_int, w.LPCWSTR, w.LPCWSTR, w.LPWSTR, ctypes.POINTER(w.DWORD)]
 
 GA_ROOT, GA_ROOTOWNER, GW_OWNER = 2, 3, 4
 _EXSTYLE, _TOPMOST, _TOOLWINDOW, _NOACTIVATE = -20, 0x8, 0x80, 0x08000000
@@ -164,6 +166,14 @@ def describe(hwnd: int) -> Window:
     if app in _SHELLS and class_of(hwnd) != "ConsoleWindowClass":
         app += "-window"  # a graphical window made by a script, not a place to type commands
     return Window(hwnd, title_of(hwnd), app, pid, rect_of(hwnd))
+
+
+def default_browser() -> str:
+    """The program that Windows opens web pages with, such as "chrome", or "" when it does not say."""
+    path, size = ctypes.create_unicode_buffer(1024), w.DWORD(1024)
+    if shlwapi.AssocQueryStringW(0, 2, "https", "open", path, ctypes.byref(size)) != 0:  # 2: its program
+        return ""
+    return os.path.splitext(os.path.basename(path.value))[0].lower()
 
 
 def is_app_window(hwnd: int, *, minimised: bool = False) -> bool:

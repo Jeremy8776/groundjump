@@ -26,7 +26,7 @@ from collections.abc import Callable
 from ctypes import wintypes as w
 
 from ...core.cancel import CancelToken
-from .win32 import drawn_by, is_app_window, root, shows_web
+from .win32 import drawn_by, root, shows_web
 
 _user32 = ctypes.WinDLL("user32", use_last_error=True)
 _kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
@@ -53,6 +53,7 @@ COUNTED = {
     _SELECTION_ADD, _SELECTION_REMOVE, _SELECTION_WITHIN, _STATE, _NAME, _VALUE,
 }  # fmt: skip
 _CARET, _CURSOR = -8, -9
+_FRONTS = 8  # how many windows that were in front it remembers
 
 
 def _pid_of(hwnd: int) -> int:
@@ -62,10 +63,11 @@ def _pid_of(hwnd: int) -> int:
 
 
 class ChangeWatch:
-    """`ours(pid)` says which processes belong to Groundjump. It is called on the hook thread."""
+    """`ours(pid)` says which processes belong to Groundjump, and `our_window(hwnd)` which windows, because the terminal
+    that it was started from can have others. Both are called on the hook thread."""
 
-    def __init__(self, ours: Callable[[int], bool], uia: bool = True) -> None:
-        self._ours = ours
+    def __init__(self, ours: Callable[[int], bool], our_window: Callable[[int], bool] = lambda hwnd: False, uia: bool = True) -> None:
+        self._ours, self._our_window = ours, our_window
         self._uia = uia
         self._seen = threading.Condition()
         self.count = 0  # events that counted, ever. Grows only
@@ -74,7 +76,7 @@ class ChangeWatch:
         self._hwnd = 0
         self._drawn_by: frozenset[int] = frozenset()  # the processes that draw it, its own among them
         self._hooked: set[int] = set()
-        self.last_front = 0  # the app window that was in front last and is not ours
+        self.fronts: tuple[int, ...] = ()  # windows that were in front, not ours, the last one first. Any kind: a new one has no title yet
         self._pinned = False
         self._hooks: list[int] = []
         self._followed = threading.Event()
@@ -214,15 +216,17 @@ class ChangeWatch:
 
     def _in_target(self, hwnd: int, pid: int) -> bool:
         """`pid` is the process of `hwnd`. Another process than the target's only counts inside the target window."""
+        if not pid:
+            return False  # it has gone already, and before the first `follow` there is no target either
         return pid == self._pid or (pid in self._drawn_by and root(hwnd) == self._hwnd)
 
     def _on_event(self, _hook: int, event: int, hwnd: int, obj: int, _child: int, _thread: int, stamp: int) -> None:
         if obj in (_CARET, _CURSOR):
             return
         pid = _pid_of(hwnd) if hwnd else self._pid
-        if event == _FOREGROUND and hwnd and not self._ours(pid) and is_app_window(hwnd):
-            self.last_front = hwnd
-        inside = self._in_target(hwnd, pid) if hwnd else True
+        if event == _FOREGROUND and hwnd and not self._our_window(hwnd):
+            self.fronts = (hwnd, *(h for h in self.fronts if h != hwnd))[:_FRONTS]
+        inside = self._in_target(hwnd, pid) if hwnd else event != _FOREGROUND
         if self.on_event is not None and (event == _FOREGROUND or (hwnd and inside)):
             self.on_event(event, hwnd or 0, obj)
         if event not in COUNTED:

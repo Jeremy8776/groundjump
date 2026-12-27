@@ -5,7 +5,8 @@ title. So a sign only counts at once when it can hardly come from elsewhere:
 - a new window comes to the front;
 - a window of this very app comes to the front or changes its title.
 After GRACE seconds without one, the app was most likely open already and Windows kept it as it was. Then its window is
-brought forward, or else a new window that opened behind, or else the window that the start put in front is taken.
+brought forward, or else a new window that opened behind, or else the window that the start put in front is taken. That
+last one is no sign when the window in front has closed itself, as the command box does: then the one behind it is next.
 """
 
 from __future__ import annotations
@@ -41,14 +42,18 @@ def windows_of(name: str, app_id: str) -> Belongs:
     return test
 
 
-def is_browser(window: Window) -> bool:
-    return window.app in BROWSERS
+def browsers() -> Belongs:
+    """Tells the windows of a browser: a well-known one, or the one that opens web pages on this computer."""
+    known = BROWSERS | {win32.default_browser()} - {""}
+    return lambda window: window.app in known
 
 
 def launch(start: Callable[[], None], name: str, belongs: Belongs, ours: Callable[[int], bool]) -> None:
     """Returns once its window is in front. `ours` tells Groundjump's own windows."""
     before = {h: win32.title_of(h) for h in win32.top_level()}
     front = win32.foreground()
+    behind = [h for h in before if h != front and win32.is_app_window(h) and not ours(h)]
+    behind = {*behind[:1], *[h for h in behind if not win32.is_topmost(h)][:1]}  # either may be next
     try:
         start()
     except OSError as exc:
@@ -66,8 +71,8 @@ def launch(start: Callable[[], None], name: str, belongs: Belongs, ours: Callabl
         if passed >= GRACE:
             wanted += sorted(of_app, key=lambda h: h != now)  # the one in front first
             wanted += [h for h in apps if h not in before]
-            if now != front and now in apps and front and not ours(front):
-                wanted.append(now)  # when it was ours, closing the command box put it there
+            if now != front and now in apps and front and (now not in behind or win32.is_app_window(front)):
+                wanted.append(now)
         if wanted:
             if focus.reach(wanted[0]):
                 return
@@ -75,4 +80,4 @@ def launch(start: Callable[[], None], name: str, belongs: Belongs, ours: Callabl
         time.sleep(_STEP)
     if kept_behind:
         raise PlatformError(f"{name} is open, but Windows did not let me bring it to the front. Click it on the taskbar")
-    raise PlatformError(f"{name} did not open a window")
+    raise PlatformError(f"{name} did not open a window. It may be open already, under another name")
