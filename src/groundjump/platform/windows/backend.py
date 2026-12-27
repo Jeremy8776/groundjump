@@ -64,7 +64,7 @@ class WindowsPlatform(Platform):
         self.tree: TreeCache | None = None
         self._mark = 0
         try:
-            self.watcher = ChangeWatch(lambda pid: pid in self.own_pids or self._is_ours_pid(pid))
+            self.watcher = ChangeWatch(lambda pid: pid in self.own_pids or self._is_ours_pid(pid), self._is_ours)
             self.tree = TreeCache(self.uia, self.watcher)
             if self.pin:
                 self.watcher.follow(self.pin, pinned=True)
@@ -135,11 +135,11 @@ class WindowsPlatform(Platform):
             return win32.user32.GetLastActivePopup(self.pin) or self.pin
         if front and not self._is_ours(front) and win32.is_app_window(front):
             return front
-        last = self.watcher.last_front if self.watcher else 0
-        if last and win32.is_app_window(last) and not self._is_ours(last):
-            return last
         apps = [h for h in win32.top_level() if win32.is_app_window(h) and not self._is_ours(h)]
-        return next((h for h in apps if not win32.is_topmost(h)), apps[0] if apps else 0)
+        # Front to back is the order they were used in, but Windows puts those kept on top before all others. So
+        # one of these only counts when it was seen in front last.
+        last = next((h for h in self.watcher.fronts if h in apps), 0) if self.watcher else 0
+        return next((h for h in apps if h == last or not win32.is_topmost(h)), apps[0] if apps else 0)
 
     def current_window(self) -> Window | None:
         hwnd = self._target()
@@ -426,4 +426,4 @@ class WindowsPlatform(Platform):
     def open_url(self, url: str) -> None:
         if self.pin:
             raise PlatformError("I am limited to one window in this session")
-        launch.launch(lambda: os.startfile(url), "the browser", launch.is_browser, self._is_ours)
+        launch.launch(lambda: os.startfile(url), "the browser", launch.browsers(), self._is_ours)

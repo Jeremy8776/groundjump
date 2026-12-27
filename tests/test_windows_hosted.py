@@ -31,7 +31,16 @@ user32 = ctypes.WinDLL("user32")
 user32.CreateWindowExW.restype = w.HWND
 user32.CreateWindowExW.argtypes = [w.DWORD, w.LPCWSTR, w.LPCWSTR, w.DWORD, *[ctypes.c_int] * 4, w.HWND, w.HMENU, w.HINSTANCE, w.LPVOID]
 user32.SetWindowTextW.argtypes = [w.HWND, w.LPCWSTR]
-hwnd = user32.CreateWindowExW(0, "Static", "guest", int(sys.argv[2]), 0, 0, 90, 20, int(sys.argv[1]), None, None, None)
+kind = sys.argv[3]
+if kind != "Static":
+    PROC = ctypes.WINFUNCTYPE(ctypes.c_ssize_t, w.HWND, w.UINT, w.WPARAM, w.LPARAM)
+    class Class(ctypes.Structure):
+        _fields_ = [("style", w.UINT), ("proc", PROC), ("a", ctypes.c_int), ("b", ctypes.c_int), ("module", w.HINSTANCE), ("icon", w.HANDLE),
+                    ("cursor", w.HANDLE), ("brush", w.HANDLE), ("menu", w.LPCWSTR), ("name", w.LPCWSTR)]
+    user32.DefWindowProcW.argtypes, user32.DefWindowProcW.restype = [w.HWND, w.UINT, w.WPARAM, w.LPARAM], ctypes.c_ssize_t
+    made = Class(proc=PROC(lambda *args: user32.DefWindowProcW(*args)), name=kind)
+    user32.RegisterClassW(ctypes.byref(made))
+hwnd = user32.CreateWindowExW(0, kind, "guest", int(sys.argv[2]), 0, 0, 90, 20, int(sys.argv[1]), None, None, None)
 print(hwnd, flush=True)
 def listen():
     for line in sys.stdin:
@@ -56,9 +65,9 @@ def guest(host):
     """Starts another process with a hidden window: inside the host's, or only owned by it, as an overlay is."""
     started = []
 
-    def start(style):
+    def start(style, kind="Static"):
         process = subprocess.Popen(
-            [sys.executable, "-c", GUEST, str(host.top), str(style)],
+            [sys.executable, "-c", GUEST, str(host.top), str(style), kind],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, creationflags=subprocess.CREATE_NO_WINDOW,
         )  # fmt: skip
         started.append(process)
@@ -82,6 +91,20 @@ def test_a_child_window_of_another_process_belongs_to_the_window_it_is_in(host, 
         assert raw.CachedProcessId != win32.pid_of(host.top)
         element = Element(1, "edit", "Password", password=True, handle=raw)
         assert platform._if_in(host.top, (element, raw.CachedProcessId)) is (element if belongs else None)
+
+
+def test_a_store_app_has_its_own_name_and_not_that_of_the_frame_around_it(host, guest, monkeypatch):
+    guest_app = win32.app_of
+    own = win32.pid_of(host.top)
+    monkeypatch.setattr(win32, "app_of", lambda pid: "applicationframehost" if pid == own else guest_app(pid))
+    guest(CHILD)  # some other part of the frame
+    asleep = win32.describe(host.top)
+    assert (asleep.app, asleep.framed) == ("applicationframehost", True)
+    inside = guest(CHILD, "Windows.UI.Core.CoreWindow")
+    awake = win32.describe(host.top)
+    assert (awake.app, awake.framed, awake.pid) == (guest_app(win32.pid_of(inside.hwnd)), True, own) and awake.app.startswith("python")
+    monkeypatch.undo()
+    assert not win32.describe(host.top).framed
 
 
 def test_a_change_in_that_child_window_is_heard_and_one_beside_it_is_not(host, guest):

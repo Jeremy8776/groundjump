@@ -47,7 +47,7 @@ def described(mode: str) -> str:
 
 def place(app: str, window: Window | None, snapshot: Snapshot) -> str:
     """A name for the program, or for the site in a browser, where steps that cannot be read may go unasked, or ""."""
-    if window is None or not app or app in _ELSEWHERE:
+    if window is None or window.framed or not app or app in _ELSEWHERE:
         return ""
     if app not in words.BROWSERS:
         return "" if _INSTALLER.search(f"{app} {window.title.casefold()}") else f"{app}:{window.pid or window.id}"

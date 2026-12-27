@@ -25,6 +25,7 @@ class Desktop:
         self.windows, self.front, self.now, self.later = windows, front, 0.0, []
         self.hung, self.iconic, self.disabled, self.topmost, self.elevated = set(), set(), {}, set(), set()
         self.refuses, self.delay, self.calls = False, 0.0, []
+        self.pids = {}  # of windows that share a process
         clock = SimpleNamespace(monotonic=lambda: self.now, sleep=self.sleep)
         monkeypatch.setattr(launch, "time", clock)
         monkeypatch.setattr(focus, "time", clock)
@@ -33,11 +34,12 @@ class Desktop:
         for module in (win32, focus):
             monkeypatch.setattr(module, "foreground", lambda: self.front)
             monkeypatch.setattr(module, "root", lambda hwnd: hwnd)
-            monkeypatch.setattr(module, "pid_of", lambda hwnd: hwnd * 10)
+            monkeypatch.setattr(module, "pid_of", lambda hwnd: self.pids.get(hwnd, hwnd * 10))
             monkeypatch.setattr(module, "is_elevated", lambda pid=None: pid in self.elevated)
         monkeypatch.setattr(focus, "answers", lambda hwnd: hwnd not in self.hung)
         monkeypatch.setattr(win32, "top_level", lambda: [*sorted(self.windows, key=lambda h: h not in self.topmost)])
         monkeypatch.setattr(win32, "title_of", lambda hwnd: self.windows[hwnd][0])
+        monkeypatch.setattr(win32, "default_browser", lambda: "comet")
         monkeypatch.setattr(win32, "is_topmost", lambda hwnd: hwnd in self.topmost)
         monkeypatch.setattr(win32, "is_app_window", lambda h, minimised=False: h in self.windows and (minimised or h not in self.iconic))
         monkeypatch.setattr(win32, "describe", lambda h: Window(h, *self.windows[h], h * 10, Rect(0, 0, 9, 9)))
@@ -200,6 +202,26 @@ def test_an_old_window_only_counts_when_the_start_put_it_in_front(monkeypatch):
     assert desk.front == 13
 
 
+@pytest.mark.parametrize("front", [OURS, 7], ids=["terminal in front", "browser in front"])
+def test_a_page_opens_in_the_browser_of_this_computer_whatever_it_is_called(monkeypatch, front):
+    desk = Desktop(monkeypatch, {7: ["BBC - Comet", "comet"], OURS: ["pwsh", "wt"], **MAIL}, front)
+    desk.at(0.3, lambda: (rename(desk, 7, "YouTube - Comet"), setattr(desk, "front", 7)))
+    launch.launch(lambda: None, "the browser", launch.browsers(), lambda hwnd: hwnd == OURS)
+    assert desk.front == 7 and desk.now < 0.5
+
+
+def test_an_app_with_another_name_that_comes_to_the_front_of_our_terminal_is_taken(monkeypatch):
+    desk = Desktop(monkeypatch, {13: ["Sol1", "devenv"], OURS: ["pwsh", "wt"], **MAIL}, OURS)
+    desk.at(0.3, lambda: setattr(desk, "front", 13))
+    start(desk, "Odd app", "Some.Aumid")
+    assert desk.front == 13 and desk.now < launch.GRACE + 0.1
+
+
+def test_windows_tells_its_browser():
+    name = launch.win32.default_browser()
+    assert name == name.casefold() and not name.endswith(".exe")
+
+
 def test_an_app_that_windows_keeps_behind_is_said_to_be_open(monkeypatch):
     desk = Desktop(monkeypatch, {**MAIL, **WORD}, 6)
     desk.refuses = True
@@ -227,25 +249,48 @@ def test_the_last_app_used_is_the_target_behind_the_terminal_not_a_video_on_top(
     platform = WindowsPlatform()
     platform.host = OURS
     assert platform.current_window().id == 5  # without a memory: the first that is not kept on top
-    platform.watcher = SimpleNamespace(last_front=20)
+    platform.watcher = SimpleNamespace(fronts=(20, 6))
     assert platform.current_window().id == 20  # it really was the last one used
-    platform.watcher.last_front = 6
-    assert platform.current_window().id == 6
-    desk.iconic = {6}
+    platform.watcher.fronts = (6, 20)  # the order says that Word was used after it, so an event was missed
     assert platform.current_window().id == 5
     del desk.windows[5], desk.windows[6]
     assert platform.current_window().id == 20  # nothing else is open
 
 
-def test_the_window_in_front_is_remembered_but_not_ours_or_a_flyout(monkeypatch):
+def test_another_window_of_our_terminal_is_a_target_like_any_other(monkeypatch):
     from groundjump.platform.windows import watch
 
-    monkeypatch.setattr(watch, "_pid_of", lambda hwnd: hwnd * 10)
-    monkeypatch.setattr(watch, "is_app_window", lambda hwnd: hwnd != 30)
-    made = ChangeWatch(lambda pid: pid == OURS * 10, uia=False)
+    desk = Desktop(monkeypatch, {101: ["build log", "windowsterminal"], **WORD, 20: ["Video", "chrome"], OURS: ["gj", "windowsterminal"]}, OURS)
+    desk.pids, desk.topmost = {OURS: 77, 101: 77}, {20}
+    monkeypatch.setattr(watch, "_pid_of", win32.pid_of)
+    platform = WindowsPlatform()
+    platform.host = OURS
+    platform.watcher = made = ChangeWatch(lambda pid: pid == 77, platform._is_ours, uia=False)
     try:
-        for hwnd, last in ((5, 5), (OURS, 5), (30, 5), (6, 6)):
-            made._on_event(0, 0x0003, hwnd, 0, 0, 0, 0)
-            assert made.last_front == last
+        for used in (20, 5, 101, OURS):
+            made._on_event(0, 0x0003, used, 0, 0, 0, 0)
+        assert made.fronts[0] == 101 and platform.current_window().title == "build log"
+        for used in (20, OURS):  # the video itself was used last
+            made._on_event(0, 0x0003, used, 0, 0, 0, 0)
+        assert platform.current_window().title == "Video"
+        made._on_event(0, 0x0003, 30, 0, 0, 0, 0)  # the Start menu, or a window that has no title yet
+        assert platform.current_window().title == "Video"
+        desk.windows = {30: ["Notes", "notepad"], **desk.windows}  # now it has one
+        assert platform.current_window().title == "Notes"
+    finally:
+        made.close()
+
+
+def test_a_window_that_closed_before_its_event_came_is_no_change(monkeypatch):
+    from groundjump.platform.windows import watch
+
+    monkeypatch.setattr(watch, "_pid_of", lambda hwnd: 0)
+    made = ChangeWatch(lambda pid: False, uia=False)
+    made.follow(0, pinned=True)
+    try:
+        before = made.count
+        for event, hwnd in ((0x0003, 5), (0x0003, 0), (0x8003, 5)):
+            made._on_event(0, event, hwnd, 0, 0, 0, made._since)
+        assert made.count == before
     finally:
         made.close()

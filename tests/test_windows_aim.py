@@ -191,6 +191,7 @@ def test_waiting_for_a_change_ends_on_stop_and_on_a_change():
     from groundjump.platform.windows.watch import ChangeWatch
 
     watch = ChangeWatch(lambda pid: False, uia=False)
+    watch.follow(0, pinned=True)  # or every window that comes to the front of the real desktop meanwhile counts too
     try:
         before = watch.mark()
         assert watch.wait(before, 0.05) is False
@@ -203,7 +204,7 @@ def test_waiting_for_a_change_ends_on_stop_and_on_a_change():
         with pytest.raises(Cancelled):
             watch.wait(before, 5, token)
         assert time.perf_counter() - started < 0.2
-        assert watch.flush()
+        assert watch.flush(2)  # the usual 0.05 s are too short on a busy computer
     finally:
         watch.close()
     assert not watch._thread.is_alive()

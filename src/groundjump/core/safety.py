@@ -307,7 +307,7 @@ def _paint(ctx: Context, app: str) -> Verdict:
     window = ctx.window.rect if ctx.window else None
     if target and not is_canvas(target, window) and (target.clickable or target.role not in _VAGUE):
         return Verdict(CONFIRM, "unverified", f'draw with the mouse over {target.describe()} in "{title}"')
-    if any(app.startswith(name) for name in words.DRAWING_APPS):
+    if any(app.startswith(name) for name in words.DRAWING_APPS) and not (ctx.window and ctx.window.framed):
         return Verdict()
     grant = f"paint:{ctx.window.id if ctx.window else 0}"
     return Verdict(CONFIRM, "unverified", f'draw with the mouse in "{title}"', grant=grant, edit=True)
