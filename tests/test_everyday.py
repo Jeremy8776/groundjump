@@ -179,3 +179,36 @@ def test_more_ways_to_scroll(text, amount):
 
 def test_a_search_waits_for_the_rest_of_its_words():
     assert patience("search YouTube for jazz", True) > 0 and patience("refresh", True) == 0
+
+
+# ----------------------------------------------------- several windows, one app
+
+
+@pytest.mark.parametrize(("said", "app", "ending"), [
+    ("Word", "WINWORD", "Word"), ("Edge", "msedge", "Microsoft\u200b Edge"), ("Microsoft Edge", "msedge", "Microsoft Edge"),
+    ("File Explorer", "explorer", "File Explorer"), ("Google Chrome", "chrome", "Google Chrome"), ("PowerPoint", "POWERPNT", "PowerPoint"),
+    ("Visual Studio Code", "Code", "Visual Studio Code"), ("Firefox", "firefox", "Mozilla Firefox"),
+])  # fmt: skip
+def test_the_name_of_an_app_with_two_windows_is_the_front_most_other_one(said, app, ending):
+    windows = [Window(n, f"{name} \u2014 {ending}" if app == "firefox" else f"{name} - {ending}", app) for n, name in enumerate(("a", "b", "c"), 2)]
+    (action,) = fast(f"switch to {said}", screen(title="list - Notepad", app="notepad", others=windows))
+    assert action.do == "focus_window" and action.title == windows[0].title
+    (action,) = fast(f"switch to {said}", Snapshot(windows[0], [], windows))
+    assert action.title == windows[1].title
+
+
+def test_the_same_name_in_two_apps_is_not_clear():
+    others = [Window(2, "Plan - Word", "WINWORD"), Window(3, "Plan - Excel", "EXCEL")]
+    assert fast("switch to plan", screen(title="list - Notepad", app="notepad", others=others)) is None
+
+
+@pytest.mark.parametrize("order", ["go to system", "go to the system", "show system", "open system"])
+def test_a_page_of_the_settings_is_pressed_and_not_the_window_itself(order):
+    settings = screen(Element(1, "listitem", "System", actions=BUTTON), title="Settings", app="SystemSettings")
+    (action,) = fast(order, settings)
+    assert (action.do, action.id) == ("click", 1)
+
+
+def test_the_window_in_front_is_never_found_by_a_part_of_its_app():
+    settings = screen(Element(1, "button", "Display", actions=BUTTON), title="Settings", app="SystemSettings")
+    assert not any(action.do == "focus_window" for action in fast("go to system", settings) or [])

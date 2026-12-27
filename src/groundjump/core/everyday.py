@@ -200,7 +200,7 @@ def _visit(order: str, snapshot: Snapshot, has_app: Callable[[str], bool]) -> li
         return None
     verb, what = " ".join(match["v"].casefold().split()), match["what"]
     site = web.named_site(what)
-    window = find_window(what, snapshot.windows, front=snapshot.window)
+    window = other_window(what, snapshot)
     if window and not (site and not _shows(what, window)):
         return [Action("focus_window", title=window.title)]
     if element := _exact(what, snapshot):
@@ -208,6 +208,15 @@ def _visit(order: str, snapshot: Snapshot, has_app: Callable[[str], bool]) -> li
     if verb in _OPENS and (app := spoken_app(what, has_app)):
         return [Action("open", app=app)]
     return [Action("browse", url=site)] if site else None
+
+
+def other_window(what: str, snapshot: Snapshot) -> Window | None:
+    """The window in "go to ...". What has exactly that name on this screen wins over the window in front, and over a window
+    that only has the name as a part of its app's: "System" in Settings is a page, and not SystemSettings."""
+    on_screen = _exact(what, snapshot)
+    window = find_window(what, snapshot.windows, front=snapshot.window, loose=on_screen is None)
+    here = window and snapshot.window and window.id == snapshot.window.id
+    return None if on_screen and here else window
 
 
 def _shows(site: str, window: Window) -> bool:

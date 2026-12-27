@@ -50,3 +50,15 @@ def test_an_opposite_or_another_number_is_not_that_name(said, there):
 ])  # fmt: skip
 def test_a_misspelt_or_shortened_name_still_is(said, there):
     assert found(said, [button(there)]) == there
+
+
+@pytest.mark.parametrize(("said", "there"), [
+    ("align centre", "Align Center"), ("align center", "Align centre"), ("centre text", "Center text"), ("grey background", "Gray background"),
+    ("grey", "Gray"), ("customise", "Customize"), ("colour", "Color"), ("dialogue", "Dialog"), ("favourites", "Favorites"),
+])  # fmt: skip
+def test_british_and_american_spellings_are_one_name(said, there):
+    assert found(said, [button(there)]) == there and found(there, [button(said)]) == said
+
+
+def test_the_spelling_on_screen_wins_when_both_are_there():
+    assert found("press", [button("Great"), button("Grey")]) is None and found("gray", [button("Great"), button("Grey")]) == "Grey"
