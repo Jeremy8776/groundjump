@@ -22,7 +22,9 @@ from typing import Any
 
 from ..config import HOME
 from ..core.latency import whereabouts
-from . import native
+from ..core.shown import reading_seconds
+from . import native, problems
+from .bar import INK, PILL, CommandBar
 from .bubble import Bubble
 from .card import Card
 from .character import STATES, speech, words
@@ -31,9 +33,11 @@ from .pointer import Pointer
 from .sheet import Sheet
 
 KEY = "#010203"  # this exact colour is transparent
-PILL, INK, DIM = "#16181d", "#f2f3f5", "#9aa0aa"
+DIM = "#9aa0aa"
 NOTE, NOTE_INK = "#facc15", "#1a1a1a"
-HIGHLIGHT_SECONDS, MESSAGE_SECONDS, HINT_SECONDS = 0.9, 6.0, 9.0
+HIGHLIGHT_SECONDS, HINT_SECONDS = 0.9, 9.0
+MESSAGE_SECONDS = 6.0  # at least. A longer one stays until it can have been read
+RESTING = {"idle", "stopped", "error"}
 DESKTOP_SECONDS = 1.0  # how often it looks whether the screens have changed
 LEFT_OUT_SECONDS = 2.0  # at most, in case the engine never says that its picture is taken
 _sending = threading.Lock()
@@ -50,9 +54,11 @@ class Overlay:
         self.inbox: queue.Queue[dict[str, Any] | None] = queue.Queue()
         self.keys: dict[str, str] = {}
         self.state, self.text = "idle", ""
-        self.listening, self.name = "", ""  # "open", "muted", or "" without an open microphone
+        self.listening, self.name = "", ""  # "open", "muted", "push" (while a key is held), or "" without voice
         self.message, self.message_until = "", 0.0
         self.message_yours = self.text_yours = False  # the user's own words, which look different
+        self.card_is_new = False  # it came while the question was open, such as an answer to "help"
+        self.read_at = 0.0  # when the user will have read what it is doing
         self.hint_until = 0.0  # how long the bubble tells which keys there are
         self.highlight: tuple[list[int], str, float] | None = None
         self.labels: list[tuple[list[int], str, float]] = []
@@ -74,7 +80,7 @@ class Overlay:
         self.canvas = tk.Canvas(self.window, bg=KEY, highlightthickness=0, bd=0)
         self.canvas.pack(fill="both", expand=True)
         self._make_click_through()
-        self.bar = CommandBar(self)
+        self.bar = CommandBar(self, send)
         self.bubble = Bubble(self.root, self.scale) if companion else None
         self.card: Bubble | Card = self.bubble or Card(self.root, self.scale)
         self.pointer = Pointer(self.root, self.scale, self.bubble.middle) if self.bubble else None
@@ -180,7 +186,10 @@ class Overlay:
         mood, title, detail = self._words()
         card, hint = self.bubble.card, time.monotonic() < self.hint_until
         yours = self.message_yours if self.message else self.text_yours
-        self.bubble.say(mood, speech(mood, title, detail, message=bool(self.message), hint=hint, card=card, yours=yours))
+        read = time.monotonic() > self.read_at
+        self.bubble.say(
+            mood, speech(mood, title, detail, message=bool(self.message), hint=hint, card=card, new=self.card_is_new, read=read, yours=yours)
+        )
         self.bubble.avoid = [tuple(rect) for rect, _, _ in self.labels] + self.note_boxes
         if self.highlight:
             self.bubble.avoid.append(tuple(self.highlight[0]))
@@ -195,7 +204,8 @@ class Overlay:
         self.bubble.tick((at_work.x, at_work.y) if at_work else None)
 
     def _words(self) -> tuple[str, str, str]:
-        return words(self.state, self.text, self.message, self.listening, self.name, self.keys)
+        yours = bool(self.message) and self.message_yours
+        return words(self.state, self.text, self.message, self.listening, self.name, self.keys, yours=yours)
 
     def _expire(self) -> bool:
         now, before = time.monotonic(), (self.highlight, len(self.labels), self.message)
@@ -209,13 +219,17 @@ class Overlay:
     def handle(self, event: dict[str, Any]) -> None:
         kind, now = event.get("type"), time.monotonic()
         if kind == "status":
+            if self.state in RESTING and event["state"] not in RESTING and not self.message_yours:
+                self.message = ""  # about the order before, and this is a new one
             self.state, self.text, self.text_yours = event["state"], event.get("text", ""), event.get("yours", False)
+            self.read_at = now + reading_seconds(self.text)
             if self.state in {"acting", "confirm", "asking"}:
                 self._answered()
+                self.card_is_new = False
             if self.text and self.text == self.card.text:
                 self.text = ""  # the card says it already
-            elif self.state in {"stopped", "error", "idle"} and self.text:
-                self._tell(self.text)
+            elif self.state in RESTING and self.text:
+                self.tell(self.text)
                 self.text = ""
         elif kind == "highlight":
             self.highlight = (event["rect"], event["text"], now + HIGHLIGHT_SECONDS)
@@ -223,6 +237,7 @@ class Overlay:
             self.labels.append((event["rect"], event["text"], now + event["seconds"]))
         elif kind == "card":
             self._answered()
+            self.card_is_new = True
             if self.message == event["text"]:
                 self.message = ""
             self.card.show(event["text"], event["size"], event["seconds"], event["near"], 150 * self.scale, self.note_boxes)
@@ -242,10 +257,10 @@ class Overlay:
         elif kind in {"say", "heard", "hearing"}:
             if kind == "heard":
                 self.card.hide()  # the last answer has been read: this is about something new
-            self._tell(event["text"], yours=kind != "say")
+            self.tell(event["text"], yours=kind != "say")
         elif kind == "ignored":
             if self.state == "idle":
-                self._tell(event["text"], MESSAGE_SECONDS / 2)
+                self.tell(event["text"], MESSAGE_SECONDS / 2)
         elif kind == "clear":
             self.highlight = None
             if self.pointer:
@@ -257,7 +272,8 @@ class Overlay:
         elif kind == "command_bar":
             self.bar.toggle()
 
-    def _tell(self, text: str, seconds: float = MESSAGE_SECONDS, *, yours: bool = False) -> None:
+    def tell(self, text: str, seconds: float = 0.0, *, yours: bool = False) -> None:
+        seconds = seconds or (MESSAGE_SECONDS if yours else max(MESSAGE_SECONDS, reading_seconds(text)))
         self.message, self.message_until, self.message_yours = text, time.monotonic() + seconds, yours
 
     def _answered(self) -> None:
@@ -324,7 +340,7 @@ class Overlay:
 
     def _pill(self) -> None:
         mood, title, detail = self._words()
-        colour = STATES["listening" if mood == "idle" and self.listening else mood][0]
+        colour = STATES["listening" if mood == "idle" and self.listening == "open" else mood][0]
         s = self.scale
         centre = self.root.winfo_screenwidth() / 2 - self.left
         bottom = self.root.winfo_screenheight() - self.top - 70 * s
@@ -358,55 +374,6 @@ def rounded(canvas: tk.Canvas, x: float, y: float, w: float, h: float, r: float,
     return canvas.create_polygon(shape, smooth=True, **look)
 
 
-class CommandBar:
-    """A one-line box for typing an order without a terminal."""
-
-    def __init__(self, overlay: Overlay) -> None:
-        self.overlay = overlay
-        s = overlay.scale
-        self.window = tk.Toplevel(overlay.root, bg=PILL, padx=int(14 * s), pady=int(12 * s))
-        self.window.overrideredirect(True)
-        self.window.attributes("-topmost", True)
-        self.window.title("Groundjump command")
-        self.entry = tk.Entry(
-            self.window, font=("Segoe UI", 14), bg=PILL, fg=INK, insertbackground=INK, relief="flat", width=48
-        )
-        self.entry.pack()
-        self.entry.bind("<Return>", self._submit)
-        self.entry.bind("<Escape>", lambda _: self.hide())
-        self.window.bind("<FocusOut>", lambda _: self.hide())
-        self.window.withdraw()
-        self.shown = False
-
-    def toggle(self) -> None:
-        self.hide() if self.shown else self.show()
-
-    def show(self) -> None:
-        root, s = self.overlay.root, self.overlay.scale
-        self.window.update_idletasks()
-        wide, high = self.window.winfo_reqwidth(), self.window.winfo_reqheight()
-        x, y = (root.winfo_screenwidth() - wide) / 2, root.winfo_screenheight() - 200 * s
-        if self.overlay.bubble:
-            x, y = self.overlay.bubble.beside((wide, high))
-        self.window.geometry(f"+{round(x)}+{round(y)}")
-        self.window.deiconify()
-        self.window.lift()
-        self.window.focus_force()
-        self.entry.focus_set()
-        self.shown = True
-
-    def hide(self) -> None:
-        self.entry.delete(0, "end")
-        self.window.withdraw()
-        self.shown = False
-
-    def _submit(self, _: object) -> None:
-        text = self.entry.get().strip()
-        self.hide()
-        if text:
-            send({"type": "text", "text": text})
-
-
 _problems: set[str] = set()
 
 
@@ -414,10 +381,7 @@ def note_problem(what: str) -> None:
     """Once for each kind. Only the kind of error and the place in this program, never what was on show."""
     if what not in _problems:
         _problems.add(what)
-        with contextlib.suppress(OSError):
-            HOME.mkdir(exist_ok=True)
-            with (HOME / "overlay-problems.txt").open("a", encoding="utf-8") as file:
-                file.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {what}\n")
+        problems.write(what, HOME / problems.PLACE.name)
 
 
 def send(message: dict[str, Any]) -> None:
@@ -435,6 +399,7 @@ def main() -> None:
         make_dpi_aware()
     before = native.front() if native.WINDOWS else None
     overlay = Overlay()
+    overlay.root.report_callback_exception = lambda kind, exc, trace: note_problem(whereabouts(exc))
     overlay.root.update()
     if native.WINDOWS:
         native.give_back(before)

@@ -43,6 +43,74 @@ async def test_other_orders_may_come_in_between():
         assert "The user said: write to Andrew" in rig.model.requests[-1].user
 
 
+async def test_the_newest_stopped_order_is_the_one_that_goes_on():
+    async with Rig([WORK]) as rig:
+        await stopped(rig)
+        rig.platform.key_delay = 0.01
+        rig.engine.submit("press send then press bold")
+        await rig.until_asked()
+        rig.engine.stop()
+        await rig.finish()
+        rig.engine.submit("continue")
+        assert "Send" in await rig.until_asked()  # asked anew
+        rig.engine.decide(True)
+        assert (await rig.finish())["ok"]
+        assert rig.done[-2:] == ["click Send", "click Bold"] and len(rig.model.requests) == 1
+
+
+async def test_try_again_after_a_failure_goes_on_with_that_order():
+    async with Rig([say({"do": "wait", "ms": 1})] * 9 + [say(DONE)] * 9) as rig:
+        assert not (await rig.order("fill in the form for Andrew"))["ok"]
+        assert rig.engine.knows("try again")
+        rig.model.requests.clear()
+        await rig.order("try again")
+        told = rig.model.requests[0].user
+        assert "The user said: fill in the form for Andrew" in told and "Older orders" not in told
+        assert "then it failed" in told and "Now the user says: try again" in told
+
+
+@pytest.mark.parametrize("again", ["again", "Do that again.", "once more", "try again"])
+async def test_again_repeats_a_simple_order(again):
+    async with Rig() as rig:
+        await rig.order("press bold")
+        assert rig.engine.knows(again) and (await rig.order(again))["ok"]
+        assert rig.done == ["click Bold"] * 2 and not rig.model.requests
+
+
+async def test_again_repeats_an_order_for_the_model():
+    async with Rig([say(DONE)] * 2) as rig:
+        await rig.order("write a poem")
+        await rig.order("again")
+        told = rig.model.requests[1].user
+        assert "The user said: write a poem" in told and "Older orders" not in told
+
+
+async def test_again_asks_again():
+    async with Rig() as rig:
+        for order in ("press send", "again"):
+            rig.engine.submit(order)
+            await rig.until_asked()
+            rig.engine.decide(True)
+            await rig.finish()
+        assert len(rig.of("confirm")) == 2 and rig.done == ["click Send"] * 2
+
+
+async def test_again_with_nothing_before_is_an_ordinary_order():
+    async with Rig([say(DONE)]) as rig:
+        assert not rig.engine.knows("again")
+        await rig.order("again")
+        assert "The user said: again" in rig.model.requests[0].user
+
+
+async def test_an_older_order_is_shown_with_how_it_ended():
+    async with Rig([say({"do": "wait", "ms": 1})] * 9 + [say(DONE)] * 9) as rig:
+        await rig.order("fill in the form")
+        rig.model.requests.clear()
+        await rig.order("write a poem")
+        told = rig.model.requests[0].user
+        assert "'fill in the form' (error" in told and "all finished" not in told
+
+
 async def test_continue_with_nothing_to_continue_is_an_ordinary_order():
     async with Rig([say(DONE), say(DONE)]) as rig:
         await rig.order("write to Andrew")
@@ -98,3 +166,14 @@ async def test_clicks_through_accessibility_do_not_wait_and_endless_typing_is_re
         rig.platform.last_input = lambda: time.monotonic() + 1
         await rig.order("bold, then hello")
         assert rig.done == ["click Bold"] and "using the keyboard" in rig.model.requests[-1].user
+
+
+async def test_try_again_is_about_the_last_order_and_not_an_older_one_that_failed():
+    async with Rig([WORK, say(DONE)]) as rig:
+        await stopped(rig)
+        await rig.order("press bold")
+        for number in (2, 3):
+            await rig.order("try again")
+            assert rig.done.count("click Bold") == number and len(rig.model.requests) == 1
+        await rig.order("continue")
+        assert "The user said: write to Andrew" in rig.model.requests[-1].user

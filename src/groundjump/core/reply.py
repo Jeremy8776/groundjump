@@ -44,6 +44,7 @@ class Reply:
         self._parser = ActionStream()
         self._idle_since = time.monotonic()  # when the last line was complete
         self.started_writing = False
+        self.wrote_at = 0.0  # when the last piece came, because its lines may take long to carry out
 
     def waiting(self) -> str:
         """What the user is waiting for, or "" when it has only just begun."""
@@ -75,6 +76,7 @@ class Reply:
                     if chunk is None:
                         break
                     left -= len(chunk)
+                    self.wrote_at = time.monotonic()
                     if not self.started_writing:
                         self.started_writing = True
                         trace.add("model_first_token", trace.now_ms() - started)

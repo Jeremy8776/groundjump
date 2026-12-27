@@ -7,6 +7,7 @@ import pytest
 from helpers import Rig, say
 
 from groundjump import textsize
+from groundjump.core import takeover
 from groundjump.core.elements import Rect
 from groundjump.core.events import Events
 from groundjump.core.shown import GRACE_SECONDS, SIZES, START_SIZE, Shown
@@ -291,7 +292,8 @@ def test_the_hand_that_gave_the_order_gets_a_moment():
     assert not any(Takeover().feed(n / 100, (n * 9, 0, 0), False) for n in range(100))
 
 
-async def test_moving_the_mouse_stops_the_task_and_says_why():
+async def test_moving_the_mouse_stops_the_task_and_says_why(monkeypatch):
+    monkeypatch.setattr(takeover, "ARM_AFTER", 0.2)  # the moment itself is tested above, on a clock of its own
     x = 0
 
     def pointer():
@@ -308,7 +310,7 @@ async def test_moving_the_mouse_stops_the_task_and_says_why():
             assert time.monotonic() - started < 3
             rig.engine.submit("press send")  # waiting for a yes: the mouse is the user's
             await rig.until_asked()
-            await asyncio.sleep(1.5)
+            await asyncio.sleep(0.8)  # more than twice as long as it takes while a task works
             assert rig.engine.waiting_for == "confirm"
         finally:
             watch.close()

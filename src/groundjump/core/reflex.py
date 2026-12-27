@@ -33,6 +33,7 @@ from .cancel import Cancelled, CancelToken
 from .elements import Element, Snapshot, clip
 from .evidence import HOLD_S, Evidence, Key, Wait, key
 from .matching import ACCEPT, find, normalise, score, written
+from .steps import counted
 from .task import Outcome, Task
 
 if TYPE_CHECKING:
@@ -63,6 +64,8 @@ async def repeat(ex: Executor, task: Task, action: Action, snap: Snapshot) -> Ou
     try:
         outcome = await loop.run()
     except Cancelled:
+        if task.stop_token.cancelled:
+            raise  # what is left stays as it is, for "continue"
         loop.why, outcome = "interrupted by the user", Outcome.LOOK
     except PlatformError as exc:
         loop.why, loop.failed, outcome = f"failed: {exc}", True, Outcome.LOOK
@@ -169,8 +172,9 @@ class _Loop:
             if not answer:
                 self.why = "the user said no"
                 return Outcome.DENIED
+            self.snap = await self.ex.worker.run(self.platform.snapshot)
             again = await self.ex.worker.run(self._read, element)
-            if again is None or again.target is None or not again.target.same_target(target):
+            if again is None or again.target is None or not verdict.same_question(safety.check(click, again)):
                 self.why, self.failed = "the screen changed while waiting for a yes", True
                 return Outcome.LOOK
             context, target = again, again.target
@@ -182,6 +186,8 @@ class _Loop:
         if not self.presses:
             task.trace.mark("first_action")
         self.presses += 1
+        if self.counted and task.left:  # a simple order that is stopped or put off now has only the rest to do
+            task.left[:1] = counted(action, self.cap - self.presses)
         self.pressed = target
         if target.rect:
             ex.events.pointer(target.rect.center, action.how)
@@ -262,14 +268,14 @@ def _shows(text: str, snap: Snapshot) -> bool:
     """Whether the words that end the loop are on the screen: as a name, or inside a text or value."""
     if (exact := written(text)) and exact[2] is not None:  # edit "Target" = "Finished"
         role, name, value = exact
-        return any(e.role == role and e.name == name and e.value == value and not e.password for e in snap.elements)
+        return any(e.role == role and e.name == name and e.value == value and not e.secret for e in snap.elements)
     wanted = normalise(exact[1] if exact else text)
     if not wanted:
         return False
     for e in snap.elements:
         if e.clickable and not e.enabled:
             continue  # a greyed out "Finish" is often there from the start
-        for said in (normalise(e.name), "" if e.password else normalise(e.value)):
+        for said in (normalise(e.name), "" if e.secret else normalise(e.value)):
             if score(wanted, said) >= ACCEPT or f" {wanted} " in f" {said} ":
                 return True
     return False

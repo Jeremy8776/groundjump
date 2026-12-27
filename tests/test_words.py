@@ -139,6 +139,19 @@ def fast(text):
         ("type a quick brown fox", Action("type", text="a quick brown fox")),
         ("set subject to Lunch then dinner", Action("set", id=1, text="Lunch then dinner")),
         ("undo that", Action("key", keys="ctrl+z")),
+        ("undo twice", Action("key", keys="ctrl+z", times=2)),
+        ("press enter twice", Action("key", keys="enter", times=2)),
+        ("press tab six times", Action("key", keys="tab", times=6)),
+        ("enter twice", Action("key", keys="enter", times=2)),
+        ("press down twelve times", Action("key", keys="down", times=12)),
+        ("scroll down twice", Action("scroll", dir="down", amount=8)),
+        ("scroll down 40 times", Action("scroll", dir="down", amount=50)),
+        ("scroll down a page", Action("scroll", dir="down", amount=10)),
+        ("scroll to the bottom of the page", Action("scroll", dir="bottom", amount=4)),
+        ("scroll all the way up", Action("scroll", dir="top", amount=4)),
+        ("um, let's scroll down", Action("scroll", dir="down", amount=4)),
+        ("open the notepad app", Action("open", app="notepad")),
+        ("I'd like to open my notepad", Action("open", app="notepad")),
         ("open notepad", Action("open", app="notepad")),
         ("Can you open Gmail?", Action("browse", url="https://mail.google.com/")),
         ("open bbc.co.uk", Action("browse", url="https://bbc.co.uk")),
@@ -160,7 +173,7 @@ def test_simple_orders(text, expected):
     assert fast(text) == [expected]
 
 
-@pytest.mark.parametrize("text", ["write Andrew an email", "play some music", "start sending it", "open the pod bay doors", "minimise the risk", "move the third paragraph to the top", "press the thing on the left", "copy", "", "send it to Bob"])
+@pytest.mark.parametrize("text", ["write Andrew an email", "play some music", "start sending it", "open the pod bay doors", "minimise the risk", "move the third paragraph to the top", "press the thing on the left", "copy", "", "send it to Bob", "undo 0 times", "scroll to the top twice", "scroll down to the comments"])
 def test_anything_else_is_for_the_model(text):
     assert fast(text) is None
 
@@ -182,6 +195,23 @@ def test_short_answers():
     assert clean("OK, can you please press send now?") == "press send"
 
 
+@pytest.mark.parametrize("text", [
+    "stop typing", "Stop writing that, please.", "stop scrolling", "stop clicking", "stop drawing now", "stop talking", "stop doing that",
+    "please stop doing that", "stop what you're doing", "stop what you are doing", "Stop right there!", "stop immediately", "stop the task",
+    "that's enough", "That’s enough, thanks.", "okay, that's enough",
+])  # fmt: skip
+def test_stopping_what_groundjump_does(text):
+    assert is_stop(text)
+
+
+@pytest.mark.parametrize("text", [
+    "stop the music", "stop the timer", "stop sharing", "stop recording", "wait", "hold on", "hang on", "don't stop", "don't stop typing",
+    "stop typing notifications", "stop writing the letter and open Chrome", "that's enough milk", "is that enough", "press stop", "stop " + "that " * 5000 + "bus",
+])  # fmt: skip
+def test_what_is_not_a_stop(text):
+    assert not is_stop(text)
+
+
 def test_places_meet_without_gaps_and_stay_on_the_screen():
     screen = Rect(-1081, 0, 1081, 1901)
     left, right = placed(screen, "left"), placed(screen, "bottom_right")
@@ -194,6 +224,26 @@ def test_a_window_name_must_be_clear():
     windows = [Window(1, "Plan - Word", "word"), Window(2, "Plan - Excel", "excel"), Window(3, "Inbox - Google Chrome", "chrome")]
     assert find_window("google chrome", windows).id == 3 and find_window("plan", windows) is None
     assert find_window("the word window", windows).id == 1 and find_window("my", windows) is None
+
+
+def test_another_window_than_the_one_in_front_is_wanted():
+    front, other = Window(1, "Inbox - Google Chrome", "chrome"), Window(2, "News - Google Chrome", "chrome")
+    windows = [front, Window(3, "Mail", "mail"), other]
+    assert find_window("Google Chrome", windows, front) is other and find_window("Google Chrome", windows) is front
+    assert find_window("Inbox - Google Chrome", windows, front) is front
+    third = Window(4, "Old news - Google Chrome", "chrome")
+    assert find_window("news", [*windows, third], front) is None  # two are as good
+
+
+def test_a_loose_name_finds_no_window():
+    windows = [Window(1, "Mail", "mail"), Window(2, "Passwords - Vault", "vaultkeeper"), Window(3, "Sheet", "excel")]
+    for name in ("word", "eep", "Mail (screen 2) extra", "(screen 2)", "", "the", "keep"):
+        assert find_window(name, windows) is None, name
+
+
+def test_a_title_that_was_cut_short_still_counts():
+    windows = [Window(1, "Minutes of the meeting about the new office - Word", "word")]
+    assert find_window("Minutes of the meeting abo...", windows).id == 1
 
 
 def test_place_names_from_a_model():
@@ -304,3 +354,14 @@ def test_several_presses(text, expected):
 ])  # fmt: skip
 def test_several_presses_only_when_clear(text):
     assert plan(text, ROWS, {}) is None
+
+
+def test_again_keeps_the_symbols_of_a_name():
+    from groundjump.core import fastpath
+    from groundjump.core.elements import Snapshot, Window
+
+    snap = Snapshot(Window(1, "Tags", "tags"), els("C", "C++"))
+    (action,) = fastpath.plan("press C++ again", snap, {}, lambda name: False)
+    assert snap.by_id(action.id).name == "C++"
+    (action,) = fastpath.plan("Open notepad++ Again.", snap, {}, lambda name: name.casefold() in {"notepad", "notepad++"})
+    assert action.do == "open" and action.app.casefold() == "notepad++"

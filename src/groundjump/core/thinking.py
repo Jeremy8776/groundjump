@@ -13,7 +13,7 @@ import time
 from typing import TYPE_CHECKING
 
 from ..commands.base import CommandRegistry
-from ..models.base import Model
+from ..models.base import Model, ModelError
 from ..platform.base import Platform
 from . import reading
 from .actions import Action, ActionError
@@ -61,6 +61,10 @@ class Thinking:
         """A turn, on a look at the screen that may not have held still yet. If it did not, the turn starts
         again on the newer screen, and nothing from the old reply is done."""
         assert self.model
+        before = self.model.caps
+        await self.model.ready()
+        if self.model.caps != before:
+            self.eyes.meet(self.model)
         paid, asked = self.model.caps.paid, (task.want_picture, task.zoom)  # making a request uses them up, and the next one needs them as much
         interrupts = 1 if paid else MAX_RESTARTS
         while True:
@@ -83,8 +87,8 @@ class Thinking:
     def _others(self, task: Task) -> list[str]:
         """Older orders, which the model must not do again. Without those given again now in the same words: to be told
         both "do this" and "never do this again" makes a model go in circles."""
-        again = tuple(f"{as_listed(goal)} (" for goal in task.goals)
-        return [line for line in self._earlier if not line.startswith(again)]
+        again = [as_listed(goal) for goal in task.goals]
+        return [line for line in self._earlier if not any(goal in line for goal in again)]
 
     async def _turn(self, task: Task, look: Look, guarded: bool) -> Outcome:
         """One model reply. Its actions run while the rest of the reply is still being written. `guarded`: until the first
@@ -116,6 +120,8 @@ class Thinking:
                 if item is END:
                     break
                 if isinstance(item, Cut):
+                    if not reply.started_writing:  # asking again would cost the same, for nothing
+                        raise ModelError(f"{self.model.name} used up its limit on thinking before it wrote a word. Try a lower --effort")
                     task.trace.step("cut")
                     return task.trouble(item.advice, "cut")
                 if isinstance(item, Exception):
@@ -138,7 +144,7 @@ class Thinking:
                 reply.ran()
         finally:
             if reply.started_writing:
-                self._answered_at = time.monotonic()
+                self._answered_at = reply.wrote_at
             reader.cancel()
             if guard:
                 guard.cancel()

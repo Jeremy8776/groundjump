@@ -264,6 +264,42 @@ def test_captions_go_along_but_questions_and_answers_stand_still():
     assert said("idle", message="Stopped.")[1] == Speech("Stopped.", calm=True)
 
 
+def test_a_key_that_does_not_work_is_not_offered():
+    def hint(listening, **keys):
+        return words("confirm", "OK?", "", listening, "Bob", {"approve": "", "deny": "", **keys})[2]
+
+    assert hint("open", deny="ctrl+alt+n") == 'Say "Bob, yes".  No: ctrl+alt+n'
+    assert hint("open") == 'Say "Bob, yes".'
+    assert hint("push", talk="f9", approve="ctrl+alt+y") == "Hold F9 and say yes, or ctrl+alt+y."
+    assert hint("push", talk="", approve="ctrl+alt+y") == "Yes: ctrl+alt+y.  Or type yes or no in the terminal."
+
+
+def test_the_words_of_a_long_wait_go_once_they_have_been_read():
+    def shown(read, message="", **more):
+        look = {"message": bool(message), "hint": False, "card": None, **more}
+        return speech("waiting", "Waiting", message or "Waiting until \u201cReady\u201d shows", read=read, **look)
+
+    assert "Ready" in shown(False).title and shown(True) is None
+    assert shown(True, "I cannot read it now.").title == "I cannot read it now."
+    assert shown(True, card=("My steps so far:", 2)).step == 2
+
+
+@pytest.mark.parametrize("listening", ["muted", ""])
+def test_nobody_is_told_to_say_yes_when_nobody_listens(listening):
+    everything = {"talk": "f9", "approve": "ctrl+alt+y", "deny": "ctrl+alt+n", "command_bar": "ctrl+alt+enter"}
+    hint = words("confirm", "OK?", "", listening, "Bob", everything)[2]
+    assert hint == "Yes: ctrl+alt+y.  No: ctrl+alt+n.  Or type yes or no after ctrl+alt+enter."
+    assert words("confirm", "OK?", "", listening, "Bob", {})[2] == "Type yes or no in the terminal."
+
+
+def test_help_shows_during_a_question_with_the_question_under_it():
+    card = ("Say, for example: scroll down", 2)
+    confirm = speech("confirm", "OK to press Send?", "Say yes.", message=False, hint=False, card=card, new=True)
+    assert confirm.title == card[0] and confirm.detail == "OK to press Send?\nSay yes."
+    asking = speech("asking", "Question", "Which Andrew?", message=False, hint=False, card=card, new=True)
+    assert asking.title == card[0] and asking.detail == "Which Andrew?"
+
+
 def test_the_users_own_words_do_not_look_like_an_answer():
     mine = Speech("\u201cscroll down\u201d", yours=True)
     assert said("thinking", "scroll down", yours=True)[1] == mine

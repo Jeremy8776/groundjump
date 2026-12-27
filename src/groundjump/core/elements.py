@@ -1,7 +1,8 @@
 """What the engine knows about the screen: windows, elements, and a text rendering for models.
 
 A Snapshot is plain data from any platform backend. `Element.handle` is the backend's own
-reference and must only be used by that backend. Password values never enter a Snapshot.
+reference and must only be used by that backend. The value of a password field never enters a Snapshot. A page can show a
+password as ordinary text, and then the name of the field says that its value is `secret`: no model is told it.
 """
 
 from __future__ import annotations
@@ -11,9 +12,12 @@ import time
 from dataclasses import dataclass, field
 from typing import Any
 
+from . import safety_words as words
+from .private import HIDDEN
 from .screens import Screen, for_model, screen_at
 
 CLICKABLE = frozenset({"click", "toggle", "select", "expand"})
+EDITABLE = frozenset({"edit", "document", "combobox", "spinner"})
 MAX_NAME = 120
 MAX_VALUE = 200
 
@@ -55,6 +59,7 @@ class Window:
     app: str = ""  # process name without extension, lower case
     pid: int = 0
     rect: Rect | None = None
+    framed: bool = False  # a Store app of Windows. Its name may add a question, never save one
 
 
 @dataclass(frozen=True)
@@ -82,6 +87,11 @@ class Element:
     def title(self) -> str:
         return self.name or self.hint
 
+    @property
+    def secret(self) -> bool:
+        """A field for a password, a PIN or a recovery phrase, also while the page shows what is in it."""
+        return self.password or (self.role in EDITABLE and bool(words.SECRET_FIELD.search(words.plain(self.title))))
+
     def same_target(self, other: Element) -> bool:
         """True if this still looks like the thing the decision was made about."""
         return self.role == other.role and self.name == other.name and self.password == other.password
@@ -94,7 +104,7 @@ class Element:
         if self.password:
             parts.append("password-field")
         elif self.value and self.value != self.name:
-            parts.append("value=" + quote(self.value, MAX_VALUE))
+            parts.append("value=" + quote(HIDDEN if self.secret else self.value, MAX_VALUE))
         if self.role == "edit" and "set" not in self.actions and self.enabled and not self.password:
             parts.append("read-only")
         if self.checked is not None:
@@ -181,20 +191,22 @@ def anchors(target: Element, elements: list[Element], count: int = 1) -> list[El
     for e in elements:
         seen[e.role, e.name] = seen.get((e.role, e.name), 0) + 1
     box = target.rect
-
-    def distance(e: Element) -> int:
-        r = e.rect
-        assert r is not None
-        across = max(r.x - (box.x + box.w), box.x - (r.x + r.w), 0)
-        down = max(r.y - (box.y + box.h), box.y - (r.y + r.h), 0)
-        return across + 10 * down  # the same row is much nearer than the next one
-
     unique = [
         e for e in elements
         if e.id != target.id and e.name and e.rect and e.rect.area and seen[e.role, e.name] == 1
         and not e.rect.contains(box)  # the list itself moves its contents when it scrolls
     ]  # fmt: skip
-    return sorted(unique, key=distance)[:count]
+    return sorted(unique, key=lambda e: apart(e, target))[:count]
+
+
+def apart(one: Element, other: Element) -> int:
+    """How far apart two elements are. The same row is much nearer than the next one."""
+    a, b = one.rect, other.rect
+    if a is None or b is None:
+        return 1 << 30
+    across = max(a.x - (b.x + b.w), b.x - (a.x + a.w), 0)
+    down = max(a.y - (b.y + b.h), b.y - (a.y + a.h), 0)
+    return across + 10 * down
 
 
 def clip(text: str, limit: int) -> str:

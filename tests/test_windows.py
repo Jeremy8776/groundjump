@@ -53,6 +53,52 @@ def test_a_taken_stop_key_prevents_starting():
     third.close()
 
 
+@pytest.fixture
+def pretend_keys(monkeypatch):
+    """No key is registered. `taken` are the numbers of those that another app has."""
+    taken = set()
+
+    def register(self, number, keys):
+        parse_chord(keys)
+        return number not in taken
+
+    monkeypatch.setattr(WindowsHotkeys, "_register", register)
+    return taken
+
+
+def _start(**keys):
+    bindings, hotkeys = KeyBindings(**keys), WindowsHotkeys()
+    try:
+        return bindings, hotkeys.start(bindings, KeyHandlers(stop=lambda: None))
+    finally:
+        hotkeys.close()
+
+
+@pytest.mark.parametrize("name", ["talk", "command_bar", "approve", "deny"])
+def test_a_typo_in_another_key_does_not_blame_the_stop_key(pretend_keys, name):
+    bindings, problems = _start(**{name: "ctrl+alt+yes"})
+    (problem,) = problems
+    assert f'{name} = "ctrl+alt+yes"' in problem and "config.toml" in problem and "'yes'" in problem
+    assert getattr(bindings, name) == "" and bindings.stop  # so nobody is told to press it
+
+
+def test_a_typo_in_the_stop_key_says_so_and_names_the_right_file(pretend_keys):
+    for wrong, says in (("ctrl+alt+banana", "is not a key"), ("", "no stop key")):
+        with pytest.raises(PlatformError, match=says) as caught:
+            _start(stop=wrong)
+        assert "config.toml" in str(caught.value) and "taken" not in str(caught.value)
+
+
+def test_a_taken_key_is_not_offered_any_more(pretend_keys):
+    pretend_keys.add(4)
+    bindings, (problem,) = _start()
+    assert bindings.approve == "" and bindings.deny and "ctrl+alt+y is taken" in problem and "approve under [keys]" in problem
+    pretend_keys.add(1)
+    with pytest.raises(PlatformError, match="taken") as caught:
+        _start()
+    assert "groundjump.toml" not in str(caught.value) and "config.toml" in str(caught.value)
+
+
 # ------------------------------------------------------------------ desktop
 
 GO = CancelToken()
@@ -199,6 +245,22 @@ def test_moving_the_window(platform, demo):
     finally:
         layout._restore(demo.hwnd)
         layout._move(demo.hwnd, before)
+
+
+@pytest.mark.desktop
+def test_a_minimised_window_and_one_with_a_dialog_come_to_the_front(platform):
+    """Brings the test window to the front for about a second."""
+    window = platform.snapshot().window
+    platform.arrange_window(window, "minimise")
+    platform.focus_window(window)
+    assert win32.root(win32.foreground()) == window.id and not layout.user32.IsIconic(window.id)
+    platform.click(named(platform, "Show dialog"), "left", GO)
+    time.sleep(0.3)
+    platform.focus_window(window)  # Windows takes no input there while the dialog is open
+    assert platform.snapshot().window.title == "Test dialog"
+    platform.press("escape", 1, GO)
+    time.sleep(0.2)
+    assert platform.snapshot().window.id == window.id
 
 
 @pytest.mark.desktop

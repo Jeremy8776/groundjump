@@ -3,7 +3,8 @@ XTEST, so input looks like a real keyboard to every app. No process is started f
 
 The Display is not thread safe, so every use goes through one lock. `pointer()` may come from any thread.
 Characters that the keyboard layout lacks are put on spare key codes for the time of one `type_text`, then
-the layout is put back.
+the layout is put back. An app reads each key with the layout of the moment it gets round to it, so a spare key
+is never emptied or used again before the app has taken in what was typed with it.
 """
 
 from __future__ import annotations
@@ -254,13 +255,50 @@ class X11:
             if turn + 1 < times:
                 cancel.sleep(0.012)
 
+    def _caps_lock(self) -> bool:
+        with self.lock:
+            return bool(self.root.query_pointer().mask & self.X.LockMask)
+
+    @contextmanager
+    def caps_lock_off(self, syms: dict[int, tuple[int, int]]) -> Iterator[None]:
+        """With Caps Lock on, apps turn the letters round, also those on borrowed keys. So it goes off while typing."""
+        if not self._caps_lock():
+            yield
+            return
+        code, index = syms.get(self.keysym("Caps_Lock"), (0, 0))
+
+        def tap() -> None:
+            with self.lock:
+                self._key(code, True)
+                self._key(code, False)
+                self.display.sync()
+
+        if code and not index:
+            tap()
+        if self._caps_lock():
+            raise PlatformError("please turn Caps Lock off first")
+        try:
+            yield
+        finally:
+            if not self._caps_lock():  # the user may have pressed it meanwhile
+                tap()
+
     def type_text(
-        self, text: str, cancel: CancelToken, guard: Guard, newline: Callable[[], None], pace: Callable[[int], None]
-    ) -> None:
+        self, text: str, cancel: CancelToken, guard: Guard, newline: Callable[[], None], pace: Callable[[int], None],
+        taken: Callable[[int], None],
+    ) -> None:  # fmt: skip
         """Checks `guard` before every character, so nothing goes to a window that came to the front. Calls
-        `pace` with the number of characters sent after every few, so the caller can wait for the app."""
+        `pace` with the number of characters sent after every few, so the caller can wait for the app. `taken`
+        waits until the app has taken in that many, and is called before a borrowed key changes."""
         self.wait_for_free_modifiers(cancel)
         syms, spare = self._layout()
+        with self.caps_lock_off(syms):
+            self._type(text, cancel, guard, newline, pace, taken, syms, spare)
+
+    def _type(
+        self, text: str, cancel: CancelToken, guard: Guard, newline: Callable[[], None], pace: Callable[[int], None],
+        taken: Callable[[int], None], syms: dict[int, tuple[int, int]], spare: list[int],
+    ) -> None:  # fmt: skip
         shift = syms[self.keysym("Shift_L")][0]
         borrowed: dict[int, int] = {}  # keysym -> spare key code
         sent = 0
@@ -273,9 +311,12 @@ class X11:
                 if char == "\n":
                     newline()
                     continue
-                sent += 1
                 sym = self.XK.string_to_keysym("Tab") if char == "\t" else self._char_keysym(char)
+                if sym not in syms and sym not in borrowed and borrowed and len(borrowed) == len(spare):
+                    taken(sent)  # every spare key is in use, and the oldest is about to change
+                    borrowed.pop(next(iter(borrowed)))
                 code, index = syms.get(sym) or (self._borrow(sym, borrowed, spare), 0)
+                sent += 1
                 with self.lock:
                     if index:
                         self._key(shift, True)
@@ -284,11 +325,12 @@ class X11:
                     if index:
                         self._key(shift, False)
                     self.display.flush()
+            if borrowed:
+                taken(sent)
         finally:
             with self.lock:
                 self.display.sync()
                 if borrowed:
-                    time.sleep(0.05)  # apps read a key with the layout of the moment, so let them read the last ones
                     for code in borrowed.values():
                         self.display.change_keyboard_mapping(code, [(0, 0)])
                     self.display.sync()
@@ -299,10 +341,6 @@ class X11:
         if not spare:
             raise PlatformError("the keyboard layout has no free key for that character")
         with self.lock:
-            if len(borrowed) == len(spare):  # every spare key is in use: let the app catch up, then reuse one
-                self.display.sync()
-                time.sleep(0.05)
-                borrowed.pop(next(iter(borrowed)))
             code = next(c for c in spare if c not in borrowed.values())
             self.display.change_keyboard_mapping(code, [(sym, sym)])
             self.display.sync()

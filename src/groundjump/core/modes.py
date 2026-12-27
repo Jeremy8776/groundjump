@@ -18,7 +18,7 @@ from urllib.parse import urlsplit
 
 from ..addresses import ONLINE, is_numeric
 from ..addresses import place as network
-from . import editing
+from . import chats, editing
 from . import safety_words as words
 from .elements import Snapshot, Window
 
@@ -47,7 +47,7 @@ def described(mode: str) -> str:
 
 def place(app: str, window: Window | None, snapshot: Snapshot) -> str:
     """A name for the program, or for the site in a browser, where steps that cannot be read may go unasked, or ""."""
-    if window is None or not app or app in _ELSEWHERE:
+    if window is None or window.framed or not app or app in _ELSEWHERE:
         return ""
     if app not in words.BROWSERS:
         return "" if _INSTALLER.search(f"{app} {window.title.casefold()}") else f"{app}:{window.pid or window.id}"
@@ -56,6 +56,6 @@ def place(app: str, window: Window | None, snapshot: Snapshot) -> str:
     host = (parts.hostname or "").casefold()
     if "." not in host or network(url) != ONLINE or is_numeric(host):  # no address, or a router
         return ""
-    if _PAGES.search(f"{host}{parts.path}".casefold()):
+    if _PAGES.search(f"{host}{parts.path}".casefold()) or chats.page(url):
         return ""
     return f"{app}:{host}"

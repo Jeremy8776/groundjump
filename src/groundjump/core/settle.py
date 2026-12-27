@@ -82,7 +82,7 @@ class Settler:
             seen = trace.now_ms() if hint else None
             snap, took = await self._snapshot()
             while snap.signature() == old:
-                if task.inbox or trace.now_ms() - started >= self.change_ms:
+                if task.steered or trace.now_ms() - started >= self.change_ms:
                     return Look(snap)  # no visible effect, or one too slow to wait for
                 await asyncio.sleep(self.step_s)  # it said so, but the elements do not show it yet
                 snap, took = await self._snapshot()
@@ -114,7 +114,7 @@ class Settler:
                     look = self._again(task, look, stale)
 
     def _again(self, task: Task, look: Look, stale: Stale) -> Look:
-        if task.inbox or task.trace.now_ms() - look.started >= self.limit_ms:
+        if task.steered or task.trace.now_ms() - look.started >= self.limit_ms:
             return Look(stale.newer)  # a screen that never holds still is used as it is at the limit
         return Look(stale.newer, self._confirm(task, stale.took), look.started, look.restarts + 1)
 
@@ -132,7 +132,7 @@ class Settler:
         return future
 
     async def _changed(self, task: Task, seconds: float) -> bool | None:
-        if task.inbox:
+        if task.steered:
             return False
         try:
             return await self.worker.run(self.platform.changed, seconds, task.action_token)

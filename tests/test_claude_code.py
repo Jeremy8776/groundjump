@@ -2,7 +2,9 @@
 
 import asyncio
 import json
+import os
 import sys
+import time
 
 import pytest
 
@@ -171,3 +173,20 @@ def test_picking_a_model(tmp_path):
     assert "* 2. claude:haiku" in choice.listing(found, "claude:haiku")
     choice.remember("claude:haiku", tmp_path / "x" / "m.txt")
     assert choice.remembered(tmp_path / "x" / "m.txt") == "claude:haiku"
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="npm installs a .cmd file on Windows only")
+async def test_stopping_the_program_that_npm_installed_ends_it_and_does_not_hang(claude, tmp_path):
+    claude("slow")
+    (tmp_path / "claude.cmd").write_text(f'@echo off\r\n"{sys.executable}" "%~dp0claude.py" %*\r\n')
+    model = ClaudeCode(program=[str(tmp_path / "claude.cmd")])
+    model._signed_in = True
+    stream = model.stream(Request("S", "USER"))
+    assert await anext(stream) == "a"
+    started = time.monotonic()
+    await stream.aclose()
+    await model._tidied()
+    await model.close()
+    assert time.monotonic() - started < 8
+    with pytest.raises(OSError):  # the program below the .cmd is gone as well
+        os.kill(claude.seen()[0]["pid"], 0)

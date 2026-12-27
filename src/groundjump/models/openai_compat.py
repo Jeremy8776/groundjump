@@ -9,16 +9,18 @@ from __future__ import annotations
 
 import base64
 from collections.abc import AsyncIterator
+from contextlib import aclosing
 from dataclasses import dataclass
 from typing import Any
 
 import httpx
 
 from ..addresses import HERE, ONLINE, place
-from .base import LARGE, Model, ModelCaps, ModelError, ReplyCut, Request
-from .http import BadRequest, new_client, post_stream, read_sse
+from .base import LARGE, Model, ModelCaps, ModelError, ReplyCut, Request, with_thinking
+from .http import RETRIES, BadRequest, TooLarge, events, lower_limit_may_pass, new_client
 
 _OPTIONAL = ("reasoning_effort", "stream_options", "temperature")
+_ADDRESS = "Is the address right? It usually ends in /v1"
 
 
 @dataclass(frozen=True)
@@ -69,6 +71,7 @@ class OpenAICompatible(Model):
         self._key = key
         self._client = client or new_client()
         self._refused: set[str] = set()
+        self._room = True  # may the limit be raised for thinking? Not above what the server or the account allows
 
     def _headers(self) -> dict[str, str]:
         return {"Authorization": f"Bearer {self._key}"} if self._key else {}
@@ -87,28 +90,36 @@ class OpenAICompatible(Model):
         }
         if self.effort:
             body["reasoning_effort"] = self.effort
+            if self._room and "reasoning_effort" not in self._refused:
+                body[self.preset.token_field] = with_thinking(request, self.effort)
         if not self.preset.paid:
             body["temperature"] = 0  # reasoning models at OpenAI do not take it
         return {k: v for k, v in body.items() if k not in self._refused}
 
     async def stream(self, request: Request) -> AsyncIterator[str]:
+        lowered = False
         while True:
             body = self._body(request)
             try:
-                async with post_stream(
-                    self._client, f"{self.base}/chat/completions", self._headers(), body, self.preset.label
-                ) as response:
-                    async for event in read_sse(response):
+                async with aclosing(events(
+                    self._client, f"{self.base}/chat/completions", self._headers(), body, self.preset.label,
+                    retries=RETRIES if self.caps.remote else 0, hint="" if self.preset.paid else _ADDRESS,
+                )) as reply:  # fmt: skip
+                    async for event in reply:
                         if text := _text_of(event):
                             yield text
                         if (event.get("choices") or [{}])[0].get("finish_reason") == "length":
                             raise ReplyCut
                 return
-            except BadRequest as exc:
+            except (BadRequest, TooLarge) as exc:
                 culprit = next((f for f in _OPTIONAL if f in body and f in str(exc)), None)
-                if culprit is None:
+                if culprit:
+                    self._refused.add(culprit)
+                elif body[self.preset.token_field] > request.max_tokens and lower_limit_may_pass(exc):
+                    self._room, lowered = False, isinstance(exc, TooLarge)
+                else:
+                    self._room = self._room or lowered  # the lower limit did not help, so it was not that
                     raise
-                self._refused.add(culprit)
 
     async def close(self) -> None:
         await self._client.aclose()

@@ -35,16 +35,14 @@ class WhisperTranscriber(Transcriber):
         self.size, self.language, self.device = size, language, device
         self.name = f"Whisper {size or 'automatic'}"
         self._model = None
+        self._running: tuple[str, str] | None = None  # size and device
+        self._left: list[tuple[str, str]] = []  # what to try after that
 
     def prepare(self) -> None:
-        trouble: Exception | None = None
-        for size, device in candidates(self.size, self.device, installed(), graphics_card()):
-            try:
-                self._load(size, device)
-                return
-            except Exception as exc:  # noqa: BLE001  (a card without its libraries or memory: try the next)
-                log.info("Whisper %s on %s: %s", size, device, exc)
-                trouble, self._model = exc, None
+        self._left = candidates(self.size, self.device, installed(), graphics_card())
+        loaded, trouble = self._next()
+        if loaded:
+            return
         size = self.size or "small"
         if size in installed():
             raise VoiceError(f"the speech model Whisper {size} would not start: {trouble}")
@@ -53,6 +51,29 @@ class WhisperTranscriber(Transcriber):
             f"the speech model Whisper {size} is not ready. To download it{detail}, run: "
             f"uv run groundjump voice-setup --size {size}"
         )
+
+    def _next(self) -> tuple[bool, Exception | None]:
+        """Load the first of those left that starts, and say what was wrong with the last one that did not."""
+        trouble: Exception | None = None
+        while self._left:
+            size, device = self._left.pop(0)
+            try:
+                self._load(size, device)
+                self._running = size, device
+                return True, None
+            except Exception as exc:  # noqa: BLE001  (a card without its libraries or memory: try the next)
+                log.info("Whisper %s on %s: %s", size, device, exc)
+                trouble, self._model = exc, None
+        return False, trouble
+
+    def fall_back(self) -> bool:
+        if not self._left:
+            return False  # the one that fails stays, because it may work again later
+        failed, self._model = self._running, None  # first, to make room on the card
+        loaded, _ = self._next()
+        if not loaded and failed:
+            self._left = [failed]  # nothing else starts, so the next sentence tries that one again
+        return loaded
 
     def _load(self, size: str, device: str) -> None:
         from faster_whisper import WhisperModel

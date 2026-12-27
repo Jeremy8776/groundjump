@@ -16,6 +16,7 @@ import os
 import subprocess
 import time
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -26,20 +27,41 @@ from ..core.matching import normalise
 from ..core.screens import Screen
 from . import macos_windows as wins
 from .base import Hotkeys, Platform, PlatformCaps, PlatformError, Shot
-from .macos_ax import CANNOT_COMPLETE, SUCCESS, WINDOW_ATTRIBUTES, Frameworks, Handle, Reader, load
+from .macos_ax import (
+    CANNOT_COMPLETE,
+    INVALID_ELEMENT,
+    SUCCESS,
+    WINDOW_ATTRIBUTES,
+    Frameworks,
+    Handle,
+    Reader,
+    load,
+)
 from .macos_input import KEYCODES, Input
 from .macos_watch import Watcher
+from .pynput_hotkeys import OwnKeys, PynputHotkeys
 
 __all__ = ["KEYCODES", "MacPlatform"]
 SHORTCUTS = {
     "undo": "cmd+z", "redo": "cmd+shift+z", "copy": "cmd+c", "paste": "cmd+v", "select_all": "cmd+a", "save": "cmd+s",
     "back": "cmd+left", "new_tab": "cmd+t", "next_tab": "ctrl+tab",
     "previous_tab": "ctrl+shift+tab", "close_tab": "cmd+w", "reopen_tab": "cmd+shift+t", "new_window": "cmd+n", "reload": "cmd+r",
-    "forward": "cmd+right",
+    "forward": "cmd+right", "zoom_in": "cmd+=", "zoom_out": "cmd+-", "zoom_reset": "cmd+0",
 }  # fmt: skip
 MAX_ELEMENTS, MAX_VISITS, MAX_WINDOWS = 250, 3000, 20
 TIMEOUT = 1.0  # seconds an app may take to answer one AX message. The default is 6
+ELECTRON = Path("Contents/Frameworks/Electron Framework.framework")  # in the bundle of every app made with it
+SHOWS_S = 1.0  # how long such an app gets to show its elements, the first time that it is asked for them
+FEW = 6  # usable elements. Three are the window's own buttons, which are there also when the app shows nothing
 APP_FOLDERS = (Path("/Applications"), Path("/System/Applications"), Path("/System/Applications/Utilities"))
+# The Finder lives in a folder of system parts. Newer systems do not list Safari in its folder, though it can be opened there.
+MORE_APPS = (Path("/System/Library/CoreServices/Finder.app"), Path("/Applications/Safari.app"))
+ACCESSIBILITY = "allow this terminal in System Settings, Privacy & Security, Accessibility"
+SCREEN_RECORDING = "allow this terminal in System Settings, Privacy & Security, Screen Recording, then open the terminal again"
+NO_PICTURES = (
+    "You get no pictures, because macOS does not let Groundjump see the screen yet. If the order needs one, say in \"done\" "
+    "that the user has to " + SCREEN_RECORDING + "."
+)
 
 
 class MacPlatform(Platform):
@@ -47,19 +69,23 @@ class MacPlatform(Platform):
         super().__init__(PlatformCaps("macOS", tested=False), SHORTCUTS)
         self.own_pids = {os.getpid()}
         self.host_pid = 0
-        self._esc_until = 0.0
+        self._own = OwnKeys()
         self._given = frameworks
         self._input: Input | None = None
         self._windows: dict[int, Any] = {}  # window id -> AX window, from the last look
         self._checked: tuple[int, int, Any] | None = None  # the last place element_at looked at, and what was there
         self._target_pid = 0
+        self._asked: set[int] = set()  # apps that have been asked to show their elements
         self._apps: dict[str, Path] | None = None
 
     def start(self) -> None:
         self.fw = self._given or load()
         ax = self.fw.ax
         if not ax.AXIsProcessTrustedWithOptions({ax.kAXTrustedCheckOptionPrompt: True}):
-            raise PlatformError("allow this terminal in System Settings, Privacy & Security, Accessibility")
+            raise PlatformError(ACCESSIBILITY)
+        if not wins.may_take_pictures(self.fw.quartz):
+            self.fw.quartz.CGRequestScreenCaptureAccess()  # macOS asks the user, once
+            self.caps = replace(self.caps, capture=False, notes=NO_PICTURES)
         self.reader = Reader(self.fw)
         # on the system-wide element it is the timeout for every element of this process (AXUIElement.h)
         ax.AXUIElementSetMessagingTimeout(self.reader.system, TIMEOUT)
@@ -70,6 +96,12 @@ class MacPlatform(Platform):
         if hasattr(self, "watcher"):
             self.watcher.close()
 
+    def missing_permissions(self) -> list[str]:
+        """What the user still has to allow. Only looks, so macOS shows no question."""
+        fw = self._given or load()
+        granted = (fw.ax.AXIsProcessTrusted(), ACCESSIBILITY), (wins.may_take_pictures(fw.quartz), SCREEN_RECORDING)
+        return [what for given, what in granted if not given]
+
     def use_terminal_as_host(self) -> None:
         """Runs before `start`, while the terminal is in front: the front window's owner is the terminal."""
         quartz = self._given.quartz if self._given else load().quartz
@@ -77,9 +109,7 @@ class MacPlatform(Platform):
         self.host_pid = front[0].pid if front else 0
 
     def hotkeys(self) -> Hotkeys:
-        from .pynput_hotkeys import PynputHotkeys
-
-        return PynputHotkeys(lambda: time.monotonic() < self._esc_until)
+        return PynputHotkeys(self._own)
 
     def pointer(self) -> tuple[int, int, int] | None:
         return self._input.pointer() if self._input else None
@@ -146,6 +176,7 @@ class MacPlatform(Platform):
         for ref in self.reader.get(root, "AXWindows") or []:
             got = self.reader.many(ref, WINDOW_ATTRIBUTES) or {}
             if self.reader.rect(got.get("AXPosition"), got.get("AXSize")) == rect:
+                self._windows[window.id] = ref  # so that it is known again when it is busy, or not listed any more
                 return ref
         raise PlatformError("that window has gone")
 
@@ -185,15 +216,58 @@ class MacPlatform(Platform):
         if not found:
             return Snapshot(None, [], windows, screens=self.screens())
         window, root = found
+        new = self._ask_for_elements(window.pid)
+        elements, truncated = self._elements(root, window.rect)
+        deadline = time.monotonic() + SHOWS_S
+        while new and sum(1 for e in elements if e.actions) < FEW and time.monotonic() < deadline:  # it needs a moment
+            time.sleep(0.05)
+            elements, truncated = self._elements(root, window.rect)
+        return Snapshot(window, elements, windows, truncated=truncated, screens=self.screens())
+
+    def snapshot_of(self, window: Window) -> Snapshot | None:
+        try:
+            ref = self._ax_window(window)
+        except PlatformError:
+            return Snapshot(None, [])
+        got = self.reader.many(ref, WINDOW_ATTRIBUTES)
+        if got is None:  # it does not answer now, or it was kept from before and has closed since
+            return Snapshot(None, []) if self._has_gone(ref, window) else None
+        if self.reader.get(ref, "AXMinimized"):
+            return None
+        rect = self.reader.rect(got.get("AXPosition"), got.get("AXSize"))
+        elements, truncated = self._elements(ref, rect)
+        return Snapshot(replace(window, title=str(got.get("AXTitle") or window.title), rect=rect), elements, truncated=truncated)
+
+    def _has_gone(self, ref: Any, window: Window) -> bool:
+        """Not only that it is not listed: a minimised window and one on another Space are not either."""
+        if any(e.id == window.id for e in self._entries()):
+            return False
+        error, _ = self.fw.ax.AXUIElementCopyAttributeValue(ref, "AXRole", None)
+        return error == INVALID_ELEMENT or self.fw.appkit.NSRunningApplication.runningApplicationWithProcessIdentifier_(window.pid) is None
+
+    def _ask_for_elements(self, pid: int) -> bool:
+        """Apps made with Electron, such as VS Code and Slack, only tell what is in their window once somebody sets this
+        (Electron's documentation, "Accessibility"). Others do not know it, which does no harm. True when this is such an app
+        and it has only just been asked."""
+        if pid in self._asked:
+            return False
+        self._asked.add(pid)
+        self.fw.ax.AXUIElementSetAttributeValue(self.fw.ax.AXUIElementCreateApplication(pid), "AXManualAccessibility", True)
+        app = self.fw.appkit.NSRunningApplication.runningApplicationWithProcessIdentifier_(pid)
+        bundle = app.bundleURL() if app is not None else None
+        return bundle is not None and (Path(str(bundle.path())) / ELECTRON).exists()
+
+    def _elements(self, root: Any, rect: Rect | None) -> tuple[list[Element], bool]:
+        """What is in the window, and whether some was left out."""
         elements: list[Element] = []
-        stack, visits = [Handle(root, window.rect)], 0
+        stack, visits = [Handle(root, rect)], 0
         while stack and len(elements) < MAX_ELEMENTS and visits < MAX_VISITS:
             visits += 1
             element, children, seen = self.reader.read(stack.pop(), len(elements) + 1)
             if element and seen and (element.actions or (element.role == "text" and element.title)):
                 elements.append(element)
             stack.extend(reversed(children))
-        return Snapshot(window, elements, windows, truncated=bool(stack), screens=self.screens())
+        return elements, bool(stack)
 
     def refresh(self, element: Element) -> Element | None:
         found, _, seen = self.reader.read(element.handle, element.id)
@@ -226,6 +300,8 @@ class MacPlatform(Platform):
         import mss
         from PIL import Image
 
+        if not wins.may_take_pictures(self.fw.quartz):  # else the picture shows the desktop without the window, and no error
+            raise PlatformError(SCREEN_RECORDING)
         rect = self._bring_to_front().rect
         if rect is None or rect.area == 0:
             raise PlatformError("the window is not visible")
@@ -302,9 +378,7 @@ class MacPlatform(Platform):
 
     def press(self, keys: str, times: int, cancel: CancelToken) -> None:
         pid = self._bring_to_front().pid
-        if keys.casefold() in {"esc", "escape"}:
-            self._esc_until = time.monotonic() + 0.2
-        self._mouse().press(keys, times, cancel, self._guard(pid))
+        self._mouse().press(keys, times, cancel, self._own.marking(keys, self._guard(pid)))
 
     def scroll(self, direction: str, amount: int, element: Element | None, cancel: CancelToken) -> None:
         window = self._bring_to_front()
@@ -333,6 +407,7 @@ class MacPlatform(Platform):
         if self._apps is None:
             found = [p for folder in (*APP_FOLDERS, Path.home() / "Applications") for p in folder.glob("*.app")]
             found += [p for folder in APP_FOLDERS[:1] for p in folder.glob("*/*.app")]
+            found += [p for p in MORE_APPS if p.exists()]
             self._apps = {normalise(p.stem): p for p in found}
         return self._apps
 
@@ -347,4 +422,7 @@ class MacPlatform(Platform):
         app = self._find_app(name)
         if app is None:
             raise PlatformError(f"there is no installed app called {name}")
-        subprocess.run(["open", "-a", str(app)], check=False, timeout=10)
+        try:
+            subprocess.run(["open", "-a", str(app)], check=True, timeout=10, capture_output=True)
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise PlatformError(f"macOS could not open {app.stem}") from exc

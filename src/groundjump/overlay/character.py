@@ -17,7 +17,7 @@ STATES = {
     "idle": ("#5aa9a0", "Ready"), "listening": ("#5eead4", "Listening"), "thinking": ("#fbbf24", "Thinking"),
     "acting": ("#2dd4bf", "Working"), "confirm": ("#fb923c", "Waiting for your yes"), "asking": ("#fb923c", "Question"),
     "stopped": ("#9aa0aa", "Stopped"), "error": ("#f87171", "Problem"), "muted": ("#7c8593", "Microphone off"),
-    "telling": ("#2dd4bf", "Answer"),
+    "telling": ("#2dd4bf", "Answer"), "waiting": ("#5aa9a0", "Waiting"),
 }  # fmt: skip
 BUSY = {"thinking", "acting"}
 HAPPY_SECONDS, SULK_SECONDS, SLEEPY_AFTER = 1.8, 2.5, 25.0
@@ -38,15 +38,16 @@ class Speech:
 
 
 def words(
-    state: str, text: str, message: str, listening: str = "", name: str = "", keys: dict[str, str] | None = None
+    state: str, text: str, message: str, listening: str = "", name: str = "", keys: dict[str, str] | None = None, *, yours: bool = False
 ) -> tuple[str, str, str]:
-    """The mood, the title and the second line for what is going on now."""
+    """The mood, the title and the second line for what is going on now. `yours`: `message` is what the user said."""
     keys = keys or {}
     title, detail = STATES.get(state, STATES["idle"])[1], message or text
     if state == "confirm":
-        spoken = f'"{name}, yes"' if listening == "open" else "yes"
-        return state, text, f"Say {spoken}, or {keys.get('approve', '')}.  No: {keys.get('deny', '')}"
-    if state == "idle" and listening:
+        return state, text, _yes_or_no(listening, name, keys)
+    if state == "asking" and not yours:
+        return state, title, text  # it waits for an answer, so an older message must not cover the question
+    if state == "idle" and listening in {"open", "muted"}:
         on, key = listening == "open", keys.get("talk", "").upper()
         hints = [f'Say "{name}" and then your order'] if on else []
         hints += [f"{key}: microphone {'off' if on else 'on'}"] if key else []
@@ -56,22 +57,43 @@ def words(
     return state, title, detail
 
 
+def _yes_or_no(listening: str, name: str, keys: dict[str, str]) -> str:
+    """How to answer. Only ways that work now: a key is empty when another app has it, and without voice or with
+    the microphone off nobody hears a yes."""
+    yes, no, box = keys.get("approve", ""), keys.get("deny", ""), keys.get("command_bar", "")
+    talk = keys.get("talk", "").upper()
+    if listening == "open" or (listening == "push" and talk):
+        spoken = f'Say "{name}, yes"' if listening == "open" else f"Hold {talk} and say yes"
+        return f"{spoken}{f', or {yes}' if yes else ''}.{f'  No: {no}' if no else ''}"
+    parts = [f"{word}: {key}." for word, key in (("Yes", yes), ("No", no)) if key]
+    place = f"after {box}" if box else "in the terminal"
+    return "  ".join([*parts, f"{'Or type' if parts else 'Type'} yes or no {place}."])
+
+
 def speech(
-    mood: str, title: str, detail: str, *, message: bool, hint: bool, card: tuple[str, int] | None, yours: bool = False
-) -> Speech | None:
+    mood: str, title: str, detail: str, *, message: bool, hint: bool, card: tuple[str, int] | None,
+    new: bool = False, read: bool = False, yours: bool = False,
+) -> Speech | None:  # fmt: skip
     """What the bubble itself shows. The droplet already tells the mood, so one line is enough for
     most things, and nothing at all when there is nothing new. `hint`: the keys are still worth showing.
-    `yours`: `detail` is what the user said."""
+    `new`: the card came while the question was open, so the question goes under it.
+    `read`: there was time to read what it is doing. `yours`: `detail` is what the user said."""
+    if mood == "confirm" and card and new:
+        return Speech(card[0], f"{title}\n{detail}", step=card[1], calm=True)
     if mood == "confirm":
         return Speech(title, detail, calm=True)
     if yours and message and detail:  # they are speaking now, so this goes before an older answer
         return _quoted(detail)
+    if mood == "asking" and card and new:
+        return Speech(card[0], detail or title, step=card[1], calm=True)
     if mood == "asking":
         return Speech(detail or title, calm=True)
     if card:
         return Speech(card[0], step=card[1], calm=True)
     if mood in {"idle", "muted"} and not message:
         return Speech(title, detail, calm=True) if hint and detail else None
+    if mood == "waiting" and read and not message:
+        return None  # it may wait for half an hour, while the user works beside it
     if mood in {"stopped", "error"} and not detail:
         return None
     if yours and detail:

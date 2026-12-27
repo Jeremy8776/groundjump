@@ -1,6 +1,7 @@
 """Takes secrets out of the text that goes to an online model. Pure, works on text only.
 
-Hidden: keys and tokens with a known form, long random strings, payment card numbers, and one-time codes.
+Hidden: keys and tokens with a known form, long random strings, payment card numbers, one-time codes, and whatever stands
+in a field for bank or identity details, by the name of that field. Passwords and PINs never get this far, see Element.secret.
 What is left alone matters as much, because a model cannot work with a screen full of holes: ordinary names,
 dates, prices, phone and order numbers, file names, web addresses, commit ids and the word "password" itself.
 
@@ -12,6 +13,8 @@ and a picture shows whatever the window shows.
 from __future__ import annotations
 
 import re
+
+from .safety_words import PERSONAL_FIELD, plain
 
 HIDDEN = "[hidden]"
 NOTE = f"{HIDDEN} stands for something private that you are not shown. You can still use the element by its id."
@@ -29,21 +32,36 @@ _SAYS_CODE = re.compile(
 _CODE = re.compile(r"(?<![\w.,:/£$€+-])(?:\d{4,8}|\d{3}[ -]\d{3,4}|[A-Z]{1,2}-\d{4,8})(?![\w/:%]|[.,-]\d)")
 _ALONE = re.compile(r"\"(?:\d{6,8}|\d{3}[ -]\d{3,4})\"")
 _ABOUT_CODES = re.compile(r"\b(?:codes?|otp|pin|passcode|2fa)\b", re.I)
+# A field and its value, as Element.line, reading.py and the note after a "read" write them
+_TEXT = r'"(?:[^"\\\n]|\\.)*"'
+_FIELD = re.compile(
+    rf'(?P<field>\b(?:edit|document|combobox|spinner) "(?P<name>[^\n]{{0,130}}?)")(?P<says> value=| = | -> data from the screen: ){_TEXT}(?P<before> \(before: {_TEXT}\))?'
+)
+_IS_CODE = re.compile(r"\b(?:one time|verification) code\b")
 _YEAR = re.compile(r"(?:19|20)\d\d")
 
 
 def hide(text: str, order: str = "") -> str:
     """`text` as the model would see it, line by line as Snapshot.render writes it. `order`: the user's own words."""
+    about_codes = bool(_ABOUT_CODES.search(order))
+    text = _FIELD.sub(lambda m: _personal(m, about_codes), text)
     text = _TOKENS.sub(HIDDEN, text)
     text = _LONG.sub(lambda m: HIDDEN if _random(m[0]) else m[0], text)
     text = _CARD.sub(lambda m: HIDDEN if _luhn(m[0]) else m[0], text)
-    if _ABOUT_CODES.search(order) or not _SAYS_CODE.search(text):
+    if about_codes or not _SAYS_CODE.search(text):
         return text
     lines = [
         _CODE.sub(lambda m: m[0] if _YEAR.fullmatch(m[0]) else HIDDEN, line) if _SAYS_CODE.search(line) else line
         for line in text.split("\n")
     ]
     return _ALONE.sub(f'"{HIDDEN}"', "\n".join(lines))  # the code often stands in an element of its own
+
+
+def _personal(found: re.Match[str], about_codes: bool) -> str:
+    name = plain(found["name"])
+    if not PERSONAL_FIELD.search(name) or (about_codes and _IS_CODE.search(name)):
+        return found[0]
+    return f'{found["field"]}{found["says"]}"{HIDDEN}"'
 
 
 def _random(word: str) -> bool:

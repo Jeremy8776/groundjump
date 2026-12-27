@@ -3,6 +3,48 @@
 Open work, written on 18/12/2026. Tick an item when it is proven, and delete it once the docs say so.
 [docs/tested.md](docs/tested.md) holds the full state of what is tested.
 
+## After the sweep of 27/12/2026
+
+71 improvements were built that day, and reviewed afresh. All of them were tested on made-up screens only. The list itself is in the
+history of this file. What is left:
+
+Try on the real desktop, the most useful first:
+
+- [ ] Fill in a web form with several fields in one order. If it stops, `why` in `~/.groundjump/latency.jsonl` now says `set:gone` or
+      `set:list_changed`. The cause of the old failures was likely, not proven.
+- [ ] "Switch to Word", "Edge" or "Chrome" with two windows of it open, and to a window on another screen.
+- [ ] Open an app that is already open, one that is not, and one from the Microsoft Store.
+- [ ] Open an email about a payment in Outlook and Gmail: it should not ask. A row or button that sends, pays or deletes should.
+- [ ] Type and Enter in Slack or WhatsApp in a browser: it should ask once.
+- [ ] "Tell me when the download is finished", with the browser in front, covered and minimised, and with a change of tab.
+- [ ] Press the stop key in the middle of a sentence and go on talking. Mute while a microphone is being changed, and watch the
+      microphone sign of Windows.
+- [ ] Open the command box during a task, type, press Enter or Esc: the keyboard is back in the app.
+- [ ] Drop-down lists in Windows Settings, a page that changes a button under the pointer, a hung app, a very long chat.
+- [ ] Two Windows Terminal windows, with Groundjump in one of them: an order goes to the window used last.
+
+Still open:
+
+- [ ] A password shown as plain text outside a field still reaches the model, see [docs/safety.md](docs/safety.md).
+- [ ] A bubble that freezes but does not end is not noticed.
+- [ ] A wait for words that go away does not see the end when the browser moves to a page with another address and title by itself. The user is told, and
+      the model looks after 30 minutes. A wait for words that show says nothing while another tab is in front.
+- [ ] A chat page that is not known, without a Send button and with a field that does not say what it is for, gets no question at Enter.
+- [ ] "Google Translate", "Google News" and "Google Meet" search for that word instead of opening the site.
+- [ ] Linux: text with both a Tab and an accent can pause for up to 2 s.
+- [ ] `core/engine.py` is at 499 lines: split it before the next change.
+
+Found by the review before the merge of pull request 10, and left for later. None skips a question that it asked before:
+
+- [ ] "Continue" repeats a step that was still running when the stop came: "open Notepad, then press Bold" can open Notepad twice. A step that
+      sends asks again. And an order that was waiting runs before the rest of the one that was stopped.
+- [ ] Windows: typing is only stopped when another program comes to the front. All Store apps share one, so text for Settings can go on in Calculator.
+- [ ] macOS: a key or mouse button stays down when the app in front changes between "down" and "up".
+- [ ] A model can write the name of Groundjump's own settings file in two pieces in a "Save as" window, and then Save does not ask.
+- [ ] A spoken "okay" does not answer a yes or no question, although the guide says so.
+- [ ] After a spoken order about Groundjump itself, talk in the room can steer an order that was typed.
+- [ ] An API key is not hidden in an error that a server sends with status 200.
+
 ## Tests on the real desktop
 
 These can move the mouse, so ask Jeremy before each run.

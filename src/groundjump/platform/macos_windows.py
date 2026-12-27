@@ -56,6 +56,11 @@ def entries(quartz: Any, skip: set[int]) -> list[Entry]:
     return found
 
 
+def may_take_pictures(quartz: Any) -> bool:
+    """The Screen Recording permission. Before macOS 10.15 there was none."""
+    return not hasattr(quartz, "CGPreflightScreenCaptureAccess") or bool(quartz.CGPreflightScreenCaptureAccess())
+
+
 def match(pid: int, title: str, rect: Rect | None, known: list[Entry]) -> Entry | None:
     """The window server's entry for an AX window. None when it is not clear."""
     mine = [e for e in known if e.pid == pid]

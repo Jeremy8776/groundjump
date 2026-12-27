@@ -87,7 +87,7 @@ class Talking:
 
     def knows(self, text: str) -> bool:
         """Whether this is a simple order that can be carried out as it is. Any thread may ask."""
-        if self._unfinished and not self.busy and fastpath.is_resume(text):
+        if not self.busy and self._takes_up(text):
             return True
         snap = self._seen() or Snapshot(None)
         return fastpath.plan(text, snap, self.platform.shortcuts, self.platform.has_app) is not None
@@ -165,7 +165,8 @@ class Talking:
             self.live.follow(REST_SECONDS)
             self.events.status("listening")
             with contextlib.suppress(TimeoutError):
-                await asyncio.wait_for(task.redirected.wait(), REST_SECONDS)
+                async with asyncio.timeout(REST_SECONDS):
+                    await task.redirected.wait()
             self.live.leave()
             if self.live.snap.signature() != snap.signature():  # the look may be from the middle of a change
                 snap = (await self.settler.after(task, Stale(self.live.snap, 0.0), speculate=False)).snap

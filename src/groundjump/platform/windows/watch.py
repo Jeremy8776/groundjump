@@ -10,7 +10,8 @@ Measured on the test window: a press to `changed()` returning took 0.7 to 2.5 ms
 WPF window about 1 ms once UI Automation listened. Idle, the watcher used no measurable processor time.
 
 Invariants:
-- Only events from the followed process count, plus a new window in front that is not ours. Events
+- Only events from the followed process count, plus a new window in front that is not ours. A child window
+  of the followed one may belong to another process (Settings, web views): of that, only what is in this window. Events
   from Groundjump's own processes (the overlay among them) never count, nor do caret and pointer moves.
 - `mark()` is cheap. WinEvents that Windows stamped before the mark, still on their way, do not count.
 - Every hook is made and removed on the hook thread itself, and `close()` waits for that.
@@ -25,6 +26,7 @@ from collections.abc import Callable
 from ctypes import wintypes as w
 
 from ...core.cancel import CancelToken
+from .win32 import drawn_by, root, shows_web
 
 _user32 = ctypes.WinDLL("user32", use_last_error=True)
 _kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
@@ -51,6 +53,7 @@ COUNTED = {
     _SELECTION_ADD, _SELECTION_REMOVE, _SELECTION_WITHIN, _STATE, _NAME, _VALUE,
 }  # fmt: skip
 _CARET, _CURSOR = -8, -9
+_FRONTS = 8  # how many windows that were in front it remembers
 
 
 def _pid_of(hwnd: int) -> int:
@@ -60,16 +63,20 @@ def _pid_of(hwnd: int) -> int:
 
 
 class ChangeWatch:
-    """`ours(pid)` says which processes belong to Groundjump. It is called on the hook thread."""
+    """`ours(pid)` says which processes belong to Groundjump, and `our_window(hwnd)` which windows, because the terminal
+    that it was started from can have others. Both are called on the hook thread."""
 
-    def __init__(self, ours: Callable[[int], bool], uia: bool = True) -> None:
-        self._ours = ours
+    def __init__(self, ours: Callable[[int], bool], our_window: Callable[[int], bool] = lambda hwnd: False, uia: bool = True) -> None:
+        self._ours, self._our_window = ours, our_window
         self._uia = uia
         self._seen = threading.Condition()
         self.count = 0  # events that counted, ever. Grows only
         self._since = 0  # tick count of the mark
         self._pid = 0
         self._hwnd = 0
+        self._drawn_by: frozenset[int] = frozenset()  # the processes that draw it, its own among them
+        self._hooked: set[int] = set()
+        self.fronts: tuple[int, ...] = ()  # windows that were in front, not ours, the last one first. Any kind: a new one has no title yet
         self._pinned = False
         self._hooks: list[int] = []
         self._followed = threading.Event()
@@ -89,8 +96,12 @@ class ChangeWatch:
     def follow(self, hwnd: int, pinned: bool) -> None:
         """Listen to this window and its process. Waits briefly for the hooks, so that nothing is missed."""
         self._pinned = pinned
-        if hwnd == self._hwnd or not hwnd:
+        if not hwnd:
             return
+        drawn = drawn_by(hwnd)  # asked each time, because a web view may come later
+        if hwnd == self._hwnd and drawn <= self._drawn_by:
+            return
+        self._drawn_by = drawn | self._drawn_by if hwnd == self._hwnd else drawn
         self._hwnd = hwnd
         self._followed.clear()
         _user32.PostThreadMessageW(self._thread_id, _WM_FOLLOW, hwnd, 0)
@@ -167,10 +178,11 @@ class ChangeWatch:
                     continue
                 if not msg.hWnd and msg.message == _WM_FOLLOW:
                     hwnd = int(msg.wParam)
-                    self._hook(_pid_of(hwnd))
+                    drawn = self._drawn_by
+                    self._hook(_pid_of(hwnd), drawn)
                     self._followed.set()
-                    if listener:
-                        listener.listen(hwnd)  # may take a while for an app that does not answer
+                    if listener:  # may take a while for an app that does not answer
+                        listener.listen(hwnd, hosts=len(drawn) > 1 and not shows_web(hwnd))
                     continue
                 _user32.DispatchMessageW(ctypes.byref(msg))  # this is where Windows calls _on_event
         finally:
@@ -184,32 +196,44 @@ class ChangeWatch:
 
                 comtypes.CoUninitialize()
 
-    def _hook(self, pid: int) -> None:
-        if pid == self._pid:
-            return
-        self._unhook()
+    def _hook(self, pid: int, drawn_by: frozenset[int]) -> None:
+        if pid != self._pid:
+            self._unhook()
+            self._pid = pid
+        new = {pid, *drawn_by} - self._hooked
         flags = _OUT_OF_CONTEXT | _SKIP_OWN_PROCESS
-        for low, high in ((_FIRST_SYSTEM, _LAST_SYSTEM), (_FIRST_OBJECT, _LAST_OBJECT)):
-            if hook := _user32.SetWinEventHook(low, high, None, self._proc, pid, 0, flags):
-                self._hooks.append(hook)
-        self._pid = pid
-        self.epoch += 1
+        for process in new:
+            for low, high in ((_FIRST_SYSTEM, _LAST_SYSTEM), (_FIRST_OBJECT, _LAST_OBJECT)):
+                if hook := _user32.SetWinEventHook(low, high, None, self._proc, process, 0, flags):
+                    self._hooks.append(hook)
+        self._hooked |= new
+        self.epoch += bool(new)
 
     def _unhook(self) -> None:
         while self._hooks:
             _user32.UnhookWinEvent(self._hooks.pop())
+        self._hooked.clear()
+
+    def _in_target(self, hwnd: int, pid: int) -> bool:
+        """`pid` is the process of `hwnd`. Another process than the target's only counts inside the target window."""
+        if not pid:
+            return False  # it has gone already, and before the first `follow` there is no target either
+        return pid == self._pid or (pid in self._drawn_by and root(hwnd) == self._hwnd)
 
     def _on_event(self, _hook: int, event: int, hwnd: int, obj: int, _child: int, _thread: int, stamp: int) -> None:
         if obj in (_CARET, _CURSOR):
             return
-        if self.on_event is not None and (event == _FOREGROUND or (hwnd and _pid_of(hwnd) == self._pid)):
+        pid = _pid_of(hwnd) if hwnd else self._pid
+        if event == _FOREGROUND and hwnd and not self._our_window(hwnd):
+            self.fronts = (hwnd, *(h for h in self.fronts if h != hwnd))[:_FRONTS]
+        inside = self._in_target(hwnd, pid) if hwnd else event != _FOREGROUND
+        if self.on_event is not None and (event == _FOREGROUND or (hwnd and inside)):
             self.on_event(event, hwnd or 0, obj)
         if event not in COUNTED:
             return
         if ((stamp - self._since) & 0xFFFFFFFF) > 0x7FFFFFFF:
             return  # stamped before the mark, and only now arriving
-        pid = _pid_of(hwnd) if hwnd else self._pid
-        if pid != self._pid and (event != _FOREGROUND or self._pinned or not pid or self._ours(pid)):
+        if not inside and (event != _FOREGROUND or self._pinned or not pid or self._ours(pid)):
             return
         self._tick()
 

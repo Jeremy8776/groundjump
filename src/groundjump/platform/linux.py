@@ -26,6 +26,7 @@ from .linux_bus import ACCESSIBLE, ACTIVE, DEFUNCT, SHOWING, Bus, Ref, has
 from .linux_events import Watcher
 from .linux_tree import Tree
 from .linux_x11 import X11
+from .pynput_hotkeys import OwnKeys, PynputHotkeys
 
 SHORTCUTS = {
     "undo": "ctrl+z", "redo": "ctrl+shift+z", "copy": "ctrl+c", "paste": "ctrl+v", "select_all": "ctrl+a",
@@ -34,6 +35,10 @@ SHORTCUTS = {
     "forward": "alt+right", "zoom_in": "ctrl+plus", "zoom_out": "ctrl+-", "zoom_reset": "ctrl+0", "close_window": "alt+f4",
 }  # fmt: skip
 AHEAD = 32  # characters typed that the app has not taken in yet
+SLOW_APP_S = 2.0  # how long an app may take to read characters that are not on the keyboard
+# shortcut: a fixed wait for apps that report nothing, so one that is slower still can lose such characters. Upgrade:
+# paste them, once the clipboard can be put back as it was.
+SILENT_APP_S = 0.3
 WAYLAND_NOTE = (
     "On this Wayland desktop you can only press elements and fill in fields. Typing, keys, scrolling, clicking "
     'at a place and switching windows are impossible: if the order needs them, say so in "done".'
@@ -55,7 +60,7 @@ class LinuxPlatform(Platform):
         self.x: X11 | None = None
         self._frames: dict[int, Ref] = {}  # X window -> its AT-SPI frame, checked before each use
         self._app = ""  # bus name of the target window's app, for `watch`
-        self._esc_until = 0.0
+        self._own = OwnKeys()
 
     def start(self) -> None:
         self.bus = Bus()
@@ -66,8 +71,11 @@ class LinuxPlatform(Platform):
         self.watcher.start()
 
     def close(self) -> None:
-        self.watcher.close()
-        self.bus.close()
+        """Also after a start that failed halfway, so that its message is what the user sees."""
+        if hasattr(self, "watcher"):
+            self.watcher.close()
+        if hasattr(self, "bus"):
+            self.bus.close()
         if self.x:
             self.x.display.close()
             self.x = None
@@ -84,9 +92,7 @@ class LinuxPlatform(Platform):
     def hotkeys(self) -> Hotkeys:
         if self.wayland:
             return _NoKeysOnWayland()
-        from .pynput_hotkeys import PynputHotkeys
-
-        return PynputHotkeys(lambda: time.monotonic() < self._esc_until)
+        return PynputHotkeys(self._own)
 
     def pointer(self) -> tuple[int, int, int] | None:
         return self.x.pointer() if self.x else None
@@ -127,9 +133,10 @@ class LinuxPlatform(Platform):
         window = self._describe(wid)
         return window, self._frame(window)
 
-    def _frame(self, window: Window) -> Ref | None:
-        """The AT-SPI frame of an X window: same process, same title. None for apps without accessibility."""
-        known = self._frames.get(window.id)
+    def _frame(self, window: Window, *, behind: bool = False) -> Ref | None:
+        """The AT-SPI frame of an X window: same process, same title. None for apps without accessibility. `behind`: it is not
+        in front, so nothing but its title tells it from the others of its app, and that has to be clear."""
+        known = None if behind else self._frames.get(window.id)
         if known and self._frame_matches(known, window.title):
             return known
         apps = self.bus.apps()
@@ -139,6 +146,8 @@ class LinuxPlatform(Platform):
         read = self._names_and_states(frames)
         showing = [(ref, name, states) for ref, (name, states) in zip(frames, read, strict=True) if states and has(states, SHOWING)]
         titled = [ref for ref, name, _ in showing if name == window.title]
+        if behind:
+            return titled[0] if len(titled) == 1 else None
         best = titled[0] if titled and (mine or len(titled) == 1) else None  # by title alone only when that is clear
         if best is None and len(mine) == 1:
             best = next((ref for ref, _, states in showing if has(states, ACTIVE)), None)
@@ -247,6 +256,20 @@ class LinuxPlatform(Platform):
         elements, cut = self.tree.elements(frame, window.rect)
         return Snapshot(window, elements, windows, cut, screens)
 
+    def snapshot_of(self, window: Window) -> Snapshot | None:
+        if self.x is None:
+            return None  # Wayland only tells which window is active
+        if window.id not in self.x.stacking():
+            return Snapshot(None, [])
+        if not self.x.is_app_window(window.id):  # minimised
+            return None
+        now = self._describe(window.id)
+        frame = self._frame(now, behind=window.id != self._target_id())
+        if frame is None:
+            return None
+        elements, cut = self.tree.elements(frame, now.rect)
+        return Snapshot(now, elements, truncated=cut)
+
     def refresh(self, element: Element) -> Element | None:
         return self.tree.refresh(element)
 
@@ -328,7 +351,13 @@ class LinuxPlatform(Platform):
             else:
                 cancel.sleep(0.004)
 
-        x.type_text(plain, cancel, guard, lambda: x.chord("shift+Return", 1, cancel, guard), pace)
+        def taken(sent: int) -> None:
+            nonlocal reported
+            reported = reported and self.watcher.keep_pace(start + sent, cancel, SLOW_APP_S)
+            if not reported:
+                cancel.sleep(SILENT_APP_S)
+
+        x.type_text(plain, cancel, guard, lambda: x.chord("shift+Return", 1, cancel, guard), pace, taken)
         typed = sum(1 for c in plain if c != "\n")
         return reported and self.watcher.keep_pace(start + typed, cancel, 0.6)
 
@@ -347,10 +376,7 @@ class LinuxPlatform(Platform):
 
     def press(self, keys: str, times: int, cancel: CancelToken) -> None:
         x = self._need_x("press keys")
-        guard = self._guard(self._bring_to_front()[0])
-        if keys.casefold().replace(" ", "") in {"esc", "escape"}:
-            self._esc_until = time.monotonic() + 0.3
-        x.chord(keys, times, cancel, guard)
+        x.chord(keys, times, cancel, self._own.marking(keys, self._guard(self._bring_to_front()[0])))
         cancel.sleep(0.03)  # let the app take the key before anything else happens
 
     def scroll(self, direction: str, amount: int, element: Element | None, cancel: CancelToken) -> None:

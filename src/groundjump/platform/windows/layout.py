@@ -19,8 +19,6 @@ user32.EnumDisplayMonitors.argtypes = [w.HDC, ctypes.c_void_p, _MONITOR_ENUM, w.
 user32.MonitorFromWindow.argtypes = [w.HWND, w.DWORD]
 user32.MonitorFromWindow.restype = w.HMONITOR
 user32.IsZoomed.argtypes = [w.HWND]
-user32.ShowWindowAsync.argtypes = [w.HWND, ctypes.c_int]
-user32.SetWindowPos.argtypes = [w.HWND, w.HWND, *[ctypes.c_int] * 4, w.UINT]
 
 _MAXIMISE, _MINIMISE, _RESTORE = 3, 6, 9
 _FLAGS = 0x0004 | 0x0010 | 0x4000  # keep the order, do not activate, do not wait for a busy app

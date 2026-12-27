@@ -51,6 +51,7 @@ UNCLIPPED = frozenset({"AXMenu"})  # an open menu may stand outside its window
 MAX_PARENTS = 12  # how far up a hit test may be from the element meant
 SUCCESS = 0
 CANNOT_COMPLETE = -25204  # kAXErrorCannotComplete: the app did not answer in time
+INVALID_ELEMENT = -25202  # kAXErrorInvalidUIElement: it has gone
 
 
 @dataclass(frozen=True)

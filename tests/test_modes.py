@@ -1,14 +1,16 @@
 """The permission modes, what no mode leaves out, "don't ask me again", and that only the user chooses the mode."""
 
+from dataclasses import replace
+
 import pytest
-from helpers import Rig, say
+from helpers import Rig, mail, say
 
 from groundjump import cli
 from groundjump.commands.base import CommandProvider, CommandRegistry, CommandSpec
 from groundjump.config import ConfigError, parse
-from groundjump.core import modes
+from groundjump.core import editing, modes
 from groundjump.core.actions import Action, ActionError, parse_action
-from groundjump.core.answers import ALWAYS, reply
+from groundjump.core.answers import ALWAYS, answer, reply
 from groundjump.core.elements import Element, Rect, Snapshot, Window
 from groundjump.core.safety import ALLOW, BLOCK, CONFIRM, Context, check
 from groundjump.platform.mock import MockPlatform, button, field
@@ -57,6 +59,23 @@ def test_what_cannot_be_read_runs_in_auto_only_where_it_is_unlikely_to_send_or_p
     for action, target in ((SIGHT, None), (CLICK, NAMELESS)):
         assert verdict(action, modes.AUTO, app=app, title="X", target=target, screen=screen).level == (ALLOW if runs else CONFIRM)
         assert verdict(action, modes.EDITS, app=app, title="X", target=target, screen=screen).level == CONFIRM
+
+
+@pytest.mark.parametrize("app", ["chess", "paintstudio", "onenote"])
+def test_the_name_of_a_store_app_saves_no_question(app):
+    """Its frame had one name for all of them, and with that every question was asked."""
+    window = Window(1, "X", app, framed=True)
+    screen = Snapshot(window, [])
+    assert modes.place(app, window, screen) == "" == editing.document(app, window, screen)
+    plain = replace(window, framed=False)
+    assert modes.place(app, plain, screen) or editing.document(app, plain, screen)
+
+
+@pytest.mark.parametrize(("framed", "level"), [(False, ALLOW), (True, CONFIRM)])
+def test_a_line_in_a_drawing_app_from_the_store_is_a_question(framed, level):
+    window = Window(1, "Paint 3D", "paintstudio", rect=Rect(0, 0, 800, 600), framed=framed)
+    line = Action("paint", x=100, y=100, path="M0 0 L200 200")
+    assert check(line, Context(Snapshot(window, []), window)).level == level
 
 
 def test_a_page_that_only_has_the_title_of_a_document_is_asked_about_in_auto():
@@ -144,6 +163,30 @@ def test_spoken_answers_with_the_name_at_the_end():
     assert reply(attention.order("Yes and then, Bob.", confirming=True)) is True
     assert reply(attention.order("Bob, don't ask me again", confirming=True)) == ALWAYS
     assert reply(attention.order("don't ask me again", confirming=True)) == ALWAYS  # now it is open
+
+
+@pytest.mark.parametrize(("text", "sending", "else_"), [
+    ("send it", True, None), ("yes, send it", True, None), ("Bob, send it", True, None), ("send it and don't ask me again", ALWAYS, None),
+    ("yes", True, True), ("do it", True, True), ("don't send it", False, False), ("don't ask me again", ALWAYS, ALWAYS),
+])  # fmt: skip
+def test_send_it_only_agrees_to_sending(text, sending, else_):
+    assert answer(text, "Bob", "send") == sending
+    for about in ("close", "delete", "pay", ""):
+        assert answer(text, "Bob", about) is else_ or answer(text, "Bob", about) == else_ is ALWAYS
+
+
+async def test_send_it_does_not_close_a_window_and_is_a_new_order():
+    platform = mail()
+    platform.shortcuts["close_window"] = "alt+f4"
+    async with Rig([say({"do": "click", "id": 5}), say({"do": "done"})], platform=platform) as rig:
+        rig.engine.submit("close this window")
+        assert "close" in await rig.until_asked()
+        rig.engine.submit("send it")
+        await rig.until(lambda: len(rig.of("confirm")) == 2 and rig.engine.waiting_for)
+        assert rig.done == [] and "The user said: send it" in rig.model.requests[0].user and "Send" in rig.of("confirm")[1]["text"]
+        rig.engine.submit("send it")
+        await rig.finish()
+        assert rig.done == ["click Send"]
 
 
 def deck():

@@ -27,7 +27,7 @@ class Events:
                 log.exception("event sink failed")
 
     def status(self, state: str, text: str = "", *, yours: bool = False) -> None:
-        """state: idle, listening, thinking, acting, confirm, asking, stopped, error.
+        """state: idle, listening, thinking, acting, waiting, confirm, asking, stopped, error.
         `yours`: the text is what the user said, not something Groundjump has to say."""
         self.emit("status", state=state, text=text, **({"yours": True} if yours else {}))
 

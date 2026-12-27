@@ -23,6 +23,15 @@
   later for longer text. Without one on screen, these words are ordinary orders, so `hide this` then minimises the window.
 - **Text size.** `make your text bubble bigger`, `your text is too small` or `I can't read your text` works at any time, with
   or without an answer on screen. It changes all its words, needs no model, and stays for the next start.
+- **Long texts.** A question or an answer that is too long for the screen gets smaller letters first. If that is not enough, it ends with
+  `It goes on. The terminal shows all of it`.
+- **Typing an order.** Ctrl+Alt+Enter opens a box beside the bubble. A running task takes no new step while you write, and what you send goes before the step that waited. It goes
+  on when nothing in the box has changed for a minute. When another window comes to the front, the box closes, and what you typed is there again at the
+  next opening. Esc closes and empties it, and also stops a running task.
+- **A question** says how you can answer it now. With the microphone off, it names the keys and tells you where to type yes or no.
+  With `question_sound = true` in the settings, the usual sound of your system plays as well.
+- **If the bubble stops,** Groundjump starts it again once, and a question that is still open shows again. After a second time, everything is
+  only shown in the terminal. `uv run groundjump doctor` shows what the last problem was.
 - **Notes** point to their element with an arrow, for example after `show me where to change my password`. `hide the
   notes` clears them.
 - **Drawings on the screen.** `draw a tree`, `circle the total`, `underline when I have to pay`, `draw a box around Save`. The
@@ -36,7 +45,8 @@
   naming an app, a canvas or a brush means the app, `on my screen` means the screen. When you only say `draw a house` with a drawing
   app in front, Groundjump asks once and remembers the answer until you quit. Without one in front, it draws on the screen.
 - **Optional: stop by moving the mouse.** With `mouse_stops = true` in the settings, moving your mouse stops the running
-  task. Small knocks do not count, and neither does moving it while Groundjump waits for your yes or your answer.
+  task. Small knocks do not count, and neither does moving it while Groundjump waits for your yes, your answer or
+  [something on the screen](#waiting-for-something).
 
 **It notices what changes.** While you speak and while the model thinks, Groundjump keeps watching the window in front. If a dialog opens
 meanwhile, or buttons appear or go, it drops the answer about the old screen and asks the model again, telling it what is new. A clock or
@@ -73,17 +83,23 @@ These run at once, also without a model. Said in another way, the same order goe
 |---|---|
 | Go to a website | `go to YouTube`, `take me to Gmail`, `visit bbc.co.uk`. A window that shows it already comes to the front instead |
 | Search | `search the web for ...`, `google ...`, `search YouTube for ...`, `look up ... on Wikipedia` |
+| Apps | `open Chrome`, `open the calculator`, `open Chrome browser` |
 | Tabs and pages, in a browser | `new tab`, `close this tab`, `reopen the last tab`, `next tab`, `previous tab`, `refresh`, `go back`, `go forward`, `zoom in`, `reset the zoom` |
 | Close the window in front | `close this window`, or `close Chrome` when Chrome is in front. It asks first |
 | Sound, on Windows | `volume up`, `turn the volume down a bit`, `mute`, `pause the music`, `next song` |
-| Text | `copy this`, `paste it here`, `select everything`, `save this`, `undo` |
+| Text | `type hello`, `type hello and press enter`, `set the subject to Lunch`, `copy this`, `paste it here`, `select everything`, `save this`, `undo twice` |
 | Move a slider in the app, on Windows | `set brightness to 40`. The word is the name of the slider |
-| Scroll and press | `scroll down a bit more`, `keep scrolling`, `press Save` |
+| Scroll and press | `scroll down a bit more`, `scroll down twice`, `scroll to the bottom of the page`, `keep scrolling`, `press Save`, `press enter twice` |
 | Show the desktop, on Windows | `show my desktop` |
 
 - Apps open by the name people use: `open Chrome` finds Google Chrome, and `open Photoshop` finds Adobe Photoshop 2027, not its beta. When a short
   name fits two apps, the model decides.
-- Two of them can be one order: `open Chrome and go to YouTube`. If only the first half is simple, it runs at once and the model does the rest.
+- After `type`, only words that are clearly text are written as they are. `Type my name`, `type hello in the search box` and `change the title to
+  something shorter` go to the model. A question mark at the end stays, a single full stop goes.
+- `save` and `go back` press the Save or Back button when there is one on screen. In a browser without a Save button, `save` goes to the model, because
+  the key would save the web page as a file.
+- A name has to fit. When only "Unsubscribe" or "Chapter 13" is there, `press subscribe` and `press chapter 12` go to the model.
+- Two simple orders can be one: `open Chrome and go to YouTube`. If only the first half is simple, it runs at once and the model does the rest.
   An order with "not", "if" or a correction in it goes to the model as a whole, and a button called "Save and close" is never cut in two.
 - `search for ...` alone goes to the web only from a browser, and only when the page has no search box of its own. In a mail app it means your mail.
 - `google this` goes to the model, because "this" is on your screen and not in your words.
@@ -92,6 +108,37 @@ These run at once, also without a model. Said in another way, the same order goe
 - `mute` alone goes to the model when the window has a mute button, because in a call that is your microphone. `mute the sound` always means the
   computer.
 - `mute`, `pause the music` and `show my desktop` switch back and forth, as the keys on a keyboard do: `unmute` with the sound on turns it off.
+
+## About Groundjump itself
+
+These are about Groundjump and not about the app in front. They work while a task runs and while it asks you something, need no model, and
+neither the task nor the question goes away. Say them, type them, or use the box of Ctrl+Alt+Enter.
+
+| Say or type | What it does |
+|---|---|
+| `help`, `what can I say?` | Shows a few examples |
+| `show that again`, `what did you say?` | The last answer or message |
+| `what did you do?` | The last steps it took since you started it |
+| `microphone off`, `stop listening` | It stops listening. It cannot hear you then, so turn it on with F9 or type `microphone on` |
+| `quit`, `close Groundjump` | Stops the running task and ends Groundjump |
+
+- Only the whole order counts. `help Andrew with the form`, `quit Spotify` and `stop listening to this song` go to the app in front, and so does
+  `turn off my microphone`, which in a call is the one of the call.
+- When it asks which button or word you mean, `help`, `quit` and `exit` alone can be your answer. Then use `what can I say?` or `close Groundjump`.
+  In the terminal, `quit` always leaves.
+- The list of steps names buttons and fields, not what was typed into them, and says which steps did not work. It is only kept in memory and gone when you quit.
+
+## Waiting for something
+
+`Tell me when the download is finished` or `when the build is done, press Install`: it waits for the words that will show, or for those that will
+disappear, for up to 30 minutes at a time and 2 hours in all, without asking the model meanwhile. The bubble says what it waits for. Once you have had time to read
+that, only the droplet stays, until there is something new.
+
+- You can go on working in other windows. It keeps reading the window it started in, and never brings one to the front while it waits. It cannot
+  read a minimised window. It tells you then, and goes on when the window is back.
+- The stop key, "stop" and a new order end it at once. A plain Esc and your mouse do not, because they belong to your own work then.
+  With an open microphone, start an order with its name. "Stop" needs no name.
+- It can only wait for text that the app shows to Groundjump, not for something in a picture or a video.
 
 ## Things it makes
 
@@ -129,7 +176,9 @@ Groundjump uses the processor.
 Groundjump then listens all the time. Start with its name: **"Groundjump, press New Game"**. For 10 seconds after
 each order, and after it asks you something or finishes a spoken task, you can leave the name out. What you say can
 also change a task that is already running. "Stop" always works, with or without the name, also as "stop stop stop" or "okay, stop please".
-After a stop, "continue" or "carry on" goes on with the same order.
+After a stop or a failure, "continue", "carry on" or "try again" goes on with the same order. "Try again" is only about the last order,
+while "continue" can also take up an older one that was not finished. "Again" or "do that again" gives the last order once
+more. Anything that needs a yes asks again.
 "Thank you", "okay" and the like are not orders and do not interrupt anything, but "yeah" and "okay" do answer a question.
 "Don't ask me again" answers one too: it is a yes, and it stops more questions of that kind in that program until you quit. See
 [How much it asks](safety.md#how-much-it-asks).
@@ -154,7 +203,8 @@ uv run groundjump mic
 ```
 
 This lists your microphones and remembers the one you pick. You can also change it while Groundjump runs: type `mic`
-to see the list, then for example `mic 2`, or `mic default` to follow the system. `--mic` sets one for a single run.
+to see the list, then for example `mic 2`, or `mic default` to follow the system. `mic off` and `mic on` do the same as F9.
+`--mic` sets one for a single run.
 
 If your microphone is unplugged, Groundjump says so and looks for it, or for the default one, until sound comes in again.
 
@@ -175,7 +225,7 @@ uv run groundjump mic compare
 ```
 
 **Push to talk** is off unless you ask for it. Start with `--listen push`, or set `listen = "push"` in the
-settings, then hold F9 while you talk. `--listen off` turns voice off.
+settings, then hold F9 while you talk. If that key does not work, there is no voice until you choose another. `--listen off`, or `listen = "off"` in the settings, turns voice off.
 
 ## Keys
 
@@ -183,11 +233,12 @@ settings, then hold F9 while you talk. `--listen off` turns voice off.
 |---|---|
 | F9 | Microphone off or on. With push to talk: hold to talk |
 | Ctrl+Alt+Backspace | Stop at once |
-| Esc | Also stops, but only while a task is running |
+| Esc | Also stops, but only while a task is running, and not while it [waits for something](#waiting-for-something) |
 | Ctrl+Alt+Enter | Open a box to type an order |
 | Ctrl+Alt+Y / Ctrl+Alt+N | Yes / no |
 
-If the stop key is already used by another program, Groundjump does not start.
+If the stop key is already used by another program, or misspelt in the settings, Groundjump does not start. Any other key that does not work is
+named at the start and then left out.
 
 ## How much it asks
 
@@ -205,27 +256,47 @@ full list is in [Safety](safety.md#how-much-it-asks).
 | Command | What it does |
 |---|---|
 | `uv run groundjump setup` | Asks for the name, model, microphone and speech model again |
-| `uv run groundjump doctor` | Shows which models, keys, microphone and speech model it found |
-| `uv run groundjump bench` | Measures speed in the test window |
+| `uv run groundjump doctor` | Checks the settings, and shows which model is used, which models, keys, microphone and speech model it found, and the last problem of the bubble |
+| `uv run groundjump model default` | Forgets the model you picked. Then the one in the settings counts, or else the largest that fits |
+| `uv run groundjump key openai --delete` | Removes a stored API key |
+| `uv run groundjump bench` | Measures speed in the test window. `--runs` sets how often, `--rounds` how many rounds of each click game |
 | `uv run groundjump inspect` | Shows how well it can read the window behind the terminal. Add `--text` to list the elements |
-| `uv run groundjump --order "scroll down"` | Carries out one order, then leaves |
+| `uv run groundjump --order "scroll down"` | Carries out one order, then leaves. It ends with an error when that did not work |
+
+When something is asked during `--order`, type the answer in the terminal. Started from a script, where nobody can type, it stops at once, or after
+two minutes when the bubble is there and you could answer with the keys.
+
+These options work for one run, also with `demo`:
+
+| Option | What it does |
+|---|---|
+| `--model`, `--base-url`, `--effort` | Another model, the address of its server, and how hard it thinks. See [Models](models.md) |
+| `--pace careful` | Shows each step and looks at the screen again after it |
+| `--permissions`, `--listen`, `--mic` | As described above |
+| `--no-overlay` | No bubble and no drawings. Everything is only shown in the terminal |
+| `--config` | Another settings file |
 
 ## Settings
 
 Put a `config.toml` in `~/.groundjump`, or name another file with `--config`. Everything is optional. A `groundjump.toml` in the folder
 you start from, which earlier versions read, is no longer used.
-Do not put API keys in it.
+Do not put API keys in it. Save it as UTF-8, and write `true` and `false` without quotes. A mistake in it is named at the start.
 
 ```toml
-model = "ollama:gemma4:26b"
+model = "ollama:gemma4:26b"  # one picked with "groundjump model" wins, until you run "uv run groundjump model default"
+base_url = ""            # the address of your own server, for a "custom:" model
+effort = ""              # how hard the model thinks, if it supports that
+# vision = false         # only if Groundjump is wrong about whether a local model can see pictures
+claude_subscription = false  # allow your own Claude plan, see Models
 pace = "fast"            # or "careful"
 permissions = "edits"    # how much it asks: "ask", "edits" or "auto"
 overlay = true
+question_sound = false   # true: the system's own sound when a question waits for you
 mouse_stops = false      # true: moving the mouse by hand stops the running task
 log_latency = true
 
 [voice]
-listen = "open"          # always listening, orders start with the name. Or "push": hold F9 to talk
+listen = "open"          # always listening, orders start with the name. Or "push": hold F9 to talk. Or "off"
 name = "Groundjump"      # a name you gave by asking wins
 model = ""               # tiny, base, small, medium, large-v3-turbo. Empty: the best one installed
 language = "en"

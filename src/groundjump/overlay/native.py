@@ -92,7 +92,7 @@ def front() -> Any:
 
 
 def give_back(before: Any) -> None:
-    """After starting: return the focus if Tk took it while it made its windows."""
+    """Return the focus if one of our own windows has it: Tk takes it while it makes its windows, and so does the command box."""
     owner, user32 = w.DWORD(), ctypes.windll.user32
     user32.GetWindowThreadProcessId(front(), ctypes.byref(owner))
     if before and owner.value == ctypes.windll.kernel32.GetCurrentProcessId():

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from collections import Counter
 from collections.abc import Iterable
 from difflib import SequenceMatcher
 
@@ -15,6 +16,7 @@ from .elements import Element
 
 ACCEPT = 0.8
 MARGIN = 0.05
+_TYPO = 0.84  # how alike two spellings of one thing are
 
 _NUMBERS = {
     "zero": "0", "one": "1", "two": "2", "three": "3", "four": "4", "five": "5", "six": "6",
@@ -34,12 +36,29 @@ _ROLE_WORDS = {
     "icon": {"button", "image", "listitem"},
     "option": {"radiobutton", "listitem", "menuitem"},
 }
+_NEGATIONS = {"not", "dont", "doesnt", "never", "no", "without", "cannot", "cant"}
+_FILLERS = {"the", "a", "an", "of", "to", "my"}
 _LEADING = re.compile(r"^(?:the|a|an|on|my|this|that)\s+")
 _WRITTEN = re.compile(r'^\s*([a-z]+) "(.+?)"(?: = "(.*)")?\s*$')
 
 
+_AMERICAN = {
+    british + end: american + end
+    for british, american, ends in (
+        ("colour", "color", ("", "s", "ed", "ful")), ("favourite", "favorite", ("", "s")), ("behaviour", "behavior", ("", "s")),
+        ("neighbour", "neighbor", ("", "s")), ("grey", "gray", ("", "s", "scale")), ("centre", "center", ("", "s")), ("centred", "centered", ("",)),
+        ("theatre", "theater", ("", "s")), ("metre", "meter", ("", "s")), ("litre", "liter", ("", "s")), ("dialogue", "dialog", ("", "s")),
+        ("catalogue", "catalog", ("", "s")), ("programme", "program", ("", "s")), ("licence", "license", ("", "s")), ("defence", "defense", ("",)),
+        ("cancelled", "canceled", ("",)), ("travelling", "traveling", ("",)), ("analyse", "analyze", ("", "r")),
+        *((stem + "is", stem + "iz", ("e", "ed", "er", "ing", "ation")) for stem in (
+            "organ", "custom", "personal", "synchron", "maxim", "minim", "optim", "summar", "capital", "categor", "visual", "author", "local")),
+    )
+    for end in ends
+}  # fmt: skip
+
+
 def normalise(text: str) -> str:
-    text = unicodedata.normalize("NFKC", text).casefold().replace("…", "").replace("'", "")
+    text = unicodedata.normalize("NFKC", text).casefold().replace("…", "").replace("'", "").replace("’", "")
     stripped = text.strip()
     if stripped in _SYMBOLS:
         return _NUMBERS.get(_SYMBOLS[stripped].strip(), stripped)
@@ -53,19 +72,45 @@ def score(query: str, name: str) -> float:
     """Both arguments must already be normalised."""
     if not query or not name:
         return 0.0
+    query, name = _one_spelling(query), _one_spelling(name)
     if query == name:
         return 1.0
     if query.replace(" ", "") == name.replace(" ", ""):
         return 0.97
+    asked, offered = query.split(), name.split()
+    if _NEGATIONS & set(asked) != _NEGATIONS & set(offered):
+        return 0.0  # "save changes" is not "Don't save changes"
     if name.startswith(query + " "):
         return 0.9
-    asked, offered = query.split(), name.split()
     if len(asked) >= 2 and set(asked) <= set(offered):
         return 0.86
     if len(query) < 4:  # "up" vs "top": too short for a fuzzy guess
         return 0.0
     ratio = SequenceMatcher(None, query, name).ratio()
-    return ratio * 0.95 if ratio >= 0.84 else 0.0
+    return ratio * 0.95 if ratio >= _TYPO and _misspelt(asked, offered) else 0.0
+
+
+def _one_spelling(words: str) -> str:
+    return " ".join(_AMERICAN.get(word, word) for word in words.split())
+
+
+def _misspelt(asked: list[str], offered: list[str]) -> bool:
+    """Whether two names that look alike can be one name, written or heard differently. As a whole "chapter 12" is close to
+    "Chapter 13", "subscribe" to "Unsubscribe" and "turn on Wi-Fi" to "Turn off Wi-Fi". So each word has to be close on its own."""
+    left = list((Counter(asked) - Counter(offered)).elements())
+    right = list((Counter(offered) - Counter(asked)).elements())
+    if "".join(left) == "".join(right):  # "log in" and "login"
+        return True
+    if len(left) != len(right):
+        left, right = ([word for word in words if word not in _FILLERS] for words in (left, right))
+    return len(left) == len(right) and all(map(_same_word, left, right))
+
+
+def _same_word(one: str, other: str) -> bool:
+    if any(char.isdigit() for char in one + other):
+        return one == other
+    # an opposite mostly begins differently: un-, de-, dis-, in- and re-
+    return one[0] == other[0] and SequenceMatcher(None, one, other).ratio() >= _TYPO
 
 
 def written(text: str) -> tuple[str, str, str | None] | None:

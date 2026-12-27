@@ -9,13 +9,46 @@ on:
 permissions:
   contents: read
 
+# A newer push to a pull request makes the run before it pointless. Each run on main has a group of its own, so
+# none of those is ever cancelled.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # Far above the slowest healthy test, which takes about 5 s. One that hangs fails, and shows where every thread is.
+  PYTEST_ADDOPTS: --timeout=120
+
 jobs:
   test:
+    name: test (${{ matrix.os }}, ${{ matrix.python }})
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, ubuntu-latest, macos-latest]
+        include:
+          - { os: windows-latest, python: "3.12" }
+          - { os: ubuntu-latest, python: "3.11" }
+          - { os: ubuntu-latest, python: "3.12" }
+          - { os: ubuntu-latest, python: "3.13" }
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    env:
+      UV_PYTHON: ${{ matrix.python }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - run: uv sync --locked
+      - run: uv run --no-sync ruff check .
+      - run: uv run --no-sync pytest -q
+      - run: uv run --no-sync groundjump --help
+
+  # On its own, because GitHub often has no Mac free. A job that ends after 15 minutes with no steps and "not
+  # acquired by Runner" never got one: run it again, nothing here has failed.
+  macos:
+    name: test (macos-latest, 3.12)
+    runs-on: macos-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -26,6 +59,18 @@ jobs:
       - run: uv run --no-sync ruff check .
       - run: uv run --no-sync pytest -q
       - run: uv run --no-sync groundjump --help
+
+  # What a user installs: built, then started from the wheel alone, without the source beside it.
+  package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - run: uv build
+      - run: uv run --isolated --no-project --with dist/*.whl groundjump --help
 
   # The Linux backend on a real X11 desktop: Xvfb, Openbox, the AT-SPI bus and a GTK test window.
   # PyGObject comes from the system, so the environment is built on the system Python with its packages.
@@ -40,10 +85,19 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends xvfb openbox dbus-x11 at-spi2-core libatk-adaptor \
-            python3-gi gir1.2-gtk-3.0 python3-dev x11-xserver-utils xauth
+      # It takes about 20 s. A slow package server once used up the whole job, so it gets 4 minutes and one more try,
+      # which goes on from what is already downloaded.
+      - name: Install the desktop
+        timeout-minutes: 9
+        run: |
+          desktop() {
+            sudo timeout --kill-after=10 240 sh -c '
+              dpkg --configure -a &&
+              apt-get update &&
+              apt-get install -y --no-install-recommends xvfb openbox dbus-x11 at-spi2-core libatk-adaptor \
+                python3-gi gir1.2-gtk-3.0 python3-dev x11-xserver-utils xauth'
+          }
+          desktop || { echo "::warning::The package server was slow or failed, trying once more"; desktop; }
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - run: uv venv --system-site-packages
       - run: uv sync --locked

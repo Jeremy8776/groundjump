@@ -13,6 +13,7 @@ user32 = ctypes.WinDLL("user32", use_last_error=True)
 kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
 advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
 dwmapi = ctypes.WinDLL("dwmapi")
+shlwapi = ctypes.WinDLL("shlwapi")
 
 _ENUM = ctypes.WINFUNCTYPE(w.BOOL, w.HWND, w.LPARAM)
 user32.EnumWindows.argtypes = [_ENUM, w.LPARAM]
@@ -31,9 +32,13 @@ user32.GetClassNameW.argtypes = [w.HWND, w.LPWSTR, ctypes.c_int]
 user32.GetWindowThreadProcessId.argtypes = [w.HWND, ctypes.POINTER(w.DWORD)]
 user32.GetWindowRect.argtypes = [w.HWND, ctypes.POINTER(w.RECT)]
 user32.GetWindowLongW.argtypes = [w.HWND, ctypes.c_int]
-for _name in ("IsWindow", "IsWindowVisible", "IsIconic", "SetForegroundWindow", "BringWindowToTop"):
+for _name in ("IsWindow", "IsWindowVisible", "IsIconic", "IsWindowEnabled", "IsHungAppWindow", "SetForegroundWindow"):
     getattr(user32, _name).argtypes = [w.HWND]
-user32.ShowWindow.argtypes = [w.HWND, ctypes.c_int]
+user32.ShowWindowAsync.argtypes = [w.HWND, ctypes.c_int]
+user32.SetWindowPos.argtypes = [w.HWND, w.HWND, *[ctypes.c_int] * 4, w.UINT]
+user32.SendMessageTimeoutW.argtypes = [
+    w.HWND, w.UINT, w.WPARAM, ctypes.c_void_p, w.UINT, w.UINT, ctypes.POINTER(ctypes.c_size_t),
+]  # fmt: skip
 user32.AttachThreadInput.argtypes = [w.DWORD, w.DWORD, w.BOOL]
 kernel32.OpenProcess.restype = w.HANDLE
 kernel32.OpenProcess.argtypes = [w.DWORD, w.BOOL, w.DWORD]
@@ -43,13 +48,16 @@ kernel32.QueryFullProcessImageNameW.argtypes = [w.HANDLE, w.DWORD, w.LPWSTR, cty
 advapi32.OpenProcessToken.argtypes = [w.HANDLE, w.DWORD, ctypes.POINTER(w.HANDLE)]
 advapi32.GetTokenInformation.argtypes = [w.HANDLE, ctypes.c_int, ctypes.c_void_p, w.DWORD, ctypes.POINTER(w.DWORD)]
 dwmapi.DwmGetWindowAttribute.argtypes = [w.HWND, w.DWORD, ctypes.c_void_p, w.DWORD]
+shlwapi.AssocQueryStringW.argtypes = [w.DWORD, ctypes.c_int, w.LPCWSTR, w.LPCWSTR, w.LPWSTR, ctypes.POINTER(w.DWORD)]
 
 GA_ROOT, GA_ROOTOWNER, GW_OWNER = 2, 3, 4
-_EXSTYLE, _TOOLWINDOW, _NOACTIVATE = -20, 0x80, 0x08000000
+_EXSTYLE, _TOPMOST, _TOOLWINDOW, _NOACTIVATE = -20, 0x8, 0x80, 0x08000000
 _FRAME_BOUNDS, _CLOAKED = 9, 14
 _SHELL_CLASSES = {"Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd"}
 _SHELLS = {"powershell", "pwsh", "cmd"}
 MENU_CLASS = "#32768"
+_FRAME_APP = "applicationframehost"  # one process for the frames of all Store apps
+_GRAPHICS = "Intermediate D3D Window"  # the graphics process of a browser, which never says anything
 
 
 def make_dpi_aware() -> None:
@@ -158,7 +166,31 @@ def describe(hwnd: int) -> Window:
     app = app_of(pid)
     if app in _SHELLS and class_of(hwnd) != "ConsoleWindowClass":
         app += "-window"  # a graphical window made by a script, not a place to type commands
-    return Window(hwnd, title_of(hwnd), app, pid, rect_of(hwnd))
+    if framed := app == _FRAME_APP:
+        app = _in_frame(hwnd, pid) or app
+    return Window(hwnd, title_of(hwnd), app, pid, rect_of(hwnd), framed)
+
+
+def _in_frame(hwnd: int, own: int) -> str:
+    """The app that draws in the frame of a Store app, or "" while Windows has put it to sleep."""
+    names: list[str] = []
+
+    @_ENUM
+    def visit(child: int, _: int) -> bool:
+        if class_of(child) == "Windows.UI.Core.CoreWindow" and (pid := pid_of(child)) != own:
+            names.append(app_of(pid))
+        return not names
+
+    user32.EnumChildWindows(hwnd, visit, 0)
+    return names[0] if names else ""
+
+
+def default_browser() -> str:
+    """The program that Windows opens web pages with, such as "chrome", or "" when it does not say."""
+    path, size = ctypes.create_unicode_buffer(1024), w.DWORD(1024)
+    if shlwapi.AssocQueryStringW(0, 2, "https", "open", path, ctypes.byref(size)) != 0:  # 2: its program
+        return ""
+    return os.path.splitext(os.path.basename(path.value))[0].lower()
 
 
 def is_app_window(hwnd: int, *, minimised: bool = False) -> bool:
@@ -203,19 +235,28 @@ def shows_web(hwnd: int) -> bool:
     return found
 
 
-def bring_to_front(hwnd: int) -> bool:
-    """Windows only lets the active app hand over focus, so borrow its input queue briefly."""
-    if user32.IsIconic(hwnd):
-        user32.ShowWindow(hwnd, 9)
-    if foreground() == hwnd:
+def is_topmost(hwnd: int) -> bool:
+    """Kept above all others, such as a video in a corner. Windows lists these first, whichever was used last."""
+    return bool(user32.GetWindowLongW(hwnd, _EXSTYLE) & _TOPMOST)
+
+
+def drawn_by(hwnd: int) -> frozenset[int]:
+    """The processes that draw this window. Mostly one, but Settings and web views are child windows of another."""
+    own = pid_of(hwnd)
+    found = {own}
+
+    @_ENUM
+    def visit(child: int, _: int) -> bool:
+        pid = pid_of(child)
+        if pid not in found and class_of(child) != _GRAPHICS:
+            found.add(pid)
         return True
-    ours = kernel32.GetCurrentThreadId()
-    theirs = user32.GetWindowThreadProcessId(foreground(), None)
-    joined = bool(theirs) and theirs != ours and bool(user32.AttachThreadInput(ours, theirs, True))
-    try:
-        user32.BringWindowToTop(hwnd)
-        user32.SetForegroundWindow(hwnd)
-    finally:
-        if joined:
-            user32.AttachThreadInput(ours, theirs, False)
-    return root(foreground()) == root(hwnd)
+
+    user32.EnumChildWindows(hwnd, visit, 0)
+    return frozenset(found - {0})
+
+
+def answers(hwnd: int, ms: int = 150) -> bool:
+    """Whether the app behind this window takes messages now."""
+    result = ctypes.c_size_t()
+    return not user32.IsHungAppWindow(hwnd) and bool(user32.SendMessageTimeoutW(hwnd, 0, 0, None, 0x2, ms, ctypes.byref(result)))

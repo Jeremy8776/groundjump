@@ -56,7 +56,7 @@ def test_one_bad_picture_does_not_stop_the_overlay(monkeypatch, tmp_path):
 
 def test_the_users_words_make_room_as_soon_as_there_is_something_to_show():
     overlay = Overlay.__new__(Overlay)
-    overlay.message, overlay.message_yours = "", False
+    overlay.message, overlay.message_yours, overlay.state = "", False, "idle"
     hidden = []
     overlay.card = type("Card", (), {"text": "", "hide": lambda self: hidden.append(1), "show": lambda self, *_: None})()
     overlay.scale, overlay.note_boxes = 1, []

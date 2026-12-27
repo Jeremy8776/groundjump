@@ -27,7 +27,7 @@ _TITLES = re.compile(r" - (?:Google (?:Slides|Docs|Sheets|Drawings)|Canva)(?: |$
 
 def document(app: str, window: Window | None, snapshot: Snapshot) -> str:
     """A name for what is being edited, the same for as long as it is the same thing. "" when this is no editor."""
-    if window is None or _dialog(window, snapshot):
+    if window is None or window.framed or _dialog(window, snapshot):
         return ""
     if app in words.EDITORS or any(app.startswith(name) for name in words.DRAWING_APPS):
         return f"{app}:{window.pid or window.id}"  # with its dialogs, which are windows of their own

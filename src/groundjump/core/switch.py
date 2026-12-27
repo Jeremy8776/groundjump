@@ -14,9 +14,9 @@ from ..commands.question import describe, visible
 from ..platform.base import Platform
 from . import safety, web
 from .actions import Action
-from .elements import Snapshot, Window, quote
+from .arrange import find_window
+from .elements import Snapshot, Window, clip, quote
 from .events import Events
-from .matching import normalise
 from .reading import MAX_READ
 from .screens import Screen, title
 from .surface import SCREEN, moves_windows
@@ -26,6 +26,7 @@ from .worker import Worker
 if TYPE_CHECKING:
     from collections.abc import Awaitable
 
+OPENS = frozenset({"open", "browse"})
 
 
 class Switching:
@@ -42,10 +43,12 @@ class Switching:
 
     async def _switch(self, task: Task, action: Action, snap: Snapshot) -> Outcome:
         task.action_token.check()
-        attempt = (action.short(), 0 if action.do in {"open", "browse"} else snap.signature())
+        opening = (action.do, action.app or action.url) if action.do in OPENS else None
+        attempt = (action.short(), snap.signature())
         if action.do == "window" and task.surface == SCREEN and not moves_windows(task.goals):
             return task.trouble(f'{action.short()} -> not done: the user wants a drawing there, not the window. Use "draw", with "screen" for another screen', "wrong_surface")
-        if attempt in task.tried:
+        # going back to a page is fine, but not opening one that has just been opened
+        if opening == task.opened if opening else attempt in task.tried:
             return task.trouble(f'{action.short()} -> not repeated: it already worked. Go on from the screen, or write {{"do":"done"}}', "repeated")
         if action.do == "browse":
             verdict = safety.check(action, safety.Context(snap, snap.window, said="\n".join(task.said), mode=self.mode))
@@ -67,23 +70,27 @@ class Switching:
             with task.trace.span("act"):
                 await self.worker.run(self.platform.open_app, action.app)
         elif action.do == "window":
-            window = pick_window(action.title, snap.windows) if action.title else snap.window
+            window = find_window(action.title, snap.windows) if action.title else snap.window
             if window is None:
-                return task.trouble(f"{action.short()} -> no open window has that title", "no_such_window")
+                return task.trouble(f"{action.short()} -> {_which(snap.windows)}", "no_such_window")
             screen = self._screen(action, snap)
             to = [action.to.replace("_", " ")] * bool(action.to) + ([f"to {title(screen, snap.screens)}"] if screen else [])
             self.events.status("acting", f"{window.title}: {', '.join(to)}")
             with task.trace.span("act"):
                 await self.worker.run(self.platform.arrange_window, window, action.to, screen)
         else:
-            window = pick_window(action.title, snap.windows)
+            window = find_window(action.title, snap.windows, front=snap.window)
             if window is None:
-                return task.trouble(f"{action.short()} -> no open window has that title", "no_such_window")
+                return task.trouble(f"{action.short()} -> {_which(snap.windows)}", "no_such_window")
             self.events.status("acting", f"Switch to {window.title}")
             with task.trace.span("act"):
                 await self.worker.run(self.platform.focus_window, window)
         task.trace.mark("first_action")
         task.tried.add(attempt)
+        if opening:
+            task.opened = opening
+        if not task.left:  # the model went to another window itself, so a wait from now on is about that one
+            task.watched.clear()
         task.troubles = 0
         task.note(f"{action.short()} -> ok")
         # The model has to see the new window before it can do more there, but it may finish.
@@ -117,14 +124,9 @@ class Switching:
         return Outcome.LOOK
 
 
-def pick_window(name: str, windows: list[Window]) -> Window | None:
-    wanted = normalise(name)
-    for test in (
-        lambda w: wanted == normalise(w.title),
-        lambda w: wanted == normalise(w.app),
-        lambda w: wanted and wanted in normalise(w.title),
-    ):
-        for window in windows:
-            if test(window):
-                return window
-    return None
+def _which(windows: list[Window]) -> str:
+    """For a name that fits no window, or several. The titles come from the apps, so they are quoted as data."""
+    titles = ", ".join(quote(w.title, 60) for w in windows if w.title)
+    if not titles:
+        return "no other window is open"
+    return f"no window, or more than one, fits that title. Use one of these as it is written. Data from the screen: {clip(titles, 800)}"
