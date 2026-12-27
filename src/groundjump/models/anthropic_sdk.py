@@ -2,8 +2,11 @@
 
 Claude points at pictures in absolute pixels of the image it receives, so pictures are sent
 small enough that the API never resizes them. How far thinking can be turned down depends on
-the model. The larger models use the server-side fallback, so a false-positive refusal is
+the model and on the effort. The larger models use the server-side fallback, so a false-positive refusal is
 retried on another Claude model instead of ending the task.
+
+Docs checked 27/12/2026: platform.claude.com/docs (models overview, effort, thinking configuration, server-side fallback, errors).
+A setting that a model does not know is refused with HTTP 400, so each is only sent where it is listed.
 """
 
 from __future__ import annotations
@@ -15,11 +18,13 @@ from typing import Any
 
 import anthropic
 
-from .base import Model, ModelCaps, ModelError, ReplyCut, Request
+from .base import Model, ModelCaps, ModelError, ReplyCut, Request, with_thinking
 
-DEFAULT_MODEL = "claude-opus-5-5"
+DEFAULT_MODEL = "claude-haiku-5-5"  # the fastest
+# Accepted up to effort high. Above that these models always think. Opus and the 5.6 models do so at any effort
 _NO_THINKING = {"claude-haiku-5-5": "disabled", "claude-sonnet-5-5": "between_tools"}
-_FALLBACK = ("claude-opus-5", "claude-opus-5-5", "claude-sonnet-5-5", "claude-fable-5-1", "claude-fable-5-2")
+_FALLBACK = ("claude-opus-5", "claude-opus-5-5", "claude-sonnet-5-5", "claude-fable-5-1", "claude-fable-5-2", "claude-opus-5-6", "claude-sonnet-5-6")
+_NO_EFFORT = "claude-haiku-4-5"  # also with a date behind it. It does not think unless asked to
 _FALLBACK_BETA = "server-side-fallback-2026-07-01"
 
 
@@ -43,15 +48,17 @@ class Claude(Model):
             source = {"type": "base64", "media_type": request.picture.media_type, "data": data}
             content.append({"type": "image", "source": source})
         content.append({"type": "text", "text": request.user})
+        mode = _NO_THINKING.get(self.model) if self.effort not in {"xhigh", "max"} else None
+        no_effort = self.model.startswith(_NO_EFFORT)
         arguments: dict[str, Any] = {
             "model": self.model,
-            # Thinking counts towards the limit on models where it cannot be turned off.
-            "max_tokens": request.max_tokens if self.model in _NO_THINKING else request.max_tokens + 6000,
+            "max_tokens": request.max_tokens if mode or no_effort else with_thinking(request, self.effort),
             "system": [{"type": "text", "text": request.system, "cache_control": {"type": "ephemeral"}}],
             "messages": [{"role": "user", "content": content}],
-            "output_config": {"effort": self.effort},
         }
-        if mode := _NO_THINKING.get(self.model):
+        if not no_effort:
+            arguments["output_config"] = {"effort": self.effort}
+        if mode:
             arguments["thinking"] = {"type": mode}
         return arguments
 
@@ -77,7 +84,7 @@ class Claude(Model):
         except anthropic.RateLimitError as exc:
             raise ModelError("Anthropic says too many requests. Wait a moment and try again") from exc
         except anthropic.APIStatusError as exc:
-            raise ModelError(f"Anthropic failed with HTTP {exc.status_code}: {exc.message[:200]}") from exc
+            raise ModelError(_explain(exc)) from exc
         except anthropic.APIConnectionError as exc:
             raise ModelError("could not connect to Anthropic") from exc
         except anthropic.AnthropicError as exc:  # for example, no key and no sign-in
@@ -93,3 +100,13 @@ class Claude(Model):
 
     async def close(self) -> None:
         await self._client.close()
+
+
+def _explain(exc: anthropic.APIStatusError) -> str:
+    """An error may also come inside a reply that began well, and then its HTTP status is 200."""
+    error = exc.body.get("error") if isinstance(exc.body, dict) else None
+    error = error if isinstance(error, dict) else {}
+    if exc.status_code == 529 or error.get("type") == "overloaded_error":
+        return "Claude is overloaded. Try again in a moment"
+    said = str(error.get("message") or exc.message)[:200]
+    return f"Anthropic failed with HTTP {exc.status_code}: {said}" if exc.status_code >= 400 else f"Anthropic stopped in the middle: {said}"

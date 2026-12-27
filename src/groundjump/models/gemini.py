@@ -9,12 +9,13 @@ from __future__ import annotations
 
 import base64
 from collections.abc import AsyncIterator
+from contextlib import aclosing
 from typing import Any
 
 import httpx
 
-from .base import LARGE, Model, ModelCaps, ModelError, ReplyCut, Request
-from .http import BadRequest, new_client, post_stream, read_sse
+from .base import LARGE, Model, ModelCaps, ModelError, ReplyCut, Request, with_thinking
+from .http import RETRIES, BadRequest, events, new_client
 
 BASE_URL = "https://generativelanguage.googleapis.com/v1beta"
 DEFAULT_MODEL = "gemini-3.5-flash-lite"
@@ -44,7 +45,7 @@ class Gemini(Model):
             data = base64.b64encode(request.picture.data).decode()
             parts.append({"inlineData": {"mimeType": request.picture.media_type, "data": data}})
         parts.append({"text": request.user})
-        config: dict[str, Any] = {"maxOutputTokens": request.max_tokens}
+        config: dict[str, Any] = {"maxOutputTokens": with_thinking(request, self._levels[0] if self._levels else "")}
         if self._levels:
             config["thinkingConfig"] = {"thinkingLevel": self._levels[0].upper()}
         return {
@@ -57,10 +58,10 @@ class Gemini(Model):
         url = f"{self.base}/models/{self.model}:streamGenerateContent?alt=sse"
         while True:
             try:
-                async with post_stream(
-                    self._client, url, {"x-goog-api-key": self._key}, self._body(request), "Gemini"
-                ) as response:
-                    async for event in read_sse(response):
+                async with aclosing(events(
+                    self._client, url, {"x-goog-api-key": self._key}, self._body(request), "Gemini", retries=RETRIES
+                )) as reply:  # fmt: skip
+                    async for event in reply:
                         for text in _texts(event):
                             yield text
                         if (event.get("candidates") or [{}])[0].get("finishReason") == "MAX_TOKENS":
@@ -76,6 +77,8 @@ class Gemini(Model):
 
 
 def _texts(event: dict[str, Any]) -> list[str]:
+    if error := event.get("error"):
+        raise ModelError(f"Gemini: {error.get('message') if isinstance(error, dict) else error}")
     if reason := (event.get("promptFeedback") or {}).get("blockReason"):
         raise ModelError(f"Gemini declined this request ({reason})")
     candidates = event.get("candidates") or []

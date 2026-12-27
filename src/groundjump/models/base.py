@@ -57,6 +57,14 @@ class Request:
     max_tokens: int = 2048
 
 
+def with_thinking(request: Request, effort: str) -> int:
+    """The limit to send to a model whose thinking counts towards it. Without room for that, it can use up the limit
+    before the first word. Only what is used is paid for. One token is the warm-up, which wants no answer."""
+    if request.max_tokens <= 1 or effort == "none":
+        return request.max_tokens
+    return request.max_tokens + (6_000 if effort in {"minimal", "low"} else 25_000)
+
+
 class Model(ABC):
     name: str
     caps: ModelCaps
@@ -72,6 +80,10 @@ class Model(ABC):
 
     async def prepare(self) -> None:
         """Optional: detect capabilities and load the model so the first order is not slow."""
+
+    async def ready(self) -> None:
+        """Optional: called before each turn. `prepare` may have failed because the server started later, so learn what
+        is still unknown. Never raises, because the request itself reports what is wrong. `caps` may change."""
 
     async def loaded(self) -> bool | None:
         """Optional: is the model in memory, so that it can answer at once? None: not known. Must be quick and free."""

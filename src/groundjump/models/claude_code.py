@@ -33,6 +33,7 @@ _LONGEST_LINE = 8 * 1024 * 1024
 # Haiku 5.5 thinks before most replies here, and no setting stops it. Measured on 17/12/2026 while making slides, 16 replies
 # each: the first action came after 2.1 instead of 2.5 seconds with this, and at worst after 2.7 instead of 3.5.
 HURRY = "\n\nAnswer at once, without reasoning first. If you must think, at most one short sentence."
+END_SECONDS = 3.0  # for a program to be gone after it was ended
 REST_SECONDS = 1.5  # for the end of a reply that nobody reads any more. A new process costs more than that
 
 
@@ -79,7 +80,7 @@ class ClaudeCode(Model):
             out, _ = await asyncio.wait_for(process.communicate(), 20)
             status = json.loads(out)
         except (TimeoutError, ValueError) as exc:
-            await _end(process)
+            await self._end(process)
             raise ModelError(f"could not check the Claude sign-in. {SIGN_IN}") from exc
         if not status.get("loggedIn"):
             raise ModelError(f"Claude Code is not signed in. {SIGN_IN}")
@@ -98,7 +99,7 @@ class ClaudeCode(Model):
         await self._tidied()
         if self._spare and self._spare.returncode is None and self._spare_system == system:
             return
-        await _end(self._spare)
+        await self._end(self._spare)
         self._spare, self._spare_system = await self._open(system), system
 
     async def stream(self, request: Request) -> AsyncIterator[str]:
@@ -140,7 +141,7 @@ class ClaudeCode(Model):
         if await _clear(process, finished):
             self._spare = process
             return
-        await _end(process)
+        await self._end(process)
         with contextlib.suppress(ModelError):  # the next request will say what is wrong
             self._spare = await self._open(system)
 
@@ -151,7 +152,7 @@ class ClaudeCode(Model):
 
     async def close(self) -> None:
         await self._tidied()
-        await _end(self._spare)
+        await self._end(self._spare)
         self._spare = None
         self._folder.cleanup()
 
@@ -177,6 +178,30 @@ class ClaudeCode(Model):
             )  # fmt: skip
         except OSError as exc:
             raise ModelError(f"could not start Claude Code: {exc}") from exc
+
+    async def _end(self, process: asyncio.subprocess.Process | None) -> None:
+        """npm installs a .cmd file on Windows. Killing that leaves the real program running below it, with the pipes
+        open, and then `wait` never returns. So the whole tree goes, and nothing here waits for ever."""
+        if process is None or process.returncode is not None:
+            return
+        if os.name == "nt" and self._program and self._program[0].casefold().endswith((".cmd", ".bat")):
+            await _end_tree(process.pid)
+        with contextlib.suppress(ProcessLookupError):
+            process.kill()
+        with contextlib.suppress(TimeoutError):
+            async with asyncio.timeout(END_SECONDS):
+                await process.wait()
+
+
+async def _end_tree(pid: int) -> None:
+    tool = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "taskkill.exe"
+    with contextlib.suppress(OSError, TimeoutError):
+        killer = await asyncio.create_subprocess_exec(
+            str(tool), "/T", "/F", "/PID", str(pid),
+            stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL, creationflags=_NO_WINDOW,
+        )  # fmt: skip
+        async with asyncio.timeout(END_SECONDS):
+            await killer.wait()
 
 
 async def _clear(process: asyncio.subprocess.Process, finished: bool) -> bool:
@@ -235,10 +260,3 @@ async def _read(process: asyncio.subprocess.Process) -> AsyncIterator[str]:
                 raise ModelError(f"Claude: {str(detail)[:300]}")
             return
     raise _Gone(f"Claude Code stopped without an answer. Check the sign-in: {SIGN_IN.removeprefix('Run: ')}")
-
-
-async def _end(process: asyncio.subprocess.Process | None) -> None:
-    if process and process.returncode is None:
-        with contextlib.suppress(ProcessLookupError):
-            process.kill()
-        await process.wait()

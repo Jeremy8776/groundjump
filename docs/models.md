@@ -27,10 +27,17 @@ Advice:
 - **Local:** `gemma4:26b` (18 GB) works well on a 24 GB card. The smaller `gemma4` (9.6 GB) is fine for short
   tasks but loses track of longer ones. With it, expect to be asked to send the same thing twice.
 - **Hosted:** pick a small, fast model. Speed to the first word matters more here than depth.
+- **Anthropic:** `anthropic:` without a model name means Claude Haiku 5.5. A model that you name is kept.
+- **Your own server:** the address in `--base-url` usually ends in `/v1`. Groundjump says at the start when a server on your computer or
+  your network does not answer like a model server.
 - **No model at all:** simple orders still work, such as "open YouTube", "press Save", "scroll down" and "undo".
 
 Two options help: `--effort` sets how hard the model thinks, and `--pace careful` shows each step and looks
-at the screen again after it.
+at the screen again after it. A hosted model gets extra room for thinking: 6,000 tokens at `minimal` and `low`, 25,000 above that. You only
+pay for what it uses.
+
+When a hosted model is busy, Groundjump asks up to two more times, as long as nothing of the answer has arrived. It does not do that when
+your credit is used up. "Stop" ends the wait at once.
 
 ## Your Claude subscription
 
@@ -88,3 +95,6 @@ At the start, Groundjump says whether the model is on this computer. A server el
 [Ollama's cloud](https://docs.ollama.com/cloud) (its name ends in `cloud`), are not. Those get the same protection as any online model: what
 looks like a key, a card number or a one-time code is hidden from them. A tunnel or proxy on your own computer cannot be told apart
 from a local model.
+
+If Ollama starts after Groundjump, that is fine: Groundjump asks it about the model at your next order. Until it knows where the model runs,
+it hides private text as for an online model.
