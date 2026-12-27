@@ -413,3 +413,9 @@ def test_the_end_may_be_written_the_way_the_history_shows_a_value():
     until = 'edit "Target" = "Finished"'
     assert reflex._shows(until, Snapshot(None, [Element(1, "edit", "Target", value="Finished")]))
     assert not reflex._shows(until, Snapshot(None, [Element(1, "edit", "Target", value="Centre"), Element(2, "text", "Finished")]))
+
+
+def test_a_secret_on_show_does_not_end_it():
+    """A page may show a password as ordinary text. Then only the name of the field says what it is."""
+    shown = Snapshot(None, [Element(1, "edit", "Password", value="Finished")])
+    assert not reflex._shows("Finished", shown) and not reflex._shows('edit "Password" = "Finished"', shown)

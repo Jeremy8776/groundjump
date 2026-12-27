@@ -190,20 +190,22 @@ def anchors(target: Element, elements: list[Element], count: int = 1) -> list[El
     for e in elements:
         seen[e.role, e.name] = seen.get((e.role, e.name), 0) + 1
     box = target.rect
-
-    def distance(e: Element) -> int:
-        r = e.rect
-        assert r is not None
-        across = max(r.x - (box.x + box.w), box.x - (r.x + r.w), 0)
-        down = max(r.y - (box.y + box.h), box.y - (r.y + r.h), 0)
-        return across + 10 * down  # the same row is much nearer than the next one
-
     unique = [
         e for e in elements
         if e.id != target.id and e.name and e.rect and e.rect.area and seen[e.role, e.name] == 1
         and not e.rect.contains(box)  # the list itself moves its contents when it scrolls
     ]  # fmt: skip
-    return sorted(unique, key=distance)[:count]
+    return sorted(unique, key=lambda e: apart(e, target))[:count]
+
+
+def apart(one: Element, other: Element) -> int:
+    """How far apart two elements are. The same row is much nearer than the next one."""
+    a, b = one.rect, other.rect
+    if a is None or b is None:
+        return 1 << 30
+    across = max(a.x - (b.x + b.w), b.x - (a.x + a.w), 0)
+    down = max(a.y - (b.y + b.h), b.y - (a.y + a.h), 0)
+    return across + 10 * down
 
 
 def clip(text: str, limit: int) -> str:

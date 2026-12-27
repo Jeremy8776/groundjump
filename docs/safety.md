@@ -76,7 +76,12 @@ Also:
   takes words from the screen.
 - **Keys** count by what they do, not by how a model spells them: `shift+del` is `shift+delete`.
 - **The keys for volume and music** need no yes anywhere, also in a terminal: the system takes them, not the app in front.
-- Otherwise a yes only counts for the button you were shown. If the button changes, Groundjump does not press it.
+- **Enter in a chat** needs a yes, in chat apps and on pages such as Slack, Teams, Discord, WhatsApp or Messenger, also when no Send button is on screen.
+  Elsewhere it asks when Enter could press a button that needs one. In a search field it does not ask.
+- Otherwise a yes only counts for what you were asked. After your yes, Groundjump reads the window and does the whole check again. If the question
+  would now be another one, because the text, the address or the switch has changed, nothing happens and the model looks again.
+- When the model does several steps in one go, a step whose risk depends on the rest of the window is checked against the window as it is by then,
+  for example with a dialog that an earlier step opened.
 - If another window comes to the front while it types, typing stops. A click by position is refused when another app covers that place.
 - On Windows it waits for a short moment without input from you before it types or moves the mouse, so that your input and its own do not mix.
 - A web address can carry text from your screen to a stranger. So a page opens without a question only when you named the site, or
@@ -101,6 +106,7 @@ Also:
   buttons. In other languages, risky buttons will often not be noticed.
 - Only the usual commands that wipe a disk are recognised and refused. Any other gets a question, like every command.
 - A button with a harmless name that does something harmful will get through.
+- A chat box on a page that is not known as a chat is only noticed by its Send button, or by a field that says "Type a message".
 - In `auto`, so will a button without a name, in an app or on a website that is not on the lists above. If it sends or pays, nothing asks you.
 - An MCP tool you trust runs without a question. If it can write files, it could also change the settings of Groundjump. It is only asked
   about when the folder `.groundjump` is in what it is given.

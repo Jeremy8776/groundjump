@@ -18,7 +18,7 @@ from urllib.parse import urlsplit
 
 from ..addresses import ONLINE, is_numeric
 from ..addresses import place as network
-from . import editing
+from . import chats, editing
 from . import safety_words as words
 from .elements import Snapshot, Window
 
@@ -56,6 +56,6 @@ def place(app: str, window: Window | None, snapshot: Snapshot) -> str:
     host = (parts.hostname or "").casefold()
     if "." not in host or network(url) != ONLINE or is_numeric(host):  # no address, or a router
         return ""
-    if _PAGES.search(f"{host}{parts.path}".casefold()):
+    if _PAGES.search(f"{host}{parts.path}".casefold()) or chats.page(url):
         return ""
     return f"{app}:{host}"
