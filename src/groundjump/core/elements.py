@@ -59,6 +59,7 @@ class Window:
     app: str = ""  # process name without extension, lower case
     pid: int = 0
     rect: Rect | None = None
+    framed: bool = False  # a Store app of Windows. Its name may add a question, never save one
 
 
 @dataclass(frozen=True)

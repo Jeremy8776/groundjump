@@ -1,12 +1,14 @@
 """The permission modes, what no mode leaves out, "don't ask me again", and that only the user chooses the mode."""
 
+from dataclasses import replace
+
 import pytest
 from helpers import Rig, mail, say
 
 from groundjump import cli
 from groundjump.commands.base import CommandProvider, CommandRegistry, CommandSpec
 from groundjump.config import ConfigError, parse
-from groundjump.core import modes
+from groundjump.core import editing, modes
 from groundjump.core.actions import Action, ActionError, parse_action
 from groundjump.core.answers import ALWAYS, answer, reply
 from groundjump.core.elements import Element, Rect, Snapshot, Window
@@ -57,6 +59,23 @@ def test_what_cannot_be_read_runs_in_auto_only_where_it_is_unlikely_to_send_or_p
     for action, target in ((SIGHT, None), (CLICK, NAMELESS)):
         assert verdict(action, modes.AUTO, app=app, title="X", target=target, screen=screen).level == (ALLOW if runs else CONFIRM)
         assert verdict(action, modes.EDITS, app=app, title="X", target=target, screen=screen).level == CONFIRM
+
+
+@pytest.mark.parametrize("app", ["chess", "paintstudio", "onenote"])
+def test_the_name_of_a_store_app_saves_no_question(app):
+    """Its frame had one name for all of them, and with that every question was asked."""
+    window = Window(1, "X", app, framed=True)
+    screen = Snapshot(window, [])
+    assert modes.place(app, window, screen) == "" == editing.document(app, window, screen)
+    plain = replace(window, framed=False)
+    assert modes.place(app, plain, screen) or editing.document(app, plain, screen)
+
+
+@pytest.mark.parametrize(("framed", "level"), [(False, ALLOW), (True, CONFIRM)])
+def test_a_line_in_a_drawing_app_from_the_store_is_a_question(framed, level):
+    window = Window(1, "Paint 3D", "paintstudio", rect=Rect(0, 0, 800, 600), framed=framed)
+    line = Action("paint", x=100, y=100, path="M0 0 L200 200")
+    assert check(line, Context(Snapshot(window, []), window)).level == level
 
 
 def test_a_page_that_only_has_the_title_of_a_document_is_asked_about_in_auto():

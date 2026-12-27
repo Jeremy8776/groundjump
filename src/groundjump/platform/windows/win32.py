@@ -56,6 +56,7 @@ _FRAME_BOUNDS, _CLOAKED = 9, 14
 _SHELL_CLASSES = {"Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd"}
 _SHELLS = {"powershell", "pwsh", "cmd"}
 MENU_CLASS = "#32768"
+_FRAME_APP = "applicationframehost"  # one process for the frames of all Store apps
 _GRAPHICS = "Intermediate D3D Window"  # the graphics process of a browser, which never says anything
 
 
@@ -165,7 +166,23 @@ def describe(hwnd: int) -> Window:
     app = app_of(pid)
     if app in _SHELLS and class_of(hwnd) != "ConsoleWindowClass":
         app += "-window"  # a graphical window made by a script, not a place to type commands
-    return Window(hwnd, title_of(hwnd), app, pid, rect_of(hwnd))
+    if framed := app == _FRAME_APP:
+        app = _in_frame(hwnd, pid) or app
+    return Window(hwnd, title_of(hwnd), app, pid, rect_of(hwnd), framed)
+
+
+def _in_frame(hwnd: int, own: int) -> str:
+    """The app that draws in the frame of a Store app, or "" while Windows has put it to sleep."""
+    names: list[str] = []
+
+    @_ENUM
+    def visit(child: int, _: int) -> bool:
+        if class_of(child) == "Windows.UI.Core.CoreWindow" and (pid := pid_of(child)) != own:
+            names.append(app_of(pid))
+        return not names
+
+    user32.EnumChildWindows(hwnd, visit, 0)
+    return names[0] if names else ""
 
 
 def default_browser() -> str:
