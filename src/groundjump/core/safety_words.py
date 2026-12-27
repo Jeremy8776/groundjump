@@ -34,7 +34,7 @@ RISKY: dict[str, re.Pattern[str]] = {
         "comprar", "pagar",
     ),
     "delete": _words(
-        "delete", "remove", "erase", "wipe", "trash", "move to bin", "recycle", "uninstall", "discard", "dont save",
+        "delete", "remove", "erase", "wipe", "trash", "move to bin", r"move (?:\w+ ){1,12}to (?:the )?(?:trash|bin)", "recycle", "uninstall", "discard", "dont save",
         "overwrite", "replace file", "replace the file", "empty", "reset", "factory reset", "clear all", "clear history",
         "clear data", "permanently", "deactivate", "terminate", "revoke", "end task", "format disk", "format drive",
         "drop", "without saving", "unpublish", "close (?:my |your |the |this )?account",
@@ -56,29 +56,41 @@ WHOLE = {"order": "pay", "book": "pay", "reserve": "pay", "get": "commit", "call
 # Harmless phrases that contain a risky word.
 HARMLESS = _words(
     "reset zoom", "remove formatting", "drop cap", "drop shadow", "drop down", "dropdown", "comment out", "sort order",
-    "empty state", "share view", "post code", "postcode", "sign in",
+    "empty state", "post code", "postcode", "sign in",
     "exit full screen", "exit fullscreen", "exit reading (?:mode|view)",
-    "(?:merge (?:and )?cent(?:er|re)|merge layers|remove duplicates|(?:remove|reset) filters?|turn off (?:the )?(?:microphone|night light))(?! and )",
 )  # fmt: skip
 
-# Links and rows are mostly the names of what they open: an email, a file, a song, an article. See safety.risky.
+# And those that are harmless only as the whole name: "Turn off microphone access" is another matter.
+HARMLESS_WHOLE = re.compile(
+    r"merge (?:and )?cent(?:er|re)|merge layers|reset filters|turn off (?:the |my |your )?microphone(?: ctrl d| cmd d)?|turn off (?:the )?night light"
+)
+
+# The names of what a link or a row in a list opens: an email, a file, an article. See risk.py. Each has to be clear from the whole name,
+# because "Release notes" is a page and "Release notes to all users" is a command.
 ROWS = frozenset({"listitem", "dataitem", "treeitem"})
-# Names of things, with a word in them that is a command elsewhere
 THINGS = _words(
-    "release (?:notes?|dates?|history|schedule|candidate)", "(?:latest|previous|press) releases?", "blog posts?", "post office",
+    "release (?:notes?|dates?|history|schedule)", "(?:latest|previous|press) releases?", "blog posts?", "post office",
     "payment (?:methods?|history|options?|details|settings|terms|plans?|information|received|successful|confirmation)", "recycle bin",
     "share prices?", "market share", "trade (?:wars?|deals?|unions?)", "pay (?:rises?|gap|scales?)", "transfer (?:news|window|rumours)",
-    "comments? section", "sign language",
 )  # fmt: skip
+THING = re.compile(rf"(?:(?:my|your|the|our|all|view|see|about) )*{THINGS.pattern}(?: v?\d[\d ]*)?")
 TRASH_FOLDER = re.compile(r"trash(?: \d+)?")  # as a link or in a tree it opens the folder. Elsewhere it moves something there
-HEADLINE = re.compile(r"(?:how|why|what|whats|when|where|who|which)\b")
-FILE_NAME = re.compile(r"[^\\/:*?\"<>|]+\.[a-z]\w{1,4}", re.I)
+QUESTION = re.compile(r"(?:how (?:to|do|does|did|can|is|are|much|many)|why|whats|what (?:is|are|to|happens)|who|which|where to|when to)\b")
+# Against the name as it is written. A name with a space in it can be "Delete Report.docx", so only "payment" may stand before one
+FILE_NAME = re.compile(
+    r"(?:payments? [\w ()&+-]*|[\w()&+][\w.()&+-]*)\.(?:pdf|docx?|xlsx?|pptx?|od[tsp]|rtf|txt|md|csv|log|jpe?g|png|gif|webp|svg|heic|psd|mp3|m4a|wav|flac|mp4|mov|"
+    r"mkv|avi|zip|7z|rar|json|xml|ya?ml|toml|ini|py|js|tsx?|jsx|css|sql|ipynb)", re.I,
+)
+CHANNEL = re.compile(r"#\s?[\w-]+")
+# Of an email or a chat in a list: when it came, as a part of its own, and what an unread one or an answer begins with
+WHEN = re.compile(
+    r"\s*(?:(?:today|yesterday|(?:mon|tue|wed|thu|fri|sat|sun)\w*)?,?\s*\d{1,2}[:.]\d{2}(?:\s*[ap]m)?|yesterday|(?:mon|tue|wed|thu|fri|sat|sun)(?:[a-z]*day)?|"
+    r"\d{1,2}[/.]\d{1,2}(?:[/.]\d{2,4})?|\d{1,2} (?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*(?: \d{4})?|"
+    r"(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]* \d{1,2}|\d+ ?(?:m|h|d|min|mins|minutes?|hours?|days?) ago)\s*", re.I,
+)
+MAIL_STATE = re.compile(r"(?:(?:unread|has attachments?|collapsed|expanded|replied|forwarded)\b[\s,]*)+(?:\S+\s+){3,}.*\b\d{1,2}(?::\d{2}|/\d{1,2})\b", re.I | re.S)
+ANSWER = re.compile(r"\s*(?:re|fwd?|aw|wg)\s*:", re.I)
 FILLER = frozenset({"yes", "please", "now", "and", "confirm", "continue", "proceed", "click", "tap", "here", "to", "i", "want"})  # before the command itself
-# A row that begins with one of these is a command, however long it is
-STRONG = _words(
-    "delete", "remove", "erase", "wipe", "trash", "empty", "reset", "clear all", "uninstall", "discard", "send", "reply", "publish", "share", "pay", "buy",
-    "purchase", "transfer", "accept", "allow", "install", "disable", "turn off", "restart", "shut down", "sign out", "log out", "close all",
-)  # fmt: skip
 
 # Buttons that only mean something together with the dialog around them.
 GENERIC_YES = frozenset({"ok", "yes", "confirm", "continue", "proceed", "done", "finish", "ja", "oui", "si"})
