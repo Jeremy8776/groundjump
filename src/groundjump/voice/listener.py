@@ -55,6 +55,20 @@ such as "press save ... as" or "scroll down ... to the bottom". The first part t
 the rest is heard. The rest still arrives, and `goes_on` in control joins "as ..." or "to ..." to
 the last order, but the first action has already happened. With 450 ms the same is true of longer
 hesitations, so this only widens a risk that was there before.
+
+Dropping
+--------
+`drop` forgets everything that was said up to that moment: sound that waits in the queue, words that are being
+recognised and a sentence that is held. Any thread may call it. It raises `generation` at once and puts that number
+in the queue behind the old sound. Until the voice thread reaches it, whatever it has in hand is `_stale`, and
+nothing stale is handed on. `on_order` and `begins` run under the lock that `drop` takes, so `generation` still
+belongs to the words there. Whoever passes the words on to another thread compares it again on that side.
+
+When recognition fails
+----------------------
+The same sound gets one more try, because a graphics card is often full for a moment only. Then `fall_back` loads the
+next model down, for that sound too, so the order is not lost. When nothing works, `on_trouble` says so once, until
+recognition works again.
 """
 
 from __future__ import annotations
@@ -118,11 +132,14 @@ class Listener:
         begins: Callable[[str], bool] | None = None,
         ready: Callable[[], bool] = lambda: True,
         on_nothing: Callable[[], None] = lambda: None,
+        on_dropped: Callable[[], None] = lambda: None,
+        on_trouble: Callable[[str], None] = lambda text: None,
         device: int | None = None,
         early: bool = True,
     ) -> None:
         """`preview` is `accept` without side effects. It may be asked about words that are thrown away.
-        `begins`, `ready` and `on_nothing`: see "Starting before the end". All three run on the voice thread."""
+        `begins`, `ready` and `on_nothing`: see "Starting before the end". All three run on the voice thread.
+        `on_dropped`: a whole order was forgotten because of `drop`. `on_trouble`: words for the user, from any thread."""
         self.transcriber = transcriber
         self._on_order, self._on_state, self._hints = on_order, on_state, hints
         self._accept, self._preview, self._on_speech = accept, preview, on_speech
@@ -135,13 +152,20 @@ class Listener:
         self._stream: Any = None
         self.receiving = False  # has any sound arrived since the microphone was opened?
         self.heard_at = 0.0  # when sound last came in. An open microphone also sends silence
-        self._sound: queue.Queue[np.ndarray | str | None] = queue.Queue()
+        self._sound: queue.Queue[np.ndarray | str | int | None] = queue.Queue()  # a number is a drop
+        self.generation = 0  # how often everything was dropped
+        self._reached = 0  # the drop that the voice thread has come to
+        self._handing = threading.RLock()  # held while words are handed on, and while they are dropped
+        self._microphone = threading.RLock()  # opening and closing take a while, and come from several threads
+        self._on_dropped, self._on_trouble = on_dropped, on_trouble
+        self._told = self._closed = False
         self._segmenter = Segmenter(early_ms=150 if early else 0)
         self._early: _Early | None = None
         self.last_ms = 0.0  # how long the last recognition took
         self._worker = ThreadPoolExecutor(1, thread_name_prefix="recognise")
         self._on_nothing = on_nothing
-        self._ahead = Ahead(self._hear_soon, preview, begins, ready, on_speech) if begins else None
+        self._begins = begins
+        self._ahead = Ahead(self._hear_soon, preview, self._begin, ready, on_speech) if begins else None
         self._thread = threading.Thread(target=self._run, name="voice", daemon=True)
 
     def start(self) -> None:
@@ -151,41 +175,57 @@ class Listener:
 
     def listen(self, on: bool) -> None:
         """Open mode: start listening, or mute."""
-        if on:
-            self._open()
-        else:
-            self._shut()
-            self._sound.put(_DROP)
-
-    def use(self, device: Callable[[], int | None]) -> None:
-        """Change microphone. `device` runs while nothing is open, so it may look for new ones."""
-        was_open = self._stream is not None
-        self._shut()
-        try:
-            self._device = device()
-        finally:
-            if was_open:
+        with self._microphone:
+            if on:
                 self._open()
+            else:
+                self._shut()
+                self.drop()
+
+    @property
+    def is_open(self) -> bool:
+        return self._stream is not None
+
+    def use(self, device: Callable[[], int | None], *, listen: bool = False) -> None:
+        """Change microphone. `device` runs while nothing is open, so it may look for new ones. It is opened when the
+        one before was open, or with `listen`."""
+        with self._microphone:
+            listen = listen or self.is_open
+            self._shut()
+            try:
+                self._device = device()
+            finally:
+                if listen:
+                    self._open()
 
     def talk(self, down: bool) -> None:
-        """The talk key went down or up."""
-        try:
-            if down:
-                self._open()
-            elif self._stream:
-                self._shut()
-                self._sound.put(_FLUSH)
+        """The talk key went down or up. May take a while, and raises VoiceError when the microphone does not open."""
+        with self._microphone:
+            try:
+                if down:
+                    self._open()
+                elif self._stream:
+                    self._shut()
+                    self._sound.put(_FLUSH)
+            except VoiceError:
+                self._on_state(False)
+                raise
             self._on_state(down)
-        except VoiceError as exc:
-            log.warning("%s", exc)
-            self._on_state(False)
+
+    def drop(self) -> None:
+        """Forget all that was said so far, also what is being recognised now. Any thread, and quick."""
+        with self._handing:
+            self.generation += 1
+            self._sound.put(self.generation)
 
     def cut_off(self) -> None:
         """The microphone went away: what was said so far is all there will be."""
         self._sound.put(_FLUSH)
 
     def close(self) -> None:
-        self._shut()
+        self._closed = True
+        with self._microphone:
+            self._shut()
         self._sound.put(None)
         if self._thread.is_alive():
             self._thread.join(2)
@@ -221,6 +261,10 @@ class Listener:
 
     def _run(self) -> None:
         while (item := self._sound.get()) is not None:
+            if isinstance(item, int):
+                self._reached, item = item, _DROP
+            elif self._stale:
+                continue
             if isinstance(item, str):
                 tail = self._segmenter.end()
                 pieces = [] if tail is None or item == _DROP else [tail]
@@ -238,6 +282,7 @@ class Listener:
                     self._recognise(piece)
                 except Exception:  # one bad piece must not end listening
                     log.exception("speech recognition failed")
+                    self._failed()
             if not finals and not isinstance(item, str):
                 try:
                     if (sooner := self._hurry()) is not None:
@@ -245,9 +290,10 @@ class Listener:
                         self._recognise(sooner)
                 except Exception:
                     log.exception("speech recognition failed")
+                    self._failed()
             if self._held is not None:
                 if isinstance(item, str):
-                    self._let_go(item != _DROP)  # the key was released, or the microphone turned off
+                    self._let_go(item != _DROP, dropped=item == _DROP)  # the key was released, or all was dropped
                 elif not finals:
                     self._wait -= len(item) / SAMPLE_RATE
                     if self._wait <= 0 and not self._segmenter.hearing:
@@ -257,6 +303,22 @@ class Listener:
                     self._look_ahead(self._ahead)
                 except Exception:
                     log.exception("could not start early")
+
+    @property
+    def _stale(self) -> bool:
+        """What the voice thread has in hand is from before a drop."""
+        return self._reached != self.generation
+
+    def _failed(self) -> None:
+        self._held, self._order = None, ""  # the rest of that sentence is lost, and half of it is no order
+        if not self._told and not self._closed:
+            self._told = True
+            self._on_trouble("I could not turn your speech into text, because the speech model failed. Type your order, or start Groundjump again.")
+
+    def _begin(self, order: str) -> bool:
+        assert self._begins
+        with self._handing:
+            return not self._stale and self._begins(order)
 
     def _look_ahead(self, ahead: Ahead) -> None:
         if not self._segmenter.hearing:
@@ -271,15 +333,21 @@ class Listener:
         ahead.listen(self._segmenter, self.last_ms, before)
 
     def _give(self, order: str) -> None:
-        if self._ahead:
-            self._ahead.over()
-        self._on_order(order, self._took)
+        with self._handing:
+            if self._stale:
+                self._on_dropped()
+                return  # the drop is still in the queue, and ends the sentence
+            if self._ahead:
+                self._ahead.over()
+            self._on_order(order, self._took)
 
-    def _let_go(self, give: bool = True) -> None:
+    def _let_go(self, give: bool = True, *, dropped: bool = False) -> None:
         """The sentence is complete, or the user has had time enough."""
-        order, self._held, self._order = self._order, None, ""
+        order, held, self._held, self._order = self._order, self._held is not None, None, ""
         if give:
             self._give(order)
+        elif held and dropped:
+            self._on_dropped()
 
     # ------------------------------------------------------------ recognise thread
 
@@ -292,6 +360,25 @@ class Listener:
             return self.transcriber.transcribe(sound, hints)
         finally:
             self.last_ms = (time.perf_counter() - started) * 1000
+
+    def _surely(self, sound: np.ndarray, hints: list[str]) -> str:
+        """See "When recognition fails"."""
+        again, fell = False, False
+        while True:
+            try:
+                text = self._transcribe(sound, hints)
+            except Exception:
+                log.warning("speech recognition failed", exc_info=True)
+                if again:
+                    if not self.transcriber.fall_back():
+                        raise
+                    fell = True
+                again = True
+                continue
+            self._told = False
+            if fell:
+                self._on_trouble(f"Speech recognition failed, so I now use another model: {self.transcriber.name}.")
+            return text
 
     def _hear(self, sound: np.ndarray, hints: list[str]) -> tuple[bool, str]:
         if not self._is_speech(sound):
@@ -377,8 +464,8 @@ class Listener:
             if not self._worker.submit(self._is_speech, sound).result():
                 return
             self._on_speech()
-            text = self._worker.submit(self._transcribe, sound, self._hints()).result()
-        if not re.search(r"\w", text):
+            text = self._worker.submit(self._surely, sound, self._hints()).result()
+        if self._stale or not re.search(r"\w", text):
             return
         if self._held is not None and is_chatter(text):
             return  # breathing while they think is not the rest of the sentence
@@ -387,7 +474,9 @@ class Listener:
         before = self._order
         if self._held is not None:
             sound = np.concatenate([self._held, sound])
-            whole = self._worker.submit(self._transcribe, sound, self._hints()).result()
+            whole = self._worker.submit(self._surely, sound, self._hints()).result()
+            if self._stale:
+                return
             order = self._accept(whole) if re.search(r"\w", whole) else None
             order = order or f"{before.rstrip(' .,!?…-')} {text}"  # the name was lost, so keep what was heard
         else:
@@ -401,4 +490,5 @@ class Listener:
             self._give(order)
             return
         self._held, self._order = sound, order
-        self._on_waiting(order)
+        if not self._stale:
+            self._on_waiting(order)

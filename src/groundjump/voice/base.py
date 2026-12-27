@@ -21,6 +21,10 @@ class Transcriber(ABC):
     def prepare(self) -> None:
         """Load the model. Raise VoiceError with instructions when it is not installed."""
 
+    def fall_back(self) -> bool:
+        """It keeps failing: load the next model down, and take that from now on. False when there is none."""
+        return False
+
     def is_speech(self, audio: np.ndarray) -> bool:
         """A quick look before the slow part: is there a voice in this at all?"""
         return True
