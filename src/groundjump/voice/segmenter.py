@@ -11,6 +11,8 @@ can start while the pause is still running. Invariants:
   voiced frame in it ends. An early piece and the final piece of the same stretch have the same
   serial. If they also have the same `spoken`, nothing voiced came between them: the final piece
   is the early one plus quiet frames only.
+- After `forget` in the middle of speech, nothing comes out until a full pause: the end of a sentence without its
+  beginning can say the opposite, as in "no, don't scroll down".
 """
 
 from __future__ import annotations
@@ -48,6 +50,7 @@ class Segmenter:
         self._levels = deque([0.0005] * 100, maxlen=100)
         self._rest = np.zeros(0, np.float32)
         self._serial = 0
+        self._forgetting = False
         self._reset()
 
     def _reset(self) -> None:
@@ -60,7 +63,11 @@ class Segmenter:
     @property
     def hearing(self) -> bool:
         """Something that may be speech has begun and has not been cut off yet."""
-        return self._voiced > 0
+        return self._voiced > 0 and not self._forgetting
+
+    def forget(self) -> None:
+        """Throw away what is being said, also what is still to come of it. An order after a full pause is heard."""
+        self._forgetting = self._forgetting or self._voiced > 0
 
     @property
     def quiet_ms(self) -> int:
@@ -117,7 +124,8 @@ class Segmenter:
         """Like `flush`, as a piece."""
         frames, voiced = self._frames, self._voiced
         rest, self._rest = self._rest, np.zeros(0, np.float32)
-        if voiced < self._min_speech:
+        forgetting, self._forgetting = self._forgetting, False
+        if voiced < self._min_speech or forgetting:
             self._reset()
             return None
         sound = np.concatenate([*frames, rest])
@@ -155,9 +163,17 @@ class Segmenter:
                 self._frames = self._frames[-self._lead :]
                 self._voiced = 0
                 self._peak = 0.0
+                self._forgetting = False
             return None
-        if self._silent >= self._pause or len(self._frames) >= self._max:
-            return self._final(np.concatenate(self._frames))
+        paused = self._silent >= self._pause
+        if paused or len(self._frames) >= self._max:
+            piece = self._final(np.concatenate(self._frames))
+            if not self._forgetting:
+                return piece
+            self._forgetting = not paused
+            return None
+        if self._forgetting:
+            return None
         if self._early and self._silent == self._early:
             return Piece(np.concatenate(self._frames), self._serial, self._spoken * FRAME, final=False)
         return None

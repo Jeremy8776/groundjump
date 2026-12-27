@@ -43,6 +43,9 @@ _USED_UP = re.compile(
     r"insufficient_quota|credit_balance_exhausted|spend_limit_exceeded|usage_limit_exceeded|\bquota_exceeded|PerDay"
 )
 
+# OpenAI's words for one request above the limit of a minute, which other servers use as well
+_OVER = re.compile(r"request too large|must be reduced", re.I)
+
 
 async def events(
     client: httpx.AsyncClient, url: str, headers: dict[str, str], body: dict[str, Any], who: str, *, retries: int = 0, hint: str = ""
@@ -95,6 +98,15 @@ class BadRequest(ModelError):
     """HTTP 400 or 422. Carries the body so the adapter can drop a field and retry."""
 
 
+class TooLarge(ModelError):
+    """More than this account or server allows for one request. With a lower token limit it may pass."""
+
+
+def lower_limit_may_pass(exc: ModelError) -> bool:
+    """Was it the token limit in the request that was refused? Some count it as if all of it were used."""
+    return isinstance(exc, TooLarge) or re.search(r"max\w*tokens|context", str(exc), re.I) is not None
+
+
 class Busy(ModelError):
     """This may pass by itself. `wait`: how many seconds the server asked for."""
 
@@ -124,6 +136,8 @@ def explain(status: int | str, body: str, who: str, headers: httpx.Headers | Non
     reason = _reason(body)
     detail = reason or body[:300]
     failed = f"failed with HTTP {status}" if isinstance(status, int) else "failed"
+    if status == 413 or (status == 429 and _OVER.search(reason)):  # waiting would not help
+        return TooLarge(f"{who} says the request is too large: {detail[:200]}")
     if status in _BUSY and not _USED_UP.search(body) and (headers or {}).get("x-should-retry") != "false":
         busy = Busy(f"{who} says too many requests: {detail[:200]}" if status == 429 else f"{who} {failed}: {detail[:200]}")
         busy.wait = _asked(body, headers)
@@ -137,7 +151,7 @@ def explain(status: int | str, body: str, who: str, headers: httpx.Headers | Non
     if status == 404 or (isinstance(status, int) and status < 400):
         return ModelError(_with(f"{who} is not at this address (HTTP {status})", hint))
     if status == 402:
-        return ModelError(f"{who} says there is no credit left: {detail[:200]}")
+        return TooLarge(f"{who} says there is not enough credit: {detail[:200]}")
     if status == 429:
         return ModelError(f"{who} says too many requests or no credit: {detail[:200]}")
     if status in (400, 422):

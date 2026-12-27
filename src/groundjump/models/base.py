@@ -59,7 +59,8 @@ class Request:
 
 def with_thinking(request: Request, effort: str) -> int:
     """The limit to send to a model whose thinking counts towards it. Without room for that, it can use up the limit
-    before the first word. Only what is used is paid for. One token is the warm-up, which wants no answer."""
+    before the first word. Only what is used is paid for, but some servers
+    want to see credit for all of it first. One token is the warm-up, which wants no answer."""
     if request.max_tokens <= 1 or effort == "none":
         return request.max_tokens
     return request.max_tokens + (6_000 if effort in {"minimal", "low"} else 25_000)
