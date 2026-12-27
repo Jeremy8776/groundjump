@@ -40,6 +40,7 @@ from .thinking import Thinking
 from .worker import Worker
 
 log = logging.getLogger("groundjump")
+HOLD_SECONDS = 60  # how long an open command box holds the next step, when nothing changes in it
 IDLE_TURNS = 3  # in a row. Enough for something slow to load
 
 
@@ -98,6 +99,8 @@ class Engine(Talking, Thinking, Resuming):
             self.eyes.meet(model)
         self.called = ""  # what the user calls it
         self.aside: Callable[[str], bool] = lambda text: False  # takes orders about the app itself, such as its name
+        self.on_stop: Callable[[], None] = lambda: None  # quick, and safe from any thread: drops what is still being heard
+        self._held_until = 0.0  # see `hold`
         self.task: Task | None = None
         self.last_trace: Trace | None = None
         self._runner: asyncio.Task[None] | None = None
@@ -174,6 +177,7 @@ class Engine(Talking, Thinking, Resuming):
         if fastpath.is_stop(text):
             self.stop()
             return
+        self.hold(False)
         if begun and self._rest(text, trace):
             return
         if self.waiting_for != "question" and self.aside(text):
@@ -202,8 +206,27 @@ class Engine(Talking, Thinking, Resuming):
         if self._waiting and self._waiting.kind == "confirm":
             self._release(yes)
 
+    def hold(self, on: bool) -> None:
+        """While the user is writing in the command box, no new step touches the desktop: it would take the keyboard away.
+        Call it with True when the box opens and again at every change in it, and with False when it closes. A stop and a
+        new order let go too, and so does HOLD_SECONDS without a call. Safe from any thread."""
+        self._held_until = time.monotonic() + HOLD_SECONDS if on else 0.0
+
+    async def _let_go(self, task: Task) -> None:
+        if time.monotonic() >= self._held_until:
+            return
+        with task.trace.span("waiting_for_user"):
+            while time.monotonic() < self._held_until:  # noqa: ASYNC110  (other threads set it)
+                await asyncio.sleep(0.02)
+        task.heard_at = time.monotonic()  # what was typed in the box is no reason to wait for quiet hands
+
     def stop(self, why: str = "") -> None:
         """Stop everything now. Safe from any thread, and safe to call twice."""
+        try:
+            self.on_stop()
+        except Exception:
+            log.exception("on_stop failed")  # the task has to stop all the same
+        self.hold(False)
         self._late.clear()
         task, runner, loop = self.task, self._runner, self._loop
         if task is None or runner is None or loop is None:
@@ -236,12 +259,17 @@ class Engine(Talking, Thinking, Resuming):
         self.events.emit(kind, text=text, **({"full": full} if full else {}))
         try:
             with self.task.trace.span("waiting_for_user") if self.task else contextlib.nullcontext():
-                return await self._waiting.future
+                said = await self._waiting.future
         finally:
             self._waiting = None
             if self.task:
                 self.task.heard_at = time.monotonic()
             self.events.emit("answered")
+        if said is True and self.task:
+            await self._let_go(self.task)
+            if self.task.inbox:  # said after the yes, so the yes does not count any more
+                return None
+        return said
 
     # ----------------------------------------------------------------- task
 
@@ -305,7 +333,7 @@ class Engine(Talking, Thinking, Resuming):
             if not task.goals:
                 return task.closing
             if self.model is None:
-                raise ModelError("That order needs a model, and none is set up. Run: uv run groundjump doctor")
+                raise ModelError("That order needs a model, and none is set up. Run: uv run groundjump model")
             if task.turns >= self.config.max_turns + (making.TURNS_PER_PART * len(task.plan.parts) if task.plan else 0):
                 raise ModelError(f"I gave up after {task.turns} steps without finishing.")
             if task.troubles >= self.config.max_troubles:
@@ -368,7 +396,7 @@ class Engine(Talking, Thinking, Resuming):
                 if outcome is Outcome.DENIED:
                     return outcome, snap
                 if task.inbox:
-                    unasked = outcome is Outcome.LOOK and len(task.history) == noted
+                    unasked = task.held or (outcome is Outcome.LOOK and len(task.history) == noted)
                     self._put_off(task, text, action, snap, unasked=unasked, more=number < len(actions))
                     return outcome, snap
                 if task.troubles > before:  # it looked simple but did not work, so let the model look
@@ -390,13 +418,13 @@ class Engine(Talking, Thinking, Resuming):
     def _put_off(self, task: Task, text: str, action: Action, snap: Snapshot, *, unasked: bool, more: bool) -> None:
         """The user said something new during a simple order. What is left of that order still counts: the model sees both,
         and without a model it comes after the new one. `unasked`: this action needed a yes and got other words, so it was
-        not done. As the last step it is dropped. `more`: this step has other presses after it."""
+        not done. As the last step it is dropped, unless it only waited for the command box. `more`: this step has other presses after it."""
         half = not unasked and action.do in {"type", "repeat"} and "interrupted by the user" in task.history[-1]
         step, *steps = task.left
-        if not (steps or more or half):
+        if not (steps or more or half or task.held):
             return
         if self.model:
-            if unasked:
+            if unasked and not task.held:
                 task.note(f"{action.short()} -> not done: the user was asked about it and said something else. Only do it if they still want it")
             self._for_the_model(task, text, snap)
             return
@@ -406,7 +434,13 @@ class Engine(Talking, Thinking, Resuming):
             self.events.emit("say", text=f"I did not finish this: {clip(step, 80)}")
 
     async def _perform(self, task: Task, action: Action, snap: Snapshot) -> Outcome:
+        task.held = False
         if touches := action.do not in PASSIVE:
+            await self._let_go(task)
+            if task.inbox:
+                task.held = True
+                task.note(f"{action.short()} -> not done: the user said something new first")
+                return Outcome.LOOK
             await self.settler.watch()  # from here on, a change on screen is a sign that this action shows
         before = task.troubles
         outcome = await self.executor.perform(task, action, snap)

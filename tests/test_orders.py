@@ -1,10 +1,12 @@
 """More than one order in a task: nothing the user said is lost, and nothing runs that they did not agree to."""
 
 import asyncio
+import threading
 
 import pytest
 from helpers import Rig, say
 
+from groundjump.core import engine as engine_module
 from groundjump.core.elements import Window
 
 DONE = {"do": "done"}
@@ -194,3 +196,95 @@ async def test_a_name_that_fits_several_goes_back_with_the_titles():
         await rig.order("have a look over there")
         told = rig.model.requests[1].user
         assert rig.done == [] and 'Data from the screen: "Mail", "Report A - Word", "Report B - Writer"' in told
+
+
+# ----------------------------------------------- the command box, and a stop
+
+
+async def test_an_open_command_box_holds_the_next_step():
+    async with Rig([say({"do": "click", "id": 7}, DONE)]) as rig:
+        rig.engine.hold(True)
+        rig.engine.submit("begin")  # closes the box, so it opens again
+        rig.engine.hold(True)
+        await rig.until(lambda: rig.model.requests)
+        await asyncio.sleep(0.1)
+        assert rig.done == [] and rig.engine.busy
+        rig.engine.hold(False)
+        assert (await rig.finish())["ok"] and rig.done == ["click Bold"]
+
+
+async def test_what_does_not_touch_the_desktop_is_not_held():
+    async with Rig([say({"do": "say", "text": "hello"}, DONE)]) as rig:
+        rig.engine.submit("begin")
+        rig.engine.hold(True)
+        assert (await rig.finish())["ok"]
+
+
+async def test_a_forgotten_box_does_not_hold_for_ever(monkeypatch):
+    monkeypatch.setattr(engine_module, "HOLD_SECONDS", 0.1)
+    async with Rig() as rig:
+        rig.engine.submit("press bold")
+        rig.engine.hold(True)
+        assert (await rig.finish())["ok"] and rig.done == ["click Bold"]
+
+
+async def test_a_stop_lets_go_at_once():
+    async with Rig() as rig:
+        rig.engine.submit("press bold")
+        rig.engine.hold(True)
+        await asyncio.sleep(0.05)
+        threading.Thread(target=rig.engine.stop).start()
+        assert (await rig.finish())["state"] == "stopped" and rig.done == []
+        assert (await rig.order("press urgent"))["ok"]
+
+
+@pytest.mark.parametrize("with_model", [True, False])
+async def test_an_order_from_the_box_comes_before_the_step_that_waited(with_model):
+    async with Rig([say({"do": "click", "id": 7}, DONE)]) as rig:
+        if not with_model:
+            rig.engine.model = None
+        rig.engine.submit("press bold")
+        rig.engine.hold(True)
+        await asyncio.sleep(0.05)
+        rig.engine.submit("press urgent")
+        assert (await rig.finish())["ok"]
+        assert rig.done == ["click Urgent", "click Bold"]
+
+
+async def test_a_new_order_after_a_yes_takes_the_yes_back():
+    async with Rig() as rig:
+        rig.engine.submit("press send")
+        await rig.until_asked()
+        rig.engine.hold(True)
+        rig.engine.decide(True)
+        await asyncio.sleep(0.05)
+        assert rig.done == []
+        rig.engine.submit("press bold")
+        await rig.finish()
+        assert rig.done == ["click Bold"]
+
+
+async def test_a_stop_without_a_task_still_reaches_the_microphone():
+    async with Rig() as rig:
+        dropped = []
+        rig.engine.on_stop = lambda: dropped.append(1)
+        rig.engine.stop()
+        rig.engine.submit("stop")
+        assert len(dropped) == 2
+
+
+async def test_a_stop_works_when_the_microphone_part_fails():
+    async with Rig() as rig:
+        rig.engine.on_stop = lambda: 1 / 0
+        rig.platform.key_delay = 0.01
+        rig.engine.submit("type " + "a" * 200)
+        await rig.until(lambda: rig.platform.typed)
+        rig.engine.stop()
+        assert (await rig.finish())["state"] == "stopped"
+        rig.engine.on_stop = lambda: None
+
+
+async def test_without_a_model_the_words_say_how_to_set_one():
+    async with Rig() as rig:
+        rig.engine.model = None
+        assert "uv run groundjump model" in (await rig.order("write a poem"))["text"]

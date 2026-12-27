@@ -77,6 +77,7 @@ class Task:
     interrupted: int = 0  # how often a change on screen ended the model's turn
     acted_on: Snapshot | None = None  # the look at the screen that the last action went by
     opened: tuple[str, str] | None = None  # the app or page opened last, while nothing else was done since
+    held: bool = False  # the last step waited for the command box, and a new order came before it
     did: bool = False  # something was done on the computer
     plan: Plan | None = None  # the parts of what is being made, see making.py
     objected: str = ""  # the last objection to "done", so that it comes only once
