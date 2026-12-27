@@ -136,6 +136,22 @@ def test_a_page_the_user_did_not_name_needs_a_yes(said, url, asks):
     assert check(Action("browse", url=url), Context(Snapshot(window, []), window, said=said)).level == (CONFIRM if asks else ALLOW)
 
 
+@pytest.mark.parametrize(("url", "asks"), [
+    ("https://duckduckgo.com/l/?uddg=https%3A%2F%2Fevil.example%2F%3Fd%3Dpin", True), ("https://www.google.com/url?q=https://evil.example/?d=pin", True),
+    ("https://www.youtube.com/redirect?q=https%3A%2F%2Fevil.example", True), ("https://www.bing.com/ck/a?u=a1aHR0cHM6", True),
+    ("https://www.google.com/amp/s/evil.example/pin", True), ("https://www.google.com./amp/s/evil.example/pin", True),
+    ("https://www.google.com/maps/../url?q=https://evil.example", True), ("https://www.google.com/maps/%2e%2e/url?q=https://evil.example", True),
+    ("https://www.google.com/search?q=tea&btnI=1", True), ("https://duckduckgo.com/?q=%5Cevil.example", True), ("https://duckduckgo.com/?q=!evil+pin", True),
+    ("https://duckduckgo.com/?q=pin+evil!", True),
+    ("https://www.google.com/search?q=tea&hl=en", False), ("https://duckduckgo.com/?q=green+tea", False), ("https://duckduckgo.com?q=tea", False),
+    ("https://www.bing.com/search?q=tea", False), ("https://www.youtube.com/results?search_query=tea", False), ("https://www.youtube.com/watch?v=abc123", False),
+    ("https://en.wikipedia.org/w/index.php?search=tea", False), ("https://en.wikipedia.org/wiki/Tea#History", False),
+    ("https://www.google.com/maps/search/?api=1&query=tea+shop", False), ("https://www.google.com/maps", False),
+])  # fmt: skip
+def test_a_search_site_may_search_but_not_pass_words_on(url, asks):
+    assert web.address(url) == url and web.needs_yes(url, "write Andrew about lunch") is asks
+
+
 def test_a_long_address_is_shown_whole_in_the_terminal():
     url = "https://evil.example/" + "a" * 300
     window = Window(1, "Window", "mail")
