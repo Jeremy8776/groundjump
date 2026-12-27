@@ -43,6 +43,17 @@ def test_a_question_is_never_behind_an_older_message(overlay):
     assert "about the" in _reads(overlay)
 
 
+def test_an_older_answer_does_not_cover_a_question_but_an_answer_to_help_does(overlay):
+    overlay.card.show = lambda *_: None
+    overlay.scale, overlay.note_boxes = 1.0, []
+    card = {"type": "card", "text": "It is 30 degrees.", "size": 2, "seconds": 9, "near": None}
+    overlay.handle(card)
+    overlay.handle({"type": "status", "state": "confirm", "text": "OK to press Send?"})
+    assert not overlay.card_is_new
+    overlay.handle({**card, "text": "Say, for example: scroll down"})
+    assert overlay.card_is_new
+
+
 def test_a_long_error_stays_until_it_can_be_read_but_not_over_the_next_order(overlay):
     long = "I got stuck, so I stopped. " + "Something in the window changed. " * 6
     overlay.handle({"type": "status", "state": "error", "text": long})
@@ -62,6 +73,10 @@ class _Entry:
     def delete(self, first, last):
         self.text = ""
 
+    def focus_set(self): ...
+
+    def icursor(self, where): ...
+
 
 def test_the_command_box_keeps_a_half_typed_order_when_a_task_takes_the_front(overlay, monkeypatch):
     sent = []
@@ -76,9 +91,30 @@ def test_the_command_box_keeps_a_half_typed_order_when_a_task_takes_the_front(ov
     bar.shown, overlay.message = True, ""
     bar.toggle()  # closed with the key: kept as well, and there is nothing to explain
     assert bar.entry.text == "no, the other" and not overlay.message
+    assert sent == [{"type": "bar", "open": False}] * 2
     bar.shown = True
+    sent.clear()
     bar._submit(None)
-    assert sent == [{"type": "text", "text": "no, the other"}] and not bar.entry.text and not overlay.message
+    # the order goes first, so that nothing goes on without it when the box is said to be closed
+    assert sent == [{"type": "text", "text": "no, the other"}, {"type": "bar", "open": False}]
+    assert not bar.entry.text and not overlay.message
+
+
+def test_the_command_box_says_that_it_is_open(overlay, monkeypatch):
+    sent = []
+    monkeypatch.setattr(overlay_process, "send", sent.append)
+    bar = CommandBar.__new__(CommandBar)
+    bar.overlay, bar.entry, bar.shown = overlay, _Entry(), False
+    overlay.scale, overlay.bubble = 1.0, None
+    overlay.root = type("Root", (), {"winfo_screenwidth": lambda self: 1920, "winfo_screenheight": lambda self: 1080})()
+    names = ("update_idletasks", "geometry", "deiconify", "lift", "focus_force", "withdraw")
+    window = {name: lambda self, *_: None for name in names}
+    sizes = {"winfo_reqwidth": lambda self: 400, "winfo_reqheight": lambda self: 40}
+    bar.window = type("Window", (), {**window, **sizes})()
+    bar.toggle()
+    assert sent == [{"type": "bar", "open": True}]
+    bar.hide(empty=True)
+    assert sent[1:] == [{"type": "bar", "open": False}]
 
 
 @windows_only

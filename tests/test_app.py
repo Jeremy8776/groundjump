@@ -87,8 +87,8 @@ async def test_without_the_bubble_nothing_is_offered_that_needs_it():
 
 
 class _Overlay:
-    def __init__(self, on_text, on_change):
-        self.pids, self.closed, self.on_change = {1}, 0, on_change
+    def __init__(self, on_text, on_change, on_bar):
+        self.pids, self.closed, self.on_change, self.on_bar = {1}, 0, on_change, on_bar
         _Overlay.last = self
 
     def wait_ready(self):
@@ -127,6 +127,16 @@ async def test_the_windows_of_a_new_overlay_are_our_own_too(app, monkeypatch):
     _Overlay.last.on_change(False)
     await asyncio.sleep(0)
     assert not app._bubble
+
+
+async def test_the_app_knows_when_the_command_box_is_open(app, monkeypatch):
+    monkeypatch.setattr(_Overlay, "up", True, raising=False)
+    app._loop = asyncio.get_running_loop()
+    app._start_overlay()
+    for there in (True, False):
+        _Overlay.last.on_bar(there)
+        await asyncio.sleep(0)
+        assert app.typing is there
 
 
 async def test_leaving_closes_everything_whatever_fails(caplog):

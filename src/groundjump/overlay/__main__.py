@@ -53,9 +53,10 @@ class Overlay:
         self.inbox: queue.Queue[dict[str, Any] | None] = queue.Queue()
         self.keys: dict[str, str] = {}
         self.state, self.text = "idle", ""
-        self.listening, self.name = "", ""  # "open", "muted", or "" without an open microphone
+        self.listening, self.name = "", ""  # "open", "muted", "push" (while a key is held), or "" without voice
         self.message, self.message_until = "", 0.0
         self.message_yours = self.text_yours = False  # the user's own words, which look different
+        self.card_is_new = False  # it came while the question was open, such as an answer to "help"
         self.hint_until = 0.0  # how long the bubble tells which keys there are
         self.highlight: tuple[list[int], str, float] | None = None
         self.labels: list[tuple[list[int], str, float]] = []
@@ -183,7 +184,7 @@ class Overlay:
         mood, title, detail = self._words()
         card, hint = self.bubble.card, time.monotonic() < self.hint_until
         yours = self.message_yours if self.message else self.text_yours
-        self.bubble.say(mood, speech(mood, title, detail, message=bool(self.message), hint=hint, card=card, yours=yours))
+        self.bubble.say(mood, speech(mood, title, detail, message=bool(self.message), hint=hint, card=card, new=self.card_is_new, yours=yours))
         self.bubble.avoid = [tuple(rect) for rect, _, _ in self.labels] + self.note_boxes
         if self.highlight:
             self.bubble.avoid.append(tuple(self.highlight[0]))
@@ -218,6 +219,7 @@ class Overlay:
             self.state, self.text, self.text_yours = event["state"], event.get("text", ""), event.get("yours", False)
             if self.state in {"acting", "confirm", "asking"}:
                 self._answered()
+                self.card_is_new = False
             if self.text and self.text == self.card.text:
                 self.text = ""  # the card says it already
             elif self.state in RESTING and self.text:
@@ -229,6 +231,7 @@ class Overlay:
             self.labels.append((event["rect"], event["text"], now + event["seconds"]))
         elif kind == "card":
             self._answered()
+            self.card_is_new = True
             if self.message == event["text"]:
                 self.message = ""
             self.card.show(event["text"], event["size"], event["seconds"], event["near"], 150 * self.scale, self.note_boxes)
@@ -331,7 +334,7 @@ class Overlay:
 
     def _pill(self) -> None:
         mood, title, detail = self._words()
-        colour = STATES["listening" if mood == "idle" and self.listening else mood][0]
+        colour = STATES["listening" if mood == "idle" and self.listening == "open" else mood][0]
         s = self.scale
         centre = self.root.winfo_screenwidth() / 2 - self.left
         bottom = self.root.winfo_screenheight() - self.top - 70 * s
@@ -405,8 +408,13 @@ class CommandBar:
         self.entry.focus_set()
         self.entry.icursor("end")  # go on where it was left
         self.shown = True
+        send({"type": "bar", "open": True})
 
     def hide(self, *, empty: bool = False) -> None:
+        self._withdraw(empty)
+        send({"type": "bar", "open": False})
+
+    def _withdraw(self, empty: bool) -> None:
         if empty:
             self.entry.delete(0, "end")
         self.shown = False  # first, see lost()
@@ -423,9 +431,10 @@ class CommandBar:
 
     def _submit(self, _: object) -> None:
         text = self.entry.get().strip()
-        self.hide(empty=True)
+        self._withdraw(empty=True)
         if text:
             send({"type": "text", "text": text})
+        send({"type": "bar", "open": False})  # after the order, so that nothing goes on without it in between
 
 
 _problems: set[str] = set()

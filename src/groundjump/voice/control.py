@@ -21,6 +21,7 @@ from ..core.engine import Engine
 from ..core.events import Events
 from ..core.fastpath import is_stop, opens_an_order
 from ..core.latency import Trace
+from ..itself import CALLED, asked
 from .attention import Attention, addressed
 from .base import Transcriber, VoiceError
 from .endings import A_MOMENT, goes_on, only_an_opening, patience
@@ -43,10 +44,11 @@ class VoiceControl:
         self.open_mic = config.voice.listen == "open"
         self.attention = Attention(
             config.voice.name,
-            on_wake=lambda: soon(self._say, "Yes?"),
+            on_wake=lambda: soon(self._say, CALLED),
             on_ignored=lambda text: soon(self._ignored, text),
         )
         self.microphone = config.voice.microphone  # a name, or "" for the system default
+        self.itself: Callable[[str], bool] = lambda text: False  # takes orders about Groundjump, see itself.py
         self.ready = False
         self.on = False  # open mode: is it listening now?
         self._spoken = False  # did the running task come from speech?
@@ -96,6 +98,7 @@ class VoiceControl:
             await self._listen(True)
         else:
             print(f"  voice is ready: hold {self.talk_key} to talk")
+            self._show_listening()
 
     def close(self) -> None:
         self.listener.close()
@@ -119,6 +122,10 @@ class VoiceControl:
             self._later(self._talk(down))
         elif down:
             self._later(self._listen(not self.on))
+
+    def switch(self, on: bool) -> None:
+        """Loop. Open mode: listen, or stop listening."""
+        self._later(self._listen(on))
 
     def command(self, text: str) -> bool:
         """Loop. Handles a typed "mic", "mic 2", "mic default", "mic off" or "mic on"."""
@@ -238,7 +245,9 @@ class VoiceControl:
             await asyncio.sleep(LOST_SECONDS)
 
     def _show_listening(self) -> None:
-        self.events.emit("voice", mode="open" if self.on else "muted", name=self.attention.name)
+        """mode: "open", "muted", or "push" when it listens while the talk key is held."""
+        mode = "push" if not self.open_mic else "open" if self.on else "muted"
+        self.events.emit("voice", mode=mode, name=self.attention.name)
 
     # --------------------------------------------------------------- orders
 
@@ -283,6 +292,8 @@ class VoiceControl:
             return 0.0
         if waiting == "question":
             return A_MOMENT
+        if asked(order, self.attention.name) not in {"", "quit"}:  # "quit" may be the start of "quit Spotify"
+            return A_MOMENT
         return patience(order, self.engine.knows(order))
 
     def _waiting(self, order: str) -> None:
@@ -324,10 +335,14 @@ class VoiceControl:
         self._spoken = True
         begun, self._begun = self._begun, False
         self.events.emit("heard", text=text)
+        if self.itself(text):
+            if begun:
+                self.engine.nothing_more()
+            return
         if only_an_opening(text) and self.engine.waiting_for != "question":
             if begun:
                 self.engine.nothing_more()
-            self._say("Yes?")
+            self._say(CALLED)
             return
         now = time.monotonic()
         if self.engine.working and goes_on(text) and now < self._last_at + GOES_ON_SECONDS:

@@ -73,6 +73,7 @@ class Config:
     pace: str = "fast"  # or "careful"
     permissions: str = EDITS  # how much it asks: "ask", "edits" or "auto", see core/modes.py
     overlay: bool = True
+    question_sound: bool = False  # true: the system's own sound when a question waits
     mouse_stops: bool = False  # true: moving the mouse by hand stops a running task
     log_latency: bool = True
     voice: VoiceConfig = field(default_factory=VoiceConfig)

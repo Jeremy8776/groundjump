@@ -44,12 +44,10 @@ def words(
     keys = keys or {}
     title, detail = STATES.get(state, STATES["idle"])[1], message or text
     if state == "confirm":
-        spoken = f'"{name}, yes"' if listening == "open" else "yes"
-        yes, no = keys.get("approve", ""), keys.get("deny", "")  # empty when another app has that key
-        return state, text, f"Say {spoken}{f', or {yes}' if yes else ''}.{f'  No: {no}' if no else ''}"
+        return state, text, _yes_or_no(listening, name, keys)
     if state == "asking" and not yours:
         return state, title, text  # it waits for an answer, so an older message must not cover the question
-    if state == "idle" and listening:
+    if state == "idle" and listening in {"open", "muted"}:
         on, key = listening == "open", keys.get("talk", "").upper()
         hints = [f'Say "{name}" and then your order'] if on else []
         hints += [f"{key}: microphone {'off' if on else 'on'}"] if key else []
@@ -59,16 +57,32 @@ def words(
     return state, title, detail
 
 
+def _yes_or_no(listening: str, name: str, keys: dict[str, str]) -> str:
+    """How to answer. Only ways that work now: a key is empty when another app has it, and without voice or with
+    the microphone off nobody hears a yes."""
+    yes, no, box = keys.get("approve", ""), keys.get("deny", ""), keys.get("command_bar", "")
+    if listening in {"open", "push"}:
+        spoken = f'Say "{name}, yes"' if listening == "open" else f"Hold {keys.get('talk', '').upper()} and say yes"
+        return f"{spoken}{f', or {yes}' if yes else ''}.{f'  No: {no}' if no else ''}"
+    parts = [f"{word}: {key}." for word, key in (("Yes", yes), ("No", no)) if key]
+    place = f"after {box}" if box else "in the terminal"
+    return "  ".join([*parts, f"{'Or type' if parts else 'Type'} yes or no {place}."])
+
+
 def speech(
-    mood: str, title: str, detail: str, *, message: bool, hint: bool, card: tuple[str, int] | None, yours: bool = False
+    mood: str, title: str, detail: str, *, message: bool, hint: bool, card: tuple[str, int] | None, new: bool = False, yours: bool = False
 ) -> Speech | None:
     """What the bubble itself shows. The droplet already tells the mood, so one line is enough for
     most things, and nothing at all when there is nothing new. `hint`: the keys are still worth showing.
-    `yours`: `detail` is what the user said."""
+    `new`: the card came while the question was open, so the question goes under it. `yours`: `detail` is what the user said."""
+    if mood == "confirm" and card and new:
+        return Speech(card[0], f"{title}\n{detail}", step=card[1], calm=True)
     if mood == "confirm":
         return Speech(title, detail, calm=True)
     if yours and message and detail:  # they are speaking now, so this goes before an older answer
         return _quoted(detail)
+    if mood == "asking" and card and new:
+        return Speech(card[0], detail or title, step=card[1], calm=True)
     if mood == "asking":
         return Speech(detail or title, calm=True)
     if card:

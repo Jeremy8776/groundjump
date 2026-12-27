@@ -31,10 +31,16 @@ LEAVE_OUT_SECONDS = 0.15  # the longest a picture waits for the overlay. It norm
 
 class OverlayClient:
     """`on_text` is called on a reader thread with orders typed into the command bar. `on_change` is called on one too:
-    True when another process has taken over, so that `pids` has changed, and False when the overlay is gone for good."""
+    True when another process has taken over, so that `pids` has changed, and False when the overlay is gone for good.
+    `on_bar` as well: whether the command box is open. It also closes when its process ends."""
 
-    def __init__(self, on_text: Callable[[str], None], on_change: Callable[[bool], None] = lambda there: None) -> None:
-        self._on_text, self._on_change = on_text, on_change
+    def __init__(
+        self,
+        on_text: Callable[[str], None],
+        on_change: Callable[[bool], None] = lambda there: None,
+        on_bar: Callable[[bool], None] = lambda there: None,
+    ) -> None:
+        self._on_text, self._on_change, self._on_bar = on_text, on_change, on_bar
         self._ready = threading.Event()
         self._left_out = threading.Condition()
         self._launching = threading.Lock()  # so that nothing is started after close()
@@ -143,7 +149,7 @@ class OverlayClient:
 
     def _read(self) -> None:
         assert self._process.stdout
-        came_up = False
+        came_up = bar = False
         for line in self._process.stdout:
             try:
                 message = json.loads(line)
@@ -159,6 +165,11 @@ class OverlayClient:
                     self._left_out.notify_all()
             elif message.get("type") == "text":
                 self._on_text(message["text"])
+            elif message.get("type") == "bar":
+                bar = message["open"]
+                self._on_bar(bar)
+        if bar:
+            self._on_bar(False)
         self._ready.set()  # the process ended: do not keep anyone waiting
         if came_up:  # one that never did is up to whoever waits for it
             self._ended()
