@@ -271,6 +271,17 @@ def test_a_key_that_does_not_work_is_not_offered():
     assert hint("open", deny="ctrl+alt+n") == 'Say "Bob, yes".  No: ctrl+alt+n'
     assert hint("open") == 'Say "Bob, yes".'
     assert hint("push", talk="f9", approve="ctrl+alt+y") == "Hold F9 and say yes, or ctrl+alt+y."
+    assert hint("push", talk="", approve="ctrl+alt+y") == "Yes: ctrl+alt+y.  Or type yes or no in the terminal."
+
+
+def test_the_words_of_a_long_wait_go_once_they_have_been_read():
+    def shown(read, message="", **more):
+        look = {"message": bool(message), "hint": False, "card": None, **more}
+        return speech("waiting", "Waiting", message or "Waiting until \u201cReady\u201d shows", read=read, **look)
+
+    assert "Ready" in shown(False).title and shown(True) is None
+    assert shown(True, "I cannot read it now.").title == "I cannot read it now."
+    assert shown(True, card=("My steps so far:", 2)).step == 2
 
 
 @pytest.mark.parametrize("listening", ["muted", ""])

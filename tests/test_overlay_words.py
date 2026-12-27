@@ -104,6 +104,17 @@ def test_the_command_box_keeps_a_half_typed_order_when_a_task_takes_the_front(ov
     assert not bar.entry.text and not overlay.message
 
 
+def test_every_new_wait_can_be_read_again(overlay):
+    overlay.handle({"type": "status", "state": "waiting", "text": "Waiting until \u201cReady\u201d shows"})
+    first = overlay.read_at
+    assert first > time.monotonic() + 4
+    overlay.read_at = 0.0
+    overlay.handle({"type": "say", "text": "I cannot read it now."})
+    assert overlay.read_at == 0.0  # the message shows by itself, and the words of the wait stay away after it
+    overlay.handle({"type": "status", "state": "waiting", "text": "Waiting until \u201cReady\u201d shows"})
+    assert overlay.read_at >= first
+
+
 @pytest.fixture
 def box(overlay, monkeypatch):
     """A command box without its window. `box.log` has what happens, in order."""

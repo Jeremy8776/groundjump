@@ -13,6 +13,7 @@ from groundjump import sound
 from groundjump.app import App
 from groundjump.config import Config
 from groundjump.itself import LISTED, REMEMBERED, Itself, Session, asked
+from groundjump.platform.base import PlatformError
 from groundjump.voice.base import Transcriber
 from groundjump.voice.control import VoiceControl
 
@@ -228,13 +229,42 @@ def test_the_list_of_steps_stays_short():
     session({"type": "finished", "ok": False, "state": "stopped", "text": "Stopped."})  # one without any step
     for _ in range(3):
         session({"type": "draw"})
-    assert session.told().splitlines()[1:] == ["Press OK, then it was stopped (2 times)", "Draw on the screen"]
+    assert session.told().splitlines()[1:] == ["Press OK", "Press OK, then it was stopped", "Draw on the screen"]
     for n in range(REMEMBERED + 5):
         act(f"Press {n}")
     lines = session.told().splitlines()
-    assert len(lines) == LISTED + 1 and f"after {REMEMBERED + 7 - LISTED} earlier" in lines[0] and len(session._steps) == REMEMBERED
+    assert len(lines) == LISTED + 1 and f"after {REMEMBERED + 8 - LISTED} earlier" in lines[0] and len(session._steps) == REMEMBERED
     act("x" * 500)
     assert len(session.told().splitlines()[-1]) < 100
+
+
+async def test_a_step_that_did_not_work_is_not_listed_as_done(monkeypatch):
+    steps = [say({"do": "click", "id": 7}), say({"do": "click", "id": 6}), say({"do": "click", "id": 99}), say({"do": "done"})]
+    async with Rig(steps) as rig:
+        app = wired(rig, monkeypatch)
+        click = rig.platform.click
+
+        def fails(target, how, token):
+            if target.name == "Attach":
+                raise PlatformError("it hung")
+            click(target, how, token)
+
+        monkeypatch.setattr(rig.platform, "click", fails)
+        await rig.order("make it bold and attach the thing")
+        typed(app, "what did you do")
+        # the last one was refused before it began, which says nothing about the one before it
+        assert rig.of("card")[-1]["text"].splitlines()[1:] == ["Press Bold", "Press Attach, but that did not work"]
+        assert [e["ok"] for e in rig.of("tried")][:3] == [True, False, False]
+
+
+def test_only_the_last_press_of_several_failed():
+    session = Session()
+    for ok in (True, True, False):
+        session({"type": "status", "state": "acting", "text": "Press OK"})
+        session({"type": "tried", "ok": ok})
+    session({"type": "tried", "ok": False})
+    session({"type": "finished", "ok": False, "state": "error", "text": "It hung."})
+    assert session.told().splitlines()[1:] == ["Press OK (2 times)", "Press OK, but that did not work"]
 
 
 async def test_one_order_from_the_command_line_can_ask_for_help(monkeypatch):
@@ -301,7 +331,7 @@ async def test_the_sound_is_off_until_it_is_asked_for(monkeypatch, tmp_path, wan
             return None
 
         monkeypatch.setattr(app, "_model", no_model)
-        monkeypatch.setattr(app, "_start_keys", lambda voice: None)
+        monkeypatch.setattr(app, "_start_keys", lambda talk: None)
         await app._start()
         assert (sound.on_question in app.events.sinks) is wanted and app.itself
         await app._close()

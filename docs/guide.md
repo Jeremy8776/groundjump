@@ -25,9 +25,9 @@
   or without an answer on screen. It changes all its words, needs no model, and stays for the next start.
 - **Long texts.** A question or an answer that is too long for the screen gets smaller letters first. If that is not enough, it ends with
   `It goes on. The terminal shows all of it`.
-- **Typing an order.** Ctrl+Alt+Enter opens a box beside the bubble. A running task takes no new step while you write, until you have not changed
-  anything for a minute. When another window comes to the front, the box closes, and what you typed is there again at the next opening. Esc
-  empties it.
+- **Typing an order.** Ctrl+Alt+Enter opens a box beside the bubble. A running task takes no new step while you write. It goes
+  on when nothing in the box has changed for a minute. When another window comes to the front, the box closes, and what you typed is there again at the
+  next opening. Esc closes and empties it, and also stops a running task.
 - **A question** says how you can answer it now. With the microphone off, it names the keys and tells you where to type yes or no.
   With `question_sound = true` in the settings, the usual sound of your system plays as well.
 - **If the bubble stops,** Groundjump starts it again once, and a question that is still open shows again. After a second time, everything is
@@ -45,7 +45,8 @@
   naming an app, a canvas or a brush means the app, `on my screen` means the screen. When you only say `draw a house` with a drawing
   app in front, Groundjump asks once and remembers the answer until you quit. Without one in front, it draws on the screen.
 - **Optional: stop by moving the mouse.** With `mouse_stops = true` in the settings, moving your mouse stops the running
-  task. Small knocks do not count, and neither does moving it while Groundjump waits for your yes or your answer.
+  task. Small knocks do not count, and neither does moving it while Groundjump waits for your yes, your answer or
+  [something on the screen](#waiting-for-something).
 
 **It notices what changes.** While you speak and while the model thinks, Groundjump keeps watching the window in front. If a dialog opens
 meanwhile, or buttons appear or go, it drops the answer about the old screen and asks the model again, telling it what is new. A clock or
@@ -98,7 +99,7 @@ These run at once, also without a model. Said in another way, the same order goe
 - `save` and `go back` press the Save or Back button when there is one on screen. In a browser without a Save button, `save` goes to the model, because
   the key would save the web page as a file.
 - A name has to fit. When only "Unsubscribe" or "Chapter 13" is there, `press subscribe` and `press chapter 12` go to the model.
-- Two of them can be one order: `open Chrome and go to YouTube`. If only the first half is simple, it runs at once and the model does the rest.
+- Two simple orders can be one: `open Chrome and go to YouTube`. If only the first half is simple, it runs at once and the model does the rest.
   An order with "not", "if" or a correction in it goes to the model as a whole, and a button called "Save and close" is never cut in two.
 - `search for ...` alone goes to the web only from a browser, and only when the page has no search box of its own. In a mail app it means your mail.
 - `google this` goes to the model, because "this" is on your screen and not in your words.
@@ -125,16 +126,18 @@ neither the task nor the question goes away. Say them, type them, or use the box
   `turn off my microphone`, which in a call is the one of the call.
 - When it asks which button or word you mean, `help`, `quit` and `exit` alone can be your answer. Then use `what can I say?` or `close Groundjump`.
   In the terminal, `quit` always leaves.
-- The list of steps names buttons and fields, not what was typed into them. It is only kept in memory and gone when you quit.
+- The list of steps names buttons and fields, not what was typed into them, and says which steps did not work. It is only kept in memory and gone when you quit.
 
 ## Waiting for something
 
 `Tell me when the download is finished` or `when the build is done, press Install`: it waits for the words that will show, or for those that will
-disappear, for up to 30 minutes at a time and without asking the model meanwhile. The bubble says what it waits for.
+disappear, for up to 30 minutes at a time and without asking the model meanwhile. The bubble says what it waits for. Once you have had time to read
+that, only the droplet stays, until there is something new.
 
 - You can go on working in other windows. It keeps reading the window it started in, and never brings one to the front while it waits. It cannot
-  read a minimised window, and on Linux with Wayland only the one in front. It tells you then, and goes on when the window is back.
+  read a minimised window. It tells you then, and goes on when the window is back.
 - The stop key, "stop" and a new order end it at once. A plain Esc and your mouse do not, because they belong to your own work then.
+  With an open microphone, start with its name.
 - It can only wait for text that the app shows to Groundjump, not for something in a picture or a video.
 
 ## Things it makes
@@ -221,7 +224,7 @@ uv run groundjump mic compare
 ```
 
 **Push to talk** is off unless you ask for it. Start with `--listen push`, or set `listen = "push"` in the
-settings, then hold F9 while you talk. `--listen off`, or `listen = "off"` in the settings, turns voice off.
+settings, then hold F9 while you talk. If that key does not work, there is no voice until you choose another. `--listen off`, or `listen = "off"` in the settings, turns voice off.
 
 ## Keys
 
@@ -229,7 +232,7 @@ settings, then hold F9 while you talk. `--listen off`, or `listen = "off"` in th
 |---|---|
 | F9 | Microphone off or on. With push to talk: hold to talk |
 | Ctrl+Alt+Backspace | Stop at once |
-| Esc | Also stops, but only while a task is running |
+| Esc | Also stops, but only while a task is running, and not while it [waits for something](#waiting-for-something) |
 | Ctrl+Alt+Enter | Open a box to type an order |
 | Ctrl+Alt+Y / Ctrl+Alt+N | Yes / no |
 

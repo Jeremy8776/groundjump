@@ -40,7 +40,7 @@ _ANSWERS = {"quit", "exit", "help"}  # may well be the answer to "Which button?"
 _SIMPLE = ("open Chrome and go to YouTube", "press Save", "scroll down")
 _WITH_A_MODEL = ("reply that I will be there at five", "what does this page say about prices?")
 _DRAWN = {"draw": "Draw on the screen", "mark": "Mark something on the screen", "label": "Point something out"}
-_ENDED = {"stopped": "then it was stopped", "error": "then something went wrong"}
+_ENDED = {"stopped": ", then it was stopped", "error": ", then something went wrong"}
 
 
 def asked(text: str, name: str = "", *, asking: bool = False) -> str:
@@ -65,6 +65,7 @@ class Session:
         self._steps: deque[tuple[str, int]] = deque(maxlen=REMEMBERED)  # a caption, and how often in a row
         self._older = 0  # steps that are no longer remembered
         self._busy = False  # has the running task done something?
+        self._open = False  # was the last step begun, and nothing said yet about how it went?
 
     def __call__(self, event: dict[str, Any]) -> None:
         kind, text = event["type"], event.get("text", "").strip()
@@ -73,17 +74,30 @@ class Session:
         elif kind in _DRAWN:
             if not self._steps or self._steps[-1][0] != _DRAWN[kind]:  # one drawing is many lines
                 self._step(_DRAWN[kind])
+        elif kind == "tried":  # also comes for a step that was refused before it began
+            if self._open and not event["ok"]:
+                self._busy = False  # what comes of the task says nothing more about this step
+                self._add_to_last(", but that did not work")
+            self._open = False
         elif kind == "finished":
             if self._busy and event["state"] in _ENDED:
-                step, times = self._steps.pop()
-                self._steps.append((f"{step}, {_ENDED[event['state']]}", times))
-            self._busy = False
+                self._add_to_last(_ENDED[event["state"]])
+            self._busy = self._open = False
         if kind in {"card", "say"} or (kind == "finished" and event["state"] != "stopped"):
             self.last = self.last if text in {"", CALLED, "Done."} else text
 
     def _step(self, caption: str) -> None:
-        self._busy = True
-        caption = caption if len(caption) <= WIDEST else caption[:WIDEST] + "…"
+        self._busy = self._open = True
+        self._append(caption if len(caption) <= WIDEST else caption[:WIDEST] + "…")
+
+    def _add_to_last(self, words: str) -> None:
+        """About the last time only, when it did the same several times."""
+        step, times = self._steps.pop()
+        if times > 1:
+            self._steps.append((step, times - 1))
+        self._append(f"{step}{words}")
+
+    def _append(self, caption: str) -> None:
         if self._steps and self._steps[-1][0] == caption:
             self._steps.append((caption, self._steps.pop()[1] + 1))
             return
@@ -131,7 +145,7 @@ class Itself:
         if voice is None:
             self._say("Voice is off. To talk to me, start Groundjump with --listen open.")
         elif not voice.open_mic:
-            self._say(f"I only listen while you hold {key}." if key else "I only listen while you hold the talk key, and that key does not work.")
+            self._say(f"I only listen while you hold {key}.")
         elif not voice.ready:
             self._say("The speech model is not ready yet.")
         else:

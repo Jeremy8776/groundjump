@@ -180,13 +180,13 @@ class App:
         self.engine.called, self.engine.aside = config.voice.name, self._aside
         for problem in await self.engine.start():
             print(f"  note: {problem}")
-        self.voice = voice = self._make_voice() if config.voice.enabled else None
+        self._start_keys(config.voice.enabled)  # first: a key that does not work is blank afterwards
+        self.voice = voice = self._make_voice()
         self.itself = Itself(self.engine, voice, config.keys, self._quit.set)
         if voice:
             voice.itself = self.itself
         if config.question_sound:
             self.events.sinks.append(sound.on_question)
-        self._start_keys(voice)
         self._watch_mouse()
         if model:
             self._preparing = self._job(self._prepare_model(model))
@@ -242,19 +242,20 @@ class App:
 
     # ----------------------------------------------------------------- keys
 
-    def _start_keys(self, voice: VoiceControl | None) -> None:
+    def _start_keys(self, talk: bool) -> None:
         engine, keys = self.engine, self.config.keys
         assert engine
         hotkeys = self.platform.hotkeys()
         if hotkeys is None:
+            keys.talk = ""
             return
-        if voice is None:
+        if not talk:
             keys.talk = ""
         if not self.config.overlay:
             keys.command_bar = ""
         handlers = KeyHandlers(
             stop=engine.stop,  # straight to the engine, not through the event loop
-            talk=lambda down: self._soon(voice.key, down) if voice else None,
+            talk=lambda down: self._soon(self.voice.key, down) if self.voice else None,
             command_bar=lambda: self._soon(self.events.emit, "command_bar"),
             approve=lambda: self._soon(engine.decide, True),
             deny=lambda: self._soon(engine.decide, False),
@@ -278,10 +279,15 @@ class App:
 
     # ---------------------------------------------------------------- voice
 
-    def _make_voice(self) -> VoiceControl:
+    def _make_voice(self) -> VoiceControl | None:
+        voice = self.config.voice
+        if not voice.enabled:
+            return None
+        if voice.listen == "push" and not self.config.keys.talk:
+            print("  note: no voice, because push to talk needs a talk key that works. Choose another talk under [keys] in the settings")
+            return None
         from .voice.whisper import WhisperTranscriber
 
-        voice = self.config.voice
         assert self.engine
         whisper = WhisperTranscriber(voice.model, language=voice.language, device=voice.device)
         return VoiceControl(self.config, self.engine, self.events, self._soon, whisper)

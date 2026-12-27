@@ -58,6 +58,7 @@ class Overlay:
         self.message, self.message_until = "", 0.0
         self.message_yours = self.text_yours = False  # the user's own words, which look different
         self.card_is_new = False  # it came while the question was open, such as an answer to "help"
+        self.read_at = 0.0  # when the user will have read what it is doing
         self.hint_until = 0.0  # how long the bubble tells which keys there are
         self.highlight: tuple[list[int], str, float] | None = None
         self.labels: list[tuple[list[int], str, float]] = []
@@ -185,7 +186,10 @@ class Overlay:
         mood, title, detail = self._words()
         card, hint = self.bubble.card, time.monotonic() < self.hint_until
         yours = self.message_yours if self.message else self.text_yours
-        self.bubble.say(mood, speech(mood, title, detail, message=bool(self.message), hint=hint, card=card, new=self.card_is_new, yours=yours))
+        read = time.monotonic() > self.read_at
+        self.bubble.say(
+            mood, speech(mood, title, detail, message=bool(self.message), hint=hint, card=card, new=self.card_is_new, read=read, yours=yours)
+        )
         self.bubble.avoid = [tuple(rect) for rect, _, _ in self.labels] + self.note_boxes
         if self.highlight:
             self.bubble.avoid.append(tuple(self.highlight[0]))
@@ -218,6 +222,7 @@ class Overlay:
             if self.state in RESTING and event["state"] not in RESTING and not self.message_yours:
                 self.message = ""  # about the order before, and this is a new one
             self.state, self.text, self.text_yours = event["state"], event.get("text", ""), event.get("yours", False)
+            self.read_at = now + reading_seconds(self.text)
             if self.state in {"acting", "confirm", "asking"}:
                 self._answered()
                 self.card_is_new = False

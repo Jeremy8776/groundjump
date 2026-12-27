@@ -83,6 +83,7 @@ class Executor(OnScreen, Switching, Targets):
         denied = outcome is Outcome.DENIED
         refused = task.troubles > before or denied
         task.trace.step(action.do + "!" * refused)
+        self.events.emit("tried", ok=not refused)
         if refused:
             task.trace.failed(action.do, "user_said_no" if denied else task.why)
         return outcome

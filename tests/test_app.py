@@ -170,6 +170,36 @@ async def test_a_box_that_opens_before_the_engine_is_there_does_no_harm(app):
     app._typing(True)
 
 
+@pytest.mark.parametrize("listen, works, voice", [("push", False, False), ("push", True, True), ("open", False, True)])
+async def test_push_to_talk_without_a_talk_key_that_works(monkeypatch, tmp_path, capsys, listen, works, voice):
+    """Through the real start. Nobody is told to hold a key that does nothing."""
+    class Keys:
+        def start(self, bindings, handlers):
+            handlers.talk(True)  # pressed before there is a voice
+            bindings.talk = bindings.talk if works else ""
+            return []
+
+        def close(self): ...
+
+    async def nothing(*_):
+        return None
+
+    monkeypatch.setattr(app_module, "HOME", tmp_path)
+    monkeypatch.setattr(app_module.textsize, "remembered", lambda: None)
+    async with Rig() as rig:
+        monkeypatch.setattr(rig.platform, "hotkeys", Keys)
+        config = Config(overlay=False, log_latency=False)
+        config.voice.listen = listen
+        app = App(config, rig.platform)
+        monkeypatch.setattr(app, "_model", nothing)
+        monkeypatch.setattr(app, "_prepare_voice", nothing)
+        await app._start()
+        assert (app.voice is not None) is voice
+        assert ("needs a talk key that works" in capsys.readouterr().out) is not voice
+        assert not app.voice or app.voice.talk_key == ("f9" if works else "")
+        await app._close()
+
+
 async def test_leaving_closes_everything_whatever_fails(caplog):
     closed = []
 
