@@ -200,7 +200,7 @@ def _visit(order: str, snapshot: Snapshot, has_app: Callable[[str], bool]) -> li
         return None
     verb, what = " ".join(match["v"].casefold().split()), match["what"]
     site = web.named_site(what)
-    window = find_window(what, snapshot.windows)
+    window = find_window(what, snapshot.windows, front=snapshot.window)
     if window and not (site and not _shows(what, window)):
         return [Action("focus_window", title=window.title)]
     if element := _exact(what, snapshot):
