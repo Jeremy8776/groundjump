@@ -417,7 +417,7 @@ class Engine(Talking, Thinking, Resuming):
                 asked = outcome is Outcome.LOOK and not line  # it needed a yes, and got other words
                 if half := "interrupted by the user" in line:
                     todo = task.left[: len(task.left) - len(steps)]  # counted presses have kept only the rest, see reflex.py
-                if task.troubles == before and not (asked or half or task.held):
+                if task.troubles <= before and not (asked or half or task.held):  # a step that works sets it to 0
                     todo = todo[1:]
                     task.left = [*todo, *steps]  # at once, because a stop may come while the screen settles
                 if task.steered:

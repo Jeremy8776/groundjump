@@ -75,7 +75,8 @@ THINGS = _words(
 )  # fmt: skip
 THING = re.compile(rf"(?:(?:my|your|the|our|all|view|see|about) )*{THINGS.pattern}(?: v?\d[\d ]*)?")
 TRASH_FOLDER = re.compile(r"trash(?: \d+)?")  # as a link or in a tree it opens the folder. Elsewhere it moves something there
-QUESTION = re.compile(r"(?:how (?:to|do|does|did|can|is|are|much|many)|why|whats|what (?:is|are|to|happens)|who|which|where to|when to)\b")
+# Against the name as it is written: one question about how something is done, with nothing after it. "Why wait? Subscribe" is an advert
+HOW_TO = re.compile(r"\s*how (?:to|do i|do you|does|can i) [\w '\u2019-]+\??\s*", re.I)
 # Against the name as it is written. A name with a space in it can be "Delete Report.docx", so only "payment" may stand before one
 FILE_NAME = re.compile(
     r"(?:payments? [\w ()&+-]*|[\w()&+][\w.()&+-]*)\.(?:pdf|docx?|xlsx?|pptx?|od[tsp]|rtf|txt|md|csv|log|jpe?g|png|gif|webp|svg|heic|psd|mp3|m4a|wav|flac|mp4|mov|"
@@ -88,7 +89,8 @@ WHEN = re.compile(
     r"\d{1,2}[/.]\d{1,2}(?:[/.]\d{2,4})?|\d{1,2} (?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*(?: \d{4})?|"
     r"(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]* \d{1,2}|\d+ ?(?:m|h|d|min|mins|minutes?|hours?|days?) ago)\s*", re.I,
 )
-MAIL_STATE = re.compile(r"(?:(?:unread|has attachments?|collapsed|expanded|replied|forwarded)\b[\s,]*)+(?:\S+\s+){3,}.*\b\d{1,2}(?::\d{2}|/\d{1,2})\b", re.I | re.S)
+MAIL_STATE = re.compile(r"(?:(?:unread|has attachments?|replied|forwarded)\b[\s,]*)+", re.I)
+MAIL_BODY = re.compile(r"(?:\S+\s+){3,}.*\b\d{1,2}(?::\d{2}|/\d{1,2})\b", re.S)
 ANSWER = re.compile(r"\s*(?:re|fwd?|aw|wg)\s*:", re.I)
 FILLER = frozenset({"yes", "please", "now", "and", "confirm", "continue", "proceed", "click", "tap", "here", "to", "i", "want"})  # before the command itself
 

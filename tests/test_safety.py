@@ -70,9 +70,21 @@ def test_links_and_rows(role, name, level):
     # what looks like the name of a thing, with something to do in it
     "Release notes to all users", "Save payment details", "New payment method", "Share prices with your team", "Save and publish report.docx", "Complete payment.pdf",
     "What's new? Install now", "How to pay and delete", "When finished, shut down", "deploy-prod", "sign-out", "Unread, delete all messages", "Reply, Re: invite",
+    "Why wait? Subscribe", "Why wait? Buy today", "Who needs ads? Upgrade plan", "How to delete: remove everything", "What are you waiting for? Subscribe today",
+    "How much: Pay £20", "Which one? Send both", "Why not subscribe",
     "Nightly, restart, 02:00", "Move “My very long first post on this site” to the Trash", "Pay Bob, £5, 10:42",
 ])  # fmt: skip
 def test_a_command_asks_wherever_it_stands(name, role):
+    assert press(name, role) == CONFIRM
+
+
+@pytest.mark.parametrize("role", ["listitem", "dataitem", "treeitem", "menuitem"])
+@pytest.mark.parametrize("name", [
+    "Bob, Send money to him again, Yesterday", "Bob, Delete this whole conversation, 10:30", "Invoice 12, Pay the full amount due, 12/01",
+    "Collapsed Empty the trash folder now 1/12", "Unread Delete all messages in this folder 12/01",
+])  # fmt: skip
+def test_a_row_that_looks_like_a_message_asks_when_it_tells_to_act(name, role):
+    """Not as a link: a long one that does not begin like a command is a headline."""
     assert press(name, role) == CONFIRM
 
 

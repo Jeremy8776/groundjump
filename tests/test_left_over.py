@@ -187,3 +187,19 @@ async def test_a_failure_without_a_model_is_told_in_plain_words():
         end = await rig.order("press 1")
         assert end["state"] == "error" and "press 1" in end["text"] and "did not react" in end["text"]
         assert "{" not in end["text"] and "->" not in end["text"]
+
+
+async def test_a_finished_step_is_not_repeated_after_an_earlier_trouble():
+    """A step that works sets the count of troubles to 0, which is not a new trouble."""
+    replies = [say({"do": "click", "id": 99}), say({"do": "wait", "ms": 60_000})]
+    async with rig_for(True, replies) as rig:
+        rig.engine.submit("book a table")
+        await rig.until(lambda: len(rig.model.requests) == 2)
+        assert rig.engine.task.troubles
+        rig.engine.submit("press plus then press 1")
+        await rig.until(lambda: rig.done)
+        await asyncio.sleep(0.05)
+        rig.engine.stop()
+        await rig.finish()
+        await rig.order("continue")
+        assert rig.done.count("click Plus") == 1 and "click 1" in rig.done

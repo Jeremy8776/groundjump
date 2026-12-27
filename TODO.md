@@ -32,6 +32,8 @@ Still open:
 
 - [ ] A password shown as plain text outside a field still reaches the model, see [docs/safety.md](docs/safety.md).
 - [ ] A bubble that freezes but does not end is not noticed.
+- [ ] A wait for words that go away does not see the end when the browser moves to a page with another address and title by itself. The user is told, and
+      the model looks after 30 minutes. A wait for words that show says nothing while another tab is in front.
 - [ ] A chat page that is not known, without a Send button and with a field that does not say what it is for, gets no question at Enter.
 - [ ] "Google Translate", "Google News" and "Google Meet" search for that word instead of opening the site.
 - [ ] Linux: text with both a Tab and an accent can pause for up to 2 s.

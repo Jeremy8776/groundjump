@@ -27,8 +27,10 @@ def risky(name: str, role: str) -> str:
     if role == "link" or role in words.ROWS:
         if _names_a_thing(name, text, role):
             return ""
-        if role == "link" and len(text.split()) > _LONG and not _begins_a_command(" ".join(words.THINGS.sub(" ", text).split())):
-            return ""
+        if role == "link" and len(text.split()) > _LONG:  # "Are you ready? Subscribe today" is an advert
+            sentences = [plain(name), *map(plain, re.split(r"[?!\n]", name))]
+            if not any(_begins_a_command(" ".join(words.THINGS.sub(" ", s).split())) for s in sentences):
+                return ""
     elif text in words.WHOLE:
         return words.WHOLE[text]
     return _command(text)
@@ -45,23 +47,27 @@ def _names_a_thing(name: str, text: str, role: str) -> bool:
         return True
     if words.THING.fullmatch(text) or words.FILE_NAME.fullmatch(name) or words.CHANNEL.fullmatch(name):
         return True
-    if words.QUESTION.match(text):  # "What's new? Install now" and "How to pay, and buy it" do more than ask
-        return not re.search(r"\bnow\b", text) and not any(_begins(part) for part in re.split(r"\b(?:and|or|then)\b ?", text)[1:])
+    if words.HOW_TO.fullmatch(name):  # one question and nothing after it: "How to pay, and buy it" does more than ask
+        return not _tells_to_act(text)
     return role in words.ROWS and _is_a_message(name)
 
 
 def _is_a_message(name: str) -> bool:
     """An email or a chat in a list: who, about what, and when. Not when it begins with something to do."""
-    if words.MAIL_STATE.match(name) or words.ANSWER.match(name):
+    if words.ANSWER.match(name):
         return True
+    if state := words.MAIL_STATE.match(name):
+        return bool(words.MAIL_BODY.match(name, state.end())) and not _tells_to_act(plain(name[state.end():]))
     first, *rest = re.split(r"[,;\n|·•]", name)
-    if _command(plain(first)) or not plain(first) or words.WHEN.fullmatch(first) or any(_only_a_command(plain(part)) for part in rest):
+    if _command(plain(first)) or not plain(first) or words.WHEN.fullmatch(first) or any(_tells_to_act(plain(part)) for part in rest):
         return False
     return any(words.ANSWER.match(part) for part in rest) or (len(rest) > 1 and any(words.WHEN.fullmatch(part) for part in rest))
 
 
-def _only_a_command(text: str) -> bool:
-    return _begins(text) and len(text.split()) <= 3 and not words.THING.fullmatch(text)
+def _tells_to_act(text: str) -> bool:
+    """Whether a part of it begins like a command, however long it is. An email called "Pay the invoice" does too, and gets a question."""
+    parts = re.split(r"\b(?:and|or|then)\b", words.THINGS.sub("-", text))
+    return any(_begins_a_command(part.strip()) for part in parts)
 
 
 def _begins(text: str) -> bool:
