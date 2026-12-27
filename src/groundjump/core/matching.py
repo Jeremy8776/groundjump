@@ -42,6 +42,21 @@ _LEADING = re.compile(r"^(?:the|a|an|on|my|this|that)\s+")
 _WRITTEN = re.compile(r'^\s*([a-z]+) "(.+?)"(?: = "(.*)")?\s*$')
 
 
+_AMERICAN = {
+    british + end: american + end
+    for british, american, ends in (
+        ("colour", "color", ("", "s", "ed", "ful")), ("favourite", "favorite", ("", "s")), ("behaviour", "behavior", ("", "s")),
+        ("neighbour", "neighbor", ("", "s")), ("grey", "gray", ("", "s", "scale")), ("centre", "center", ("", "s")), ("centred", "centered", ("",)),
+        ("theatre", "theater", ("", "s")), ("metre", "meter", ("", "s")), ("litre", "liter", ("", "s")), ("dialogue", "dialog", ("", "s")),
+        ("catalogue", "catalog", ("", "s")), ("programme", "program", ("", "s")), ("licence", "license", ("", "s")), ("defence", "defense", ("",)),
+        ("cancelled", "canceled", ("",)), ("travelling", "traveling", ("",)), ("analyse", "analyze", ("", "r")),
+        *((stem + "is", stem + "iz", ("e", "ed", "er", "ing", "ation")) for stem in (
+            "organ", "custom", "personal", "synchron", "maxim", "minim", "optim", "summar", "capital", "categor", "visual", "author", "local")),
+    )
+    for end in ends
+}  # fmt: skip
+
+
 def normalise(text: str) -> str:
     text = unicodedata.normalize("NFKC", text).casefold().replace("…", "").replace("'", "")
     stripped = text.strip()
@@ -57,6 +72,7 @@ def score(query: str, name: str) -> float:
     """Both arguments must already be normalised."""
     if not query or not name:
         return 0.0
+    query, name = _one_spelling(query), _one_spelling(name)
     if query == name:
         return 1.0
     if query.replace(" ", "") == name.replace(" ", ""):
@@ -72,6 +88,10 @@ def score(query: str, name: str) -> float:
         return 0.0
     ratio = SequenceMatcher(None, query, name).ratio()
     return ratio * 0.95 if ratio >= _TYPO and _misspelt(asked, offered) else 0.0
+
+
+def _one_spelling(words: str) -> str:
+    return " ".join(_AMERICAN.get(word, word) for word in words.split())
 
 
 def _misspelt(asked: list[str], offered: list[str]) -> bool:

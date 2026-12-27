@@ -330,7 +330,7 @@ def _until(what: str, until: str, snapshot: Snapshot) -> list[Action] | None:
 
 
 def _focus(what: str, snapshot: Snapshot) -> list[Action] | None:
-    if window := find_window(what, snapshot.windows, front=snapshot.window):
+    if window := everyday.other_window(what, snapshot):
         return [Action("focus_window", title=window.title)]
     element, _ = find(what, snapshot.elements)
     return [Action("click", id=element.id)] if element else None

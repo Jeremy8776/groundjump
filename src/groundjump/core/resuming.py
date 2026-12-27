@@ -1,8 +1,9 @@
 """What was ordered before: going on with an order that did not get done, and doing the last one again.
 A part of the Engine (a mixin), split out by responsibility.
 
-- "Continue" and "try again" go on with the newest order that was stopped or failed, also when it was a simple one.
-- "Again" gives the last order once more, from the start.
+- "Continue" goes on with the newest order that was stopped or failed, also when it was a simple one.
+- "Try again" and "again" are about the last order only: they go on with it when it did not get done, else they give it
+  once more, from the start.
 
 Invariant: both are only the user's old words, given anew. Every step passes the safety check again, and no yes from
 before counts, except those that last until Groundjump ends.
@@ -26,7 +27,7 @@ class Resuming:
     def _remember(self, task: Task, state: str, text: str) -> None:
         """This task has ended."""
         task.ended = "" if state == "stopped" else text
-        if task.orders:
+        if task.orders or task.inbox:
             self._last = task
         if task.goals:
             told = ", then ".join(as_listed(goal) for goal in task.goals)
@@ -43,11 +44,11 @@ class Resuming:
 
     def _take_up(self, task: Task, text: str) -> bool:
         """Fill the new `task` from an older one, if that is what `text` asks for."""
-        again, last = fastpath.is_again(text), self._last
-        if self._unfinished and (fastpath.is_resume(text) or (again and last is self._unfinished[0])):
+        anew, last = fastpath.is_again(text) or fastpath.is_retry(text), self._last
+        if self._unfinished and (last is self._unfinished[0] if anew else fastpath.is_resume(text)):
             self._resume(task, *self._unfinished, text)
             return True
-        if last and (again or fastpath.is_retry(text)):
+        if last and anew:
             task.inbox.extend(last.goals or last.orders[-1:])
             return True
         return False
@@ -59,6 +60,7 @@ class Resuming:
             self._earlier.remove(line)  # which lists what must not be done again
         task.goals, task.surface, task.approved = list(old.goals), old.surface, set(old.approved)
         task.said, task.orders = list(old.said), list(old.orders)
+        task.watched = dict(old.watched)
         making.resumed(task, old)
         how = f"it failed: {clip(old.ended, 300)}" if old.ended else "it was stopped, perhaps in the middle of a step"
         task.history = [*old.history, f"- then {how}. Now the user says: {clip(text, 60)}. "

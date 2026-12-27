@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING
 
 from ..models.base import Picture
 from .cancel import CancelToken
-from .elements import Element, Rect
+from .elements import Element, Rect, Window
 from .latency import Trace
 
 if TYPE_CHECKING:
@@ -77,9 +77,13 @@ class Task:
     interrupted: int = 0  # how often a change on screen ended the model's turn
     acted_on: Snapshot | None = None  # the look at the screen that the last action went by
     opened: tuple[str, str] | None = None  # the app or page opened last, while nothing else was done since
-    held: bool = False  # the last step waited for the command box, and a new order came before it
-    watching: bool = False  # it waits for words on the screen, see watching.py. The user does something else meanwhile
+    agreed: int = 0  # how often the user said yes to a question
+    queued: int = 0  # orders that were waiting already when the running one began, so they do not interrupt it
+    held: bool = False  # the last step was not done, because a new order came before it
+    watching: bool = False  # it waits for words on the screen, see watching.py, or has touched nothing since
     waits: int = 0  # how many such waits really waited. They are no steps of the model
+    waited: float = 0.0  # seconds, for all of them
+    watched: dict[str, Window] = field(default_factory=dict)  # what was waited for, and in which window
     did: bool = False  # something was done on the computer
     plan: Plan | None = None  # the parts of what is being made, see making.py
     objected: str = ""  # the last objection to "done", so that it comes only once
@@ -94,6 +98,17 @@ class Task:
     def ahead(self) -> bool:
         """Still on the step that ran early, so nothing may be asked yet."""
         return bool(self.begun) and not self.said
+
+    @property
+    def steered(self) -> bool:
+        """The user has said something new since the running order began."""
+        return len(self.inbox) > self.queued
+
+    def starts(self) -> None:
+        """An order begins. What came in before now waits its turn, and is no reason to interrupt this one."""
+        self.queued = len(self.inbox)
+        self.redirected.clear()
+        self.action_token = CancelToken(self.stop_token)
 
     def redirect(self, text: str) -> None:
         """The user said something new: interrupt thinking and typing, but not the task."""

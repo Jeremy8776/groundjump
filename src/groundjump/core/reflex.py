@@ -33,6 +33,7 @@ from .cancel import Cancelled, CancelToken
 from .elements import Element, Snapshot, clip
 from .evidence import HOLD_S, Evidence, Key, Wait, key
 from .matching import ACCEPT, find, normalise, score, written
+from .steps import counted
 from .task import Outcome, Task
 
 if TYPE_CHECKING:
@@ -183,6 +184,8 @@ class _Loop:
         if not self.presses:
             task.trace.mark("first_action")
         self.presses += 1
+        if self.counted and task.left:  # a simple order that is stopped or put off now has only the rest to do
+            task.left[:1] = counted(action, self.cap - self.presses)
         self.pressed = target
         if target.rect:
             ex.events.pointer(target.rect.center, action.how)

@@ -89,6 +89,8 @@ class Switching:
         task.tried.add(attempt)
         if opening:
             task.opened = opening
+        if not task.left:  # the model went to another window itself, so a wait from now on is about that one
+            task.watched.clear()
         task.troubles = 0
         task.note(f"{action.short()} -> ok")
         # The model has to see the new window before it can do more there, but it may finish.

@@ -3,7 +3,8 @@
 The fast path writes only what is clearly text. Everything here answers "may this be an instruction?", and one yes sends the order to the
 model, which can still write the words as they are. The other mistake cannot be put right: the instruction ends up in the document.
 
-What stays text: "first this then that", "salt and pepper", "I live in the city", "my name is Bob", "this is great".
+What stays text: "first this then that", "salt and pepper", "I live in the city", "my name is Bob", "this is great", "on my way",
+"call me now".
 """
 
 from __future__ import annotations
@@ -27,8 +28,9 @@ _MINE = (
     r"date of birth|age|company|employer|job title|title|signature|details|password|pin|website|url|username|handle)"
 )
 _LOOKED_UP = (
-    r"(?:the|todays|tomorrows|yesterdays|this|a|an) (?:\w+ ){0,3}(?:date|time|day|week|month|year|weekday|answer|result|results|total|sum|average|"
-    r"number|code|password|link|url|address|name|title|caption|quote|translation|weather|temperature|definition)(?: (?:of|for|from|in|on|to|today|here) ?.*)?"
+    r"(?:(?:the|todays|tomorrows|yesterdays|this) (?:\w+ ){0,3}(?:time|day|week|month|year|weekday)|"  # "a new day" is text
+    r"(?:the|todays|tomorrows|yesterdays|this|a|an) (?:\w+ ){0,3}(?:date|answer|result|results|total|sum|average|"
+    r"number|code|password|link|url|address|name|title|caption|quote|translation|weather|temperature|definition))(?: (?:of|for|from|in|on|to|today|here) ?.*)?"
 )
 # "the word hello", "a comma": what to write is described, not said
 _NAMED = (
@@ -48,7 +50,7 @@ _PLACE = (
 )
 _WHERE = re.compile(
     rf".*\b(?:in|into|inside|on|onto|to|under|below|above|after|before|next to|beside|at) (?:the|this|that|my|a|an) (?:\w+ ){{0,3}}{_PLACE}"
-    rf"|.*\b(?:at|to|on|from) the (?:\w+ )?(?:top|bottom|end|start|beginning)(?: of .*)?"
+    rf"|.*\b(?:at|to|on|from) the (?:\w+ )?(?:top|bottom|end|start|beginning)(?! of the (?:day|week|month|year))(?: of .*)?"
     r"|.*\b(?:up|down|over|in) (?:here|there)"
 )
 _HOW = re.compile(
@@ -58,8 +60,14 @@ _HOW = re.compile(
     r"|.*\b(?:twice|again|once more|\w+ times)"
 )
 _NAMED_PLACE = re.compile(r"\b(?:in|into|inside|on|onto|to)\s+(?P<name>[\w'’-]+(?:\s+[\w'’-]+){0,3})$", re.I)
-_INTO_FIRST = re.compile(r"(?:in|into|inside|onto|on|at) (?:the|this|that|my|a)\b.*")  # "type into the search box hello"
-_TRAILING = re.compile(r"\S[,\s]+(?:please|now|thanks|thank you|for me)$", re.I)  # "see you now" is text, "hello please" is not
+# "type into the search box hello", but "on my way" and "at the end of the day" are text
+_INTO_FIRST = re.compile(rf"(?:into|inside|onto) (?:the|this|that|my|a)\b.*|(?:in|on|at) (?:the|this|that|my|a) (?:\w+ ){{0,3}}"
+                         rf"(?:{_PLACE}|(?:top|bottom|end|start|beginning)(?! of the (?:day|week|month|year)))\b.*")  # fmt: skip
+_TRAILING = re.compile(r"\S[,\s]+(?:please|now|thanks|thank you|for me)$", re.I)  # "hello please"
+_NOT_TRAILING = re.compile(r"(?:oh )?(?:yes|no) (?:please|thanks|thank you)|(?:.* )?(?:i|ill|im|you|youre|we|he|she|they|me|us) (?:.* )?now")
+_LAST = re.compile(r"[,\s]+(?:please|now|thanks|thank you)$", re.I)
+# shortcut: only the sayings people are known to use, add to it when another one turns up
+_SAYINGS = {"back in black", "lady in red", "woman in red", "men in black", "man in black", "home on the range"}
 
 _CHANGED = re.compile(
     r"(?:(?:a (?:bit|little|lot)|much|even|slightly|far) )?(?:bigger|smaller|larger|longer|shorter|higher|lower|louder|quieter|brighter|darker|lighter|bolder|"
@@ -81,11 +89,13 @@ def spoken(text: str) -> str:
 def to_type(text: str, words: str, inside: bool, snap: Snapshot, has_app: Callable[[str], bool]) -> bool:
     """Whether `text` is clearly what has to be written. `words`: the same in small letters without punctuation.
     `inside`: the user said "type in", where "the search box" would be a place."""
+    if _NOT_TRAILING.fullmatch(words):  # "call me now" is text, but "what I said now" is as little text as "what I said"
+        text, words = (_LAST.sub("", each) for each in (text.rstrip(".!? "), words))
     if _INTO_FIRST.fullmatch(words) or (inside and re.match(r"(?:the|this|that|my)\b", words)):
         return False
     if inside and (first := text.split()[0]) and (has_app(first) or find_window(first, snap.windows)):
         return False
-    return not (_instruction(text, words) or _HOW.fullmatch(words) or _in_a_place(text, words, snap, has_app))
+    return not (_instruction(text, words) or (_HOW.fullmatch(words) and words not in _SAYINGS) or _in_a_place(text, words, snap, has_app))
 
 
 def to_set(text: str, words: str, snap: Snapshot) -> bool:

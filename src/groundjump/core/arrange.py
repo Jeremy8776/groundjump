@@ -31,6 +31,7 @@ _ON_SCREEN = re.compile(rf"^(?P<rest>.+?) (?:(?:over |across )?(?:on|to|onto|in|
 _CARRY = re.compile(r"^(?:put|move|send|bring|throw|drag|place|shift|show) (?P<what>.+)$")
 _OTHER = re.compile(r"(?:other|next) (?:screen|display|monitor)")
 _ON = re.compile(r"\s*\((?:on )?screen \d+\)\s*$", re.I)  # how a Snapshot shows a model where a window is
+_DASH = re.compile(r"\s+[\u2013\u2014]\s+")
 _LONG = 15
 _VERBS = {"minimi": "minimise", "hide": "minimise", "maximi": "maximise", "restor": "restore", "unmini": "restore"}
 
@@ -67,18 +68,21 @@ def _place(words: str) -> tuple[str, str] | None:
     return place, "" if what in _THIS else what
 
 
-def find_window(spoken: str, windows: Sequence[Window], front: Window | None = None) -> Window | None:
+def find_window(spoken: str, windows: Sequence[Window], front: Window | None = None, *, loose: bool = True) -> Window | None:
     """The window meant by a name such as "chrome" or "my notes", from the user or from a model. None unless it is clear.
-    `front`: the window in front, when another one is wanted if there is a choice, as in "switch to Chrome"."""
+    `front`: the window in front, when another one is wanted if there is a choice, as in "switch to Chrome". Without
+    `loose`, a part of the name of an app does not count."""
     for name in _names(spoken):
-        for fits in _WAYS:
+        for fits in _WAYS if loose else _WAYS[:-1]:
             found = [w for w in windows if fits(name, w)]
             if not found:
                 continue
             if fits is not _titled and len({w.app for w in found}) > 1:
                 return None
             others = [w for w in found if front is None or w.id != front.id]
-            if front and len(others) > 1 and fits not in (_titled, _is_app):
+            if front and len(others) > 1 and fits not in (_titled, _is_app, _ends_in_app):
+                return None
+            if front and not others and fits is _part_of_app:  # "system" in Settings is a page of it, not SystemSettings
                 return None
             return (others or found)[0]  # they are listed front to back
     return None
@@ -100,6 +104,12 @@ def _is_app(name: str, window: Window) -> bool:
     return name.replace(" ", "") == normalise(window.app).replace(" ", "")
 
 
+def _ends_in_app(name: str, window: Window) -> bool:
+    """The last part of a title names the app: "Report - Word" is of winword, and "Downloads - File Explorer" of explorer."""
+    head, dash, app = _DASH.sub(" - ", window.title).rpartition(" - ")
+    return bool(dash and head) and MAKER.sub("", normalise(app)) == MAKER.sub("", name)
+
+
 def _cut_short(name: str, window: Window) -> bool:
     """A long title is shown to a model without its end."""
     return len(name) >= _LONG and normalise(window.title).startswith(name)
@@ -115,7 +125,7 @@ def _part_of_app(name: str, window: Window) -> bool:
     return len(name) >= 5 and (app.startswith(name) or app.endswith(name))
 
 
-_WAYS = (_titled, _is_app, _cut_short, _in_words, _part_of_app)  # the surest first
+_WAYS = (_titled, _is_app, _ends_in_app, _cut_short, _in_words, _part_of_app)  # the surest first
 
 
 def placed(screen: Rect, place: str) -> Rect:
