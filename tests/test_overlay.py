@@ -14,6 +14,7 @@ from groundjump.overlay import __main__ as overlay_process
 from groundjump.overlay import client as overlay_client
 from groundjump.overlay import native
 from groundjump.overlay.__main__ import Overlay, place
+from groundjump.overlay.character import speech
 from groundjump.overlay.client import OverlayClient
 
 windows_only = pytest.mark.skipif(sys.platform != "win32", reason="Windows only")
@@ -56,7 +57,7 @@ def test_one_bad_picture_does_not_stop_the_overlay(monkeypatch, tmp_path):
 
 def test_the_users_words_make_room_as_soon_as_there_is_something_to_show():
     overlay = Overlay.__new__(Overlay)
-    overlay.message, overlay.message_yours = "", False
+    overlay.message, overlay.message_yours, overlay.state = "", False, "idle"
     hidden = []
     overlay.card = type("Card", (), {"text": "", "hide": lambda self: hidden.append(1), "show": lambda self, *_: None})()
     overlay.scale, overlay.note_boxes = 1, []
@@ -74,6 +75,46 @@ def test_the_users_words_make_room_as_soon_as_there_is_something_to_show():
     overlay.handle({"type": "say", "text": "Yes?"})
     overlay.handle({"type": "status", "state": "acting", "text": "Press New Game"})
     assert overlay.message == "Yes?" and not overlay.message_yours
+
+
+@pytest.fixture
+def overlay():
+    """The part that decides what is said, without any window."""
+    made = Overlay.__new__(Overlay)
+    made.state, made.text, made.message, made.message_until = "idle", "", "", 0.0
+    made.message_yours = made.text_yours = False
+    made.listening, made.name, made.keys, made.labels, made.highlight = "", "", {}, [], None
+    made.card = type("Card", (), {"text": "", "hide": lambda self: None})()
+    return made
+
+
+def _reads(overlay):
+    mood, title, detail = overlay._words()
+    yours = overlay.message_yours if overlay.message else overlay.text_yours
+    shown = speech(mood, title, detail, message=bool(overlay.message), hint=False, card=None, yours=yours)
+    return shown.title if shown else ""
+
+
+def test_a_question_is_never_behind_an_older_message(overlay):
+    overlay.handle({"type": "status", "state": "thinking", "text": "make a presentation", "yours": True})
+    overlay.handle({"type": "say", "text": "I will make 8 parts."})
+    assert _reads(overlay) == "I will make 8 parts."
+    overlay.handle({"type": "status", "state": "asking", "text": "What is it about?"})
+    assert _reads(overlay) == "What is it about?"
+    overlay.handle({"type": "say", "text": "Yes?"})
+    assert _reads(overlay) == "What is it about?"
+    overlay.handle({"type": "hearing", "text": "about the ..."})  # the answer, while it is being said
+    assert "about the" in _reads(overlay)
+
+
+def test_a_long_error_stays_until_it_can_be_read_but_not_over_the_next_order(overlay):
+    long = "I got stuck, so I stopped. " + "Something in the window changed. " * 6
+    overlay.handle({"type": "status", "state": "error", "text": long})
+    assert overlay.message_until - time.monotonic() > 15
+    overlay.handle({"type": "status", "state": "thinking", "text": "scroll down", "yours": True})
+    assert "scroll down" in _reads(overlay)
+    overlay.handle({"type": "say", "text": "Done."})
+    assert 5 < overlay.message_until - time.monotonic() <= 6.1
 
 
 @windows_only

@@ -22,6 +22,7 @@ from typing import Any
 
 from ..config import HOME
 from ..core.latency import whereabouts
+from ..core.shown import reading_seconds
 from . import native
 from .bubble import Bubble
 from .card import Card
@@ -33,7 +34,9 @@ from .sheet import Sheet
 KEY = "#010203"  # this exact colour is transparent
 PILL, INK, DIM = "#16181d", "#f2f3f5", "#9aa0aa"
 NOTE, NOTE_INK = "#facc15", "#1a1a1a"
-HIGHLIGHT_SECONDS, MESSAGE_SECONDS, HINT_SECONDS = 0.9, 6.0, 9.0
+HIGHLIGHT_SECONDS, HINT_SECONDS = 0.9, 9.0
+MESSAGE_SECONDS = 6.0  # at least. A longer one stays until it can have been read
+RESTING = {"idle", "stopped", "error"}
 DESKTOP_SECONDS = 1.0  # how often it looks whether the screens have changed
 LEFT_OUT_SECONDS = 2.0  # at most, in case the engine never says that its picture is taken
 _sending = threading.Lock()
@@ -195,7 +198,8 @@ class Overlay:
         self.bubble.tick((at_work.x, at_work.y) if at_work else None)
 
     def _words(self) -> tuple[str, str, str]:
-        return words(self.state, self.text, self.message, self.listening, self.name, self.keys)
+        yours = bool(self.message) and self.message_yours
+        return words(self.state, self.text, self.message, self.listening, self.name, self.keys, yours=yours)
 
     def _expire(self) -> bool:
         now, before = time.monotonic(), (self.highlight, len(self.labels), self.message)
@@ -209,12 +213,14 @@ class Overlay:
     def handle(self, event: dict[str, Any]) -> None:
         kind, now = event.get("type"), time.monotonic()
         if kind == "status":
+            if self.state in RESTING and event["state"] not in RESTING and not self.message_yours:
+                self.message = ""  # about the order before, and this is a new one
             self.state, self.text, self.text_yours = event["state"], event.get("text", ""), event.get("yours", False)
             if self.state in {"acting", "confirm", "asking"}:
                 self._answered()
             if self.text and self.text == self.card.text:
                 self.text = ""  # the card says it already
-            elif self.state in {"stopped", "error", "idle"} and self.text:
+            elif self.state in RESTING and self.text:
                 self._tell(self.text)
                 self.text = ""
         elif kind == "highlight":
@@ -257,7 +263,8 @@ class Overlay:
         elif kind == "command_bar":
             self.bar.toggle()
 
-    def _tell(self, text: str, seconds: float = MESSAGE_SECONDS, *, yours: bool = False) -> None:
+    def _tell(self, text: str, seconds: float = 0.0, *, yours: bool = False) -> None:
+        seconds = seconds or (MESSAGE_SECONDS if yours else max(MESSAGE_SECONDS, reading_seconds(text)))
         self.message, self.message_until, self.message_yours = text, time.monotonic() + seconds, yours
 
     def _answered(self) -> None:

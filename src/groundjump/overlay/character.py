@@ -38,15 +38,17 @@ class Speech:
 
 
 def words(
-    state: str, text: str, message: str, listening: str = "", name: str = "", keys: dict[str, str] | None = None
+    state: str, text: str, message: str, listening: str = "", name: str = "", keys: dict[str, str] | None = None, *, yours: bool = False
 ) -> tuple[str, str, str]:
-    """The mood, the title and the second line for what is going on now."""
+    """The mood, the title and the second line for what is going on now. `yours`: `message` is what the user said."""
     keys = keys or {}
     title, detail = STATES.get(state, STATES["idle"])[1], message or text
     if state == "confirm":
         spoken = f'"{name}, yes"' if listening == "open" else "yes"
         yes, no = keys.get("approve", ""), keys.get("deny", "")  # empty when another app has that key
         return state, text, f"Say {spoken}{f', or {yes}' if yes else ''}.{f'  No: {no}' if no else ''}"
+    if state == "asking" and not yours:
+        return state, title, text  # it waits for an answer, so an older message must not cover the question
     if state == "idle" and listening:
         on, key = listening == "open", keys.get("talk", "").upper()
         hints = [f'Say "{name}" and then your order'] if on else []
