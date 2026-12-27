@@ -53,7 +53,8 @@ def test_ordinary_buttons_do_not(name):
     ("treeitem", "Recycle Bin", ALLOW), ("treeitem", "Trash (3)", ALLOW), ("dataitem", "Drop It Like It's Hot", ALLOW),
     # unless its whole name is a command
     ("listitem", "Delete", CONFIRM), ("listitem", "Sign out", CONFIRM), ("treeitem", "Empty Recycle Bin", CONFIRM), ("listitem", "Send now", CONFIRM),
-    ("dataitem", "Delete conversation with Anna Smith from this phone", CONFIRM), ("listitem", "Trash", CONFIRM), ("listitem", "Reply", CONFIRM),
+    ("dataitem", "Delete conversation with Anna Smith from this phone", CONFIRM), ("listitem", "Trash", CONFIRM), ("listitem", "Reply", CONFIRM), ("listitem", "Payment", CONFIRM),
+    ("dataitem", "Reply to everyone in this long thread", CONFIRM), ("button", "Remove filter and all data", CONFIRM), ("button", "Trash", CONFIRM),
 ])  # fmt: skip
 def test_links_and_rows(role, name, level):
     assert press(name, role) == level

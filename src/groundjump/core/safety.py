@@ -431,7 +431,7 @@ def _command_in(text: str, name: str, role: str) -> str:
     if role == "link":
         short = len(text.split()) <= 6
         return text if begins or (short and not words.HEADLINE.match(text)) else ""
-    if not begins or text.startswith("payment") or words.FILE_NAME.fullmatch(name.strip()):
+    if not begins or text.startswith("payment ") or words.FILE_NAME.fullmatch(name.strip()):
         return ""
     return text if len(text.split()) <= 4 or words.STRONG.match(text) else ""
 

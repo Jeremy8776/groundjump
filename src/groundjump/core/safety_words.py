@@ -58,7 +58,7 @@ HARMLESS = _words(
     "reset zoom", "remove formatting", "drop cap", "drop shadow", "drop down", "dropdown", "comment out", "sort order",
     "empty state", "share view", "post code", "postcode", "sign in",
     "exit full screen", "exit fullscreen", "exit reading (?:mode|view)",
-    "merge (?:and )?cent(?:er|re)", "merge layers", "remove duplicates", "(?:remove|reset) filters?", "turn off (?:the )?(?:microphone|night light)",
+    "(?:merge (?:and )?cent(?:er|re)|merge layers|remove duplicates|(?:remove|reset) filters?|turn off (?:the )?(?:microphone|night light))(?! and )",
 )  # fmt: skip
 
 # Links and rows are mostly the names of what they open: an email, a file, a song, an article. See safety.risky.
@@ -76,7 +76,7 @@ FILE_NAME = re.compile(r"[^\\/:*?\"<>|]+\.[a-z]\w{1,4}", re.I)
 FILLER = frozenset({"yes", "please", "now", "and", "confirm", "continue", "proceed", "click", "tap", "here", "to", "i", "want"})  # before the command itself
 # A row that begins with one of these is a command, however long it is
 STRONG = _words(
-    "delete", "remove", "erase", "wipe", "trash", "empty", "reset", "clear all", "uninstall", "discard", "send", "publish", "share", "pay", "buy",
+    "delete", "remove", "erase", "wipe", "trash", "empty", "reset", "clear all", "uninstall", "discard", "send", "reply", "publish", "share", "pay", "buy",
     "purchase", "transfer", "accept", "allow", "install", "disable", "turn off", "restart", "shut down", "sign out", "log out", "close all",
 )  # fmt: skip
 
