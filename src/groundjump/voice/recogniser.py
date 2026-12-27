@@ -65,9 +65,11 @@ class Recogniser:
     def _transcribe(self, sound: np.ndarray, hints: list[str]) -> str:
         started = time.perf_counter()
         try:
-            return self.transcriber.transcribe(sound, hints)
+            text = self.transcriber.transcribe(sound, hints)
         finally:
             self.last_ms = (time.perf_counter() - started) * 1000
+        self._told = False  # it works, so the next failure is news again
+        return text
 
     def _surely(self, sound: np.ndarray, hints: list[str]) -> str:
         again, fell = False, False
@@ -82,7 +84,6 @@ class Recogniser:
                     fell = True
                 again = True
                 continue
-            self._told = False
             if fell:
                 self._on_trouble(f"Speech recognition failed, so I now use another model: {self.transcriber.name}.")
             return text

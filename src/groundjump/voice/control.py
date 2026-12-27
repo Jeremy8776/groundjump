@@ -52,7 +52,6 @@ class VoiceControl:
         self.ready = False
         self.on = False  # open mode: is it listening now?
         self._spoken = False  # did the running task come from speech?
-        self._wanted = False  # open mode: does the user want it to listen? It may have failed to open
         self._chosen = self.microphone  # the one to look for when the sound stops
         self._changing = asyncio.Lock()  # one change of the microphone at a time, in the order they were asked for
         self._pressed_at: float | None = None  # the talk key, once the microphone is open
@@ -119,13 +118,22 @@ class VoiceControl:
         elif not self.open_mic:
             if down:
                 self.engine.prewarm()
+            self.listener.wanted = down
             self._later(self._talk(down))
         elif down:
-            self._later(self._listen(not self.on))
+            self.switch(not self.on)
 
     def switch(self, on: bool) -> None:
         """Loop. Open mode: listen, or stop listening."""
-        self._later(self._listen(on))
+        self._want(on)
+        self._later(self._follow_wanted())
+
+    def _want(self, on: bool) -> None:
+        """Loop. At once, whatever another thread is doing with the microphone. What was said before a mute is dropped."""
+        self.listener.wanted = on
+        if not on:
+            self.on = False
+            self.listener.drop()
 
     def command(self, text: str) -> bool:
         """Loop. Handles a typed "mic", "mic 2", "mic default", "mic off" or "mic on"."""
@@ -142,11 +150,11 @@ class VoiceControl:
                     await self._listen(what.casefold() == "on")
                 return
             if what:
-                await self._use("" if what.casefold() == "default" else what, listen=self._wanted)
+                await self._use("" if what.casefold() == "default" else what)
                 self._chosen = self.microphone
                 await asyncio.to_thread(remember, self.microphone)
                 self.events.emit("say", text=f"Microphone: {self.microphone or 'the system default'}")
-                if self._wanted:  # it may not have been listening, because the one before did not open
+                if self.open_mic and self.listener.wanted:  # it may not have been listening, because the one before did not open
                     await self._listen(True)
                 return
             found = await asyncio.to_thread(microphones)
@@ -154,9 +162,8 @@ class VoiceControl:
         except VoiceError as exc:
             self.events.emit("say", text=f"Microphone problem: {exc}")
 
-    async def _use(self, wanted: str, *, listen: bool = False) -> None:
-        """Looks for new microphones too. If `wanted` is not there or does not open, the old one stays.
-        `listen`: open it, also when nothing was open."""
+    async def _use(self, wanted: str) -> None:
+        """Looks for new microphones too. If `wanted` is not there or does not open, the old one stays."""
         async with self._changing:
             before = name = self.microphone
             problem: VoiceError | None = None
@@ -174,15 +181,14 @@ class VoiceControl:
 
             def change() -> None:
                 nonlocal problem
-                was_open = listen or self.listener.is_open
                 try:
-                    self.listener.use(find, listen=was_open)
+                    self.listener.use(find)
                 except VoiceError as exc:
                     if name == before:
                         raise
                     problem = exc
                     with contextlib.suppress(VoiceError):
-                        self.listener.use(lambda: find(before), listen=was_open)
+                        self.listener.use(lambda: find(before))
 
             await asyncio.to_thread(change)
             self.microphone = name
@@ -199,20 +205,24 @@ class VoiceControl:
                 self._say(f"{exc}. Type mic to choose another microphone.")
                 return
             if down:
-                self._pressed_at = time.monotonic()
+                self._pressed_at = time.monotonic() if self.listener.is_open else None
             elif pressed_at and time.monotonic() - pressed_at > HELD_SECONDS and not self.listener.receiving:
                 self._say("No sound comes from this microphone. Type mic to choose another.")
 
     async def _listen(self, on: bool) -> None:
-        self._wanted = on
+        self._want(on)
+        await self._follow_wanted()
+
+    async def _follow_wanted(self) -> None:
+        """Open or close the microphone, as the user wants it by now."""
+        opened = False
         try:
-            await asyncio.to_thread(self.listener.listen, on)
+            opened = await asyncio.to_thread(self.listener.apply)
         except VoiceError as exc:
-            on = False
             self.events.emit("say", text=f"{exc}. Type mic to choose another microphone.")
-        self.on = on
+        self.on = opened and self.listener.wanted  # it may have been muted meanwhile
         self._show_listening()
-        if on:
+        if self.on:
             print(f'  listening on {self.microphone or "the default microphone"}. Say "{self.attention.name}" first')
             await asyncio.sleep(SILENT_SECONDS)
             if self.on and not self.listener.receiving:
@@ -227,9 +237,11 @@ class VoiceControl:
         told, me = False, asyncio.current_task()
         while self.on and self._watching is me:
             await asyncio.sleep(LOST_SECONDS / 2)
+            if not self.on:
+                return
             if not told and self.listener.is_open and not self.listener.receiving:
                 continue  # silent since it was opened, which `_listen` has said. Opening it again would not help
-            if not self.on or time.monotonic() - self.listener.heard_at < LOST_SECONDS:
+            if time.monotonic() - self.listener.heard_at < LOST_SECONDS:
                 if told:
                     self._say(f"I can hear you again, through {self.microphone or 'the default microphone'}.")
                     told = False
@@ -241,7 +253,7 @@ class VoiceControl:
             with contextlib.suppress(VoiceError):
                 await self._use(self._chosen)
             with contextlib.suppress(VoiceError):  # it may not have been open any more
-                await asyncio.to_thread(self.listener.listen, True)
+                await asyncio.to_thread(self.listener.apply)
             await asyncio.sleep(LOST_SECONDS)
 
     def _show_listening(self) -> None:
@@ -276,7 +288,7 @@ class VoiceControl:
             self.listener.drop()
 
     def _dropped(self) -> None:
-        if self._wanted or not self.open_mic:  # muting shows by itself
+        if self.listener.wanted or not self.open_mic:  # muting shows by itself
             self._say("OK, I will not do that.")
 
     def _starts_over(self, text: str) -> bool:

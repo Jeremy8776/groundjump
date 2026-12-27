@@ -57,7 +57,7 @@ class Hears(Transcriber):
 def wired(rig, monkeypatch, *, listen="", bubble=True) -> App:
     """An App whose parts are ready. The microphone only says that it would open."""
     monkeypatch.setattr("groundjump.voice.control.SILENT_SECONDS", 0)
-    monkeypatch.setattr("groundjump.voice.listener.Listener.listen", lambda self, on: None)
+    monkeypatch.setattr("groundjump.voice.listener.Listener.apply", lambda self: self.wanted)
     app = App(Config(), rig.platform)
     app.engine, app.events = rig.engine, rig.engine.events
     rig.engine.shown.visible, rig.engine.called = bubble, "Groundjump"

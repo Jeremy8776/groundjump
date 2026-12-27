@@ -4,7 +4,8 @@ import asyncio
 import threading
 import time
 
-from helpers import Rig
+import numpy as np
+from helpers import Rig, say
 from test_early import frames, until
 from test_endings import Hears, word
 from test_parts import quiet
@@ -13,6 +14,7 @@ from groundjump.config import Config
 from groundjump.voice import whisper
 from groundjump.voice.control import VoiceControl
 from groundjump.voice.listener import Listener
+from groundjump.voice.segmenter import Segmenter
 
 
 class Talk:
@@ -68,6 +70,110 @@ def test_words_that_are_being_recognised_are_dropped_and_so_is_the_sound_behind_
     assert talk.log == ["go back"]
 
 
+def spoken(talk, *sounds):
+    """And wait until the voice thread has dealt with it."""
+    talk.say(*sounds)
+    until(talk.it._sound.empty)
+    time.sleep(0.02)
+
+
+def test_the_rest_of_a_sentence_that_was_stopped_is_no_order():
+    talk = Talk(Hears("no don't", "scroll down", "go back"))
+    spoken(talk, word(1))
+    talk.it.drop()
+    spoken(talk, word(2), quiet(0.2), word(2), quiet(0.6))  # a gap between words is not a pause
+    assert talk.log == []
+    spoken(talk, word(3), quiet(0.6))  # after a real pause it is a new order
+    talk.it.close()
+    assert talk.log == ["go back"]
+
+
+def test_a_stop_in_the_gap_between_two_words_counts_as_in_the_middle():
+    talk = Talk(Hears("no don't", "scroll down", "go back"))
+    spoken(talk, word(1), quiet(0.2))
+    talk.it.drop()
+    spoken(talk, word(2), quiet(0.6))
+    talk.it.close()
+    assert talk.log == []
+
+
+def test_a_sentence_that_began_while_an_older_one_was_recognised_is_not_run_from_its_middle():
+    speech = Slow("press save", "no don't", "scroll down")
+    talk = Talk(speech)
+    talk.say(word(1), quiet(0.6))
+    assert speech.busy.wait(2)
+    talk.say(word(2))
+    talk.it.drop()
+    speech.go.set()
+    spoken(talk, word(3), quiet(0.6))
+    talk.it.close()
+    assert talk.log == []
+
+
+def test_a_long_talk_that_was_stopped_is_thrown_away_up_to_its_pause():
+    talk = Talk(Hears("a", "b"))
+    spoken(talk, word(1))
+    talk.it.drop()
+    spoken(talk, word(1, 25), quiet(0.6), word(2), quiet(0.6))  # longer than the longest piece
+    talk.it.close()
+    assert talk.log == ["b"]
+
+
+def test_a_second_stop_in_the_same_long_sentence_changes_nothing():
+    cutter = Segmenter(max_s=1)
+    cutter.feed(word(1))
+    cutter.forget()
+    while cutter._voiced:  # up to the longest piece, where it starts a new one in the middle of speech
+        assert cutter.feed(word(1, 0.03)) == []
+    cutter.forget()
+    assert cutter.feed(np.concatenate([word(1), quiet(0.6)])) == []
+    assert len(cutter.feed(np.concatenate([word(2), quiet(0.6)]))) == 1
+
+
+def test_releasing_the_key_or_muting_ends_what_is_thrown_away():
+    talk = Talk(Hears("no don't", "scroll down", "go back"))
+    spoken(talk, word(1))
+    talk.it.drop()
+    talk.say(word(2))
+    talk.it.cut_off()  # the release
+    talk.say(word(3), quiet(0.6))
+    until(lambda: talk.log)
+    assert talk.log == ["go back"]
+    spoken(talk, word(1))
+    talk.it.listen(False)
+    talk.say(word(3), quiet(0.6))  # it was opened again, a while later
+    talk.it.close()
+    assert talk.log == ["go back", "go back"]
+
+
+async def test_the_stop_key_in_the_middle_of_a_sentence_and_a_spoken_stop_with_an_order_behind_it():
+    for listen in ("open", "push"):
+        async with Rig([say({"do": "wait", "ms": 3000})] * 3) as rig:
+            config = Config()
+            config.voice.listen = listen
+            speech = Hears("no don't", "scroll down", "stop", "scroll up instead")
+            voice = VoiceControl(config, rig.engine, rig.engine.events, asyncio.get_running_loop().call_soon_threadsafe, speech)
+            voice.listener.start()
+
+            async def speak(*sounds, voice=voice):
+                for sound in sounds:
+                    for frame in frames(sound):
+                        voice.listener.feed(frame)
+                        await asyncio.sleep(0.001)
+
+            voice._heard("tidy up my letter to Bob", 1)
+            await rig.until(lambda rig=rig: rig.engine.busy)
+            await speak(word(1))
+            rig.engine.stop()  # the key
+            await speak(word(2), quiet(0.6))
+            await asyncio.sleep(0.05)
+            assert rig.done == [] and len(rig.of("heard")) == 1, listen
+            voice._heard("tidy up my letter to Ann", 1)
+            await speak(word(3), quiet(0.6), word(4), quiet(1.2))
+            await rig.until(lambda rig=rig: [e["text"] for e in rig.of("heard")][-2:] == ["stop", "scroll up instead"])
+            voice.close()
+
+
 def test_muting_drops_them_as_well():
     speech = Slow("press save")
     talk = Talk(speech)
@@ -92,7 +198,7 @@ def test_no_first_step_begins_after_a_drop():
 async def test_words_on_their_way_to_the_engine_are_dropped_and_a_spoken_stop_keeps_the_next_words():
     async with Rig() as rig:
         voice = VoiceControl(Config(), rig.engine, rig.engine.events, asyncio.get_running_loop().call_soon_threadsafe, Hears())
-        voice._wanted = True
+        voice.listener.wanted = True
         assert rig.engine.on_stop == voice.drop  # the engine calls it for every stop
         voice._heard("scroll down", 1, voice.listener.generation)
         await rig.engine.wait()
@@ -157,6 +263,23 @@ def test_a_failure_that_stays_is_said_once():
     until(lambda: speech.tries == 6)  # each sentence twice
     talk.it.close()
     assert len(talk.log) == 1 and "Type your order" in talk.log[0]
+
+
+def test_it_is_said_again_when_it_failed_worked_and_failed_again():
+    speech = Fails("scroll down", times=0)
+    log = []
+    listener = Listener(speech, lambda text, ms: log.append(text), lambda on: None, on_trouble=lambda text: log.append("!"))
+    listener.start()
+    for fails in (True, False, True):
+        speech.tries, speech.times = 0, 99 if fails else 0
+        before = len(log)
+        for frame in frames(np.concatenate([word(1), quiet(0.2)])):
+            listener.feed(frame)
+        until(lambda: listener._early is not None and listener._early.result.done())
+        listener.feed(quiet(0.6))
+        until(lambda before=before: len(log) > before)
+    listener.close()
+    assert log == ["!", "scroll down", "!"]
 
 
 def test_whisper_falls_back_down_the_same_list(monkeypatch):

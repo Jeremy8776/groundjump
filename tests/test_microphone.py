@@ -116,6 +116,109 @@ async def test_one_that_was_silent_at_first_is_watched_as_well(hardware):
         voice.close()
 
 
+# ---------------------------------------------------------- muted stays muted
+
+
+@pytest.fixture
+def slow_search(monkeypatch):
+    """Looking for microphones takes a while, as on a real computer."""
+    searching = []
+
+    def look(refresh=False):
+        searching.append(1)
+        time.sleep(0.1)
+        return MICS
+
+    monkeypatch.setattr(control_module, "microphones", look)
+    return searching
+
+
+async def muted(rig, voice, hardware):
+    """Mute with the key, wait until all has settled, and check what is open and what is shown."""
+    hardware.opened.clear()
+    voice.key(True)
+    await asyncio.sleep(0.5)
+    assert not voice.listener.is_open and not voice.on and rig.of("voice")[-1]["mode"] == "muted"
+
+
+async def test_muting_while_a_lost_microphone_is_looked_for(hardware, slow_search):
+    async with Rig() as rig:
+        voice = control(rig)
+        starting = asyncio.create_task(voice.start())
+        await rig.until(lambda: voice.on)
+        voice.listener.feed(quiet(0.1))
+        await starting
+        await rig.until(lambda: slow_search)
+        await muted(rig, voice, hardware)
+        assert hardware.opened == [] and "hear you again" not in " ".join(said(rig))
+        voice.close()
+
+
+async def test_muting_while_microphones_are_being_changed(hardware, slow_search):
+    async with Rig() as rig:
+        voice = control(rig)
+        await voice.start()
+        voice.command("mic 1")
+        voice.command("mic 2")
+        await rig.until(lambda: slow_search)
+        await muted(rig, voice, hardware)
+        assert hardware.opened == [] and voice.microphone == "Webcam"  # chosen, and not opened
+        voice.switch(True)
+        await rig.until(lambda: voice.on)
+        assert hardware.opened == [7]
+        await voice._listen(False)
+        voice.close()
+
+
+async def test_muting_while_the_microphone_is_opening(hardware):
+    async with Rig() as rig:
+        voice = control(rig)
+        await voice.start()
+        await voice._listen(False)
+        hardware.slow = 0.1
+        voice.switch(True)
+        await asyncio.sleep(0.03)
+        voice.switch(False)
+        await asyncio.sleep(0.4)
+        assert not voice.listener.is_open and not voice.on and rig.of("voice")[-1]["mode"] == "muted"
+        voice.close()
+
+
+async def test_unmuting_and_muting_at_once_never_opens_it(hardware, monkeypatch):
+    async def at_once(work, *args):  # the thread is as quick as it can be
+        return work(*args)
+
+    monkeypatch.setattr(control_module.asyncio, "to_thread", at_once)
+    async with Rig() as rig:
+        voice = control(rig)
+        await voice.start()
+        await voice._listen(False)
+        hardware.opened.clear()
+        voice.switch(True)
+        voice.switch(False)
+        await asyncio.sleep(0.1)
+        assert hardware.opened == [] and not voice.on
+        voice.close()
+
+
+async def test_nothing_opens_after_closing_or_when_the_key_is_up(hardware, slow_search):
+    for listen in ("open", "push"):
+        async with Rig() as rig:
+            voice = control(rig, listen=listen)
+            await voice.start()
+            if listen == "push":
+                voice.key(True)
+                await rig.until(lambda voice=voice: voice.listener.is_open)
+            slow_search.clear()
+            voice.command("mic 2")
+            await rig.until(lambda: slow_search)
+            hardware.opened.clear()
+            voice.key(False) if listen == "push" else await asyncio.to_thread(voice.close)
+            await asyncio.sleep(0.3)
+            assert hardware.opened == [] and not voice.listener.is_open, listen
+            voice.close()
+
+
 async def test_the_talk_key_never_holds_up_the_app_and_keeps_its_order(hardware):
     async with Rig() as rig:
         voice = control(rig, listen="push")

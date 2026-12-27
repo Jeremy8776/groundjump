@@ -26,10 +26,18 @@ hesitations, so this only widens a risk that was there before.
 Dropping
 --------
 `drop` forgets everything that was said up to that moment: sound that waits in the queue, words that are being
-recognised and a sentence that is held. Any thread may call it. It raises `generation` at once and puts that number
+recognised, a sentence that is held, and the rest of one that is still being said, up to a full pause or the release
+of the key. Any thread may call it. It raises `generation` at once and puts that number
 in the queue behind the old sound. Until the voice thread reaches it, whatever it has in hand is `_stale`, and
 nothing stale is handed on. `on_order` and `begins` run under the lock that `drop` takes, so `generation` still
 belongs to the words there. Whoever passes the words on to another thread compares it again on that side.
+Old sound still goes through the segmenter, which has to know whether the user was speaking at the moment of the drop.
+
+Muted
+-----
+`wanted` is the only answer to "may the microphone be open". Set it first, on any thread, and call `apply` or `talk` after
+that. Every way to open it asks `wanted` under the lock that opening and closing take. So a mute counts at once, also while
+another thread is looking for microphones, and a late open cannot undo it.
 """
 
 from __future__ import annotations
@@ -102,6 +110,7 @@ class Listener:
         self.generation = 0  # how often everything was dropped
         self._reached = 0  # the drop that the voice thread has come to
         self._handing = threading.RLock()  # held while words are handed on, and while they are dropped
+        self.wanted = False  # see "Muted"
         self._microphone = threading.RLock()  # opening and closing take a while, and come from several threads
         self._on_dropped = on_dropped
         self._segmenter = Segmenter(early_ms=150 if early else 0)
@@ -140,42 +149,48 @@ class Listener:
 
     def listen(self, on: bool) -> None:
         """Open mode: start listening, or mute."""
+        self.wanted = on
+        self.apply()
+
+    def apply(self) -> bool:
+        """Open or close the microphone, as `wanted` says by now. Returns whether it is open."""
         with self._microphone:
-            if on:
+            if self.wanted:
                 self._open()
             else:
                 self._shut()
                 self.drop()
+                self._sound.put(_FLUSH)  # whatever comes after opening it again is new
+            return self.is_open
 
     @property
     def is_open(self) -> bool:
         return self._stream is not None
 
-    def use(self, device: Callable[[], int | None], *, listen: bool = False) -> None:
-        """Change microphone. `device` runs while nothing is open, so it may look for new ones. It is opened when the
-        one before was open, or with `listen`."""
+    def use(self, device: Callable[[], int | None]) -> None:
+        """Change microphone. `device` runs while nothing is open, so it may look for new ones."""
         with self._microphone:
-            listen = listen or self.is_open
             self._shut()
             try:
                 self._device = device()
             finally:
-                if listen:
+                if self.wanted:
                     self._open()
 
     def talk(self, down: bool) -> None:
-        """The talk key went down or up. May take a while, and raises VoiceError when the microphone does not open."""
+        """The talk key went down or up, and `wanted` says how it is now. May take a while, and raises VoiceError when
+        the microphone does not open."""
         with self._microphone:
             try:
-                if down:
-                    self._open()
-                elif self._stream:
+                if not down:
                     self._shut()
                     self._sound.put(_FLUSH)
+                elif self.wanted:
+                    self._open()
             except VoiceError:
                 self._on_state(False)
                 raise
-            self._on_state(down)
+            self._on_state(self.is_open)
 
     def drop(self) -> None:
         """Forget all that was said so far, also what is being recognised now. Any thread, and quick."""
@@ -189,6 +204,7 @@ class Listener:
 
     def close(self) -> None:
         self._recogniser.closing()
+        self.wanted = False
         with self._microphone:
             self._shut()
         self._sound.put(None)
@@ -229,12 +245,15 @@ class Listener:
             if isinstance(item, int):
                 self._reached, item = item, _DROP
             elif self._stale:
+                self._segmenter.end() if isinstance(item, str) else self._segmenter.cut(item)
                 continue
-            if isinstance(item, str):
+            if isinstance(item, str) and item == _DROP:
+                self._segmenter.forget()
+                self._tries.now = None
+                pieces = []
+            elif isinstance(item, str):
                 tail = self._segmenter.end()
-                pieces = [] if tail is None or item == _DROP else [tail]
-                if item == _DROP:
-                    self._tries.now = None
+                pieces = [] if tail is None else [tail]
             else:
                 pieces = self._segmenter.cut(item)
             finals = []
