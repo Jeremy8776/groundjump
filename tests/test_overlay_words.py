@@ -5,8 +5,9 @@ import time
 
 import pytest
 
-from groundjump.overlay import __main__ as overlay_process
-from groundjump.overlay.__main__ import CommandBar, Overlay
+from groundjump.overlay import bar as bar_module
+from groundjump.overlay.__main__ import Overlay
+from groundjump.overlay.bar import CommandBar
 from groundjump.overlay.character import Speech, speech
 from groundjump.overlay.speech import Page
 
@@ -82,10 +83,10 @@ class _Entry:
 
 def test_the_command_box_keeps_a_half_typed_order_when_a_task_takes_the_front(overlay, monkeypatch):
     sent = []
-    monkeypatch.setattr(overlay_process, "send", sent.append)
     bar = CommandBar.__new__(CommandBar)
+    bar.send = sent.append
     bar.overlay, bar.entry, bar.shown = overlay, _Entry(), True
-    monkeypatch.setattr(overlay_process.native, "WINDOWS", False)
+    monkeypatch.setattr(bar_module.native, "WINDOWS", False)
     bar.window = type("Window", (), {"withdraw": lambda self: bar.lost()})()  # closing it takes the focus away as well
     overlay.keys = {"command_bar": "ctrl+alt+enter"}
     bar.entry.text = "no, the other"
@@ -107,12 +108,11 @@ def test_the_command_box_keeps_a_half_typed_order_when_a_task_takes_the_front(ov
 def box(overlay, monkeypatch):
     """A command box without its window. `box.log` has what happens, in order."""
     log = []
-    monkeypatch.setattr(overlay_process, "send", log.append)
-    monkeypatch.setattr(overlay_process.native, "WINDOWS", True)
-    monkeypatch.setattr(overlay_process.native, "front", lambda: "Mail", raising=False)
-    monkeypatch.setattr(overlay_process.native, "give_back", lambda before: log.append(f"focus to {before}"), raising=False)
+    monkeypatch.setattr(bar_module.native, "WINDOWS", True)
+    monkeypatch.setattr(bar_module.native, "front", lambda: "Mail", raising=False)
+    monkeypatch.setattr(bar_module.native, "give_back", lambda before: log.append(f"focus to {before}"), raising=False)
     bar = CommandBar.__new__(CommandBar)
-    bar.overlay, bar.entry, bar.shown, bar.log = overlay, _Entry(), False, log
+    bar.overlay, bar.entry, bar.shown, bar.log, bar.send = overlay, _Entry(), False, log, log.append
     bar.entry.changed = bar.changed
     overlay.scale, overlay.bubble = 1.0, None
     overlay.root = type("Root", (), {"winfo_screenwidth": lambda self: 1920, "winfo_screenheight": lambda self: 1080})()
@@ -141,7 +141,7 @@ def test_the_keyboard_is_back_in_the_app_before_the_command_box_is_closed(box, l
 
 def test_the_engine_hears_that_the_text_changes_but_not_the_text(box, monkeypatch):
     now = [100.0]
-    monkeypatch.setattr(overlay_process.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(bar_module.time, "monotonic", lambda: now[0])
     box.changed()
     assert box.log == []  # it is not open
     box.toggle()

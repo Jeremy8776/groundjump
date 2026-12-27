@@ -24,6 +24,7 @@ from ..config import HOME
 from ..core.latency import whereabouts
 from ..core.shown import reading_seconds
 from . import native, problems
+from .bar import INK, PILL, CommandBar
 from .bubble import Bubble
 from .card import Card
 from .character import STATES, speech, words
@@ -32,12 +33,11 @@ from .pointer import Pointer
 from .sheet import Sheet
 
 KEY = "#010203"  # this exact colour is transparent
-PILL, INK, DIM = "#16181d", "#f2f3f5", "#9aa0aa"
+DIM = "#9aa0aa"
 NOTE, NOTE_INK = "#facc15", "#1a1a1a"
 HIGHLIGHT_SECONDS, HINT_SECONDS = 0.9, 9.0
 MESSAGE_SECONDS = 6.0  # at least. A longer one stays until it can have been read
 RESTING = {"idle", "stopped", "error"}
-CHANGED_SECONDS = 1.0  # how often the engine hears that the text in the command box changes
 DESKTOP_SECONDS = 1.0  # how often it looks whether the screens have changed
 LEFT_OUT_SECONDS = 2.0  # at most, in case the engine never says that its picture is taken
 _sending = threading.Lock()
@@ -79,7 +79,7 @@ class Overlay:
         self.canvas = tk.Canvas(self.window, bg=KEY, highlightthickness=0, bd=0)
         self.canvas.pack(fill="both", expand=True)
         self._make_click_through()
-        self.bar = CommandBar(self)
+        self.bar = CommandBar(self, send)
         self.bubble = Bubble(self.root, self.scale) if companion else None
         self.card: Bubble | Card = self.bubble or Card(self.root, self.scale)
         self.pointer = Pointer(self.root, self.scale, self.bubble.middle) if self.bubble else None
@@ -367,95 +367,6 @@ def rounded(canvas: tk.Canvas, x: float, y: float, w: float, h: float, r: float,
     shape = [x + r, y, x + w - r, y, x + w, y, x + w, y + r, x + w, y + h - r, x + w, y + h, x + w - r, y + h,
              x + r, y + h, x, y + h, x, y + h - r, x, y + r, x, y]  # fmt: skip
     return canvas.create_polygon(shape, smooth=True, **look)
-
-
-class CommandBar:
-    """A one-line box for typing an order without a terminal.
-
-    A running task can bring its window to the front at any moment, which closes the box. So what was typed is kept for
-    the next opening. Only Enter and Esc empty it.
-
-    The engine takes no new step while the box is open. So it hears of every opening and closing, and that the text
-    changes, but never the text itself. When it hears "closed", the keyboard is back in the app and the order was sent."""
-
-    before: Any = None  # the window that was in front
-    told = 0.0  # when the engine heard last that the box is in use
-
-    def __init__(self, overlay: Overlay) -> None:
-        self.overlay = overlay
-        s = overlay.scale
-        self.window = tk.Toplevel(overlay.root, bg=PILL, padx=int(14 * s), pady=int(12 * s))
-        self.window.overrideredirect(True)
-        self.window.attributes("-topmost", True)
-        self.window.title("Groundjump command")
-        self.text = tk.StringVar(overlay.root)
-        self.text.trace_add("write", lambda *_: self.changed())
-        self.entry = tk.Entry(
-            self.window, font=("Segoe UI", 14), bg=PILL, fg=INK, insertbackground=INK, relief="flat", width=48, textvariable=self.text
-        )
-        self.entry.pack()
-        self.entry.bind("<Return>", self._submit)
-        self.entry.bind("<Escape>", lambda _: self.hide(empty=True))
-        self.window.bind("<FocusOut>", lambda _: self.lost())
-        self.window.withdraw()
-        self.shown = False
-
-    def toggle(self) -> None:
-        self.hide() if self.shown else self.show()
-
-    def show(self) -> None:
-        root, s = self.overlay.root, self.overlay.scale
-        if native.WINDOWS:
-            self.before = native.front()
-        self.window.update_idletasks()
-        wide, high = self.window.winfo_reqwidth(), self.window.winfo_reqheight()
-        x, y = (root.winfo_screenwidth() - wide) / 2, root.winfo_screenheight() - 200 * s
-        if self.overlay.bubble:
-            x, y = self.overlay.bubble.beside((wide, high))
-        self.window.geometry(f"+{round(x)}+{round(y)}")
-        self.window.deiconify()
-        self.window.lift()
-        self.window.focus_force()
-        self.entry.focus_set()
-        self.entry.icursor("end")  # go on where it was left
-        self.shown = True
-        self._in_use()
-
-    def _in_use(self) -> None:
-        self.told = time.monotonic()
-        send({"type": "bar", "open": True})
-
-    def changed(self) -> None:
-        if self.shown and time.monotonic() >= self.told + CHANGED_SECONDS:
-            self._in_use()
-
-    def hide(self, *, empty: bool = False) -> None:
-        self._withdraw(empty)
-        send({"type": "bar", "open": False})
-
-    def _withdraw(self, empty: bool) -> None:
-        self.shown = False  # first, see lost() and changed()
-        if empty:
-            self.entry.delete(0, "end")
-        if native.WINDOWS:  # while it is still ours to give. Nothing happens when another window is in front already
-            native.give_back(self.before)
-        self.window.withdraw()
-
-    def lost(self) -> None:
-        """Another window came to the front."""
-        if not self.shown:
-            return  # it was closed on purpose, which takes the focus away too
-        self.hide()
-        if self.entry.get().strip():
-            key = self.overlay.keys.get("command_bar", "")
-            self.overlay.tell(f"I kept what you typed.{f' Press {key} to go on.' if key else ''}")
-
-    def _submit(self, _: object) -> None:
-        text = self.entry.get().strip()
-        self._withdraw(empty=True)
-        if text:
-            send({"type": "text", "text": text})
-        send({"type": "bar", "open": False})  # last, so that no step goes on without the order
 
 
 _problems: set[str] = set()
