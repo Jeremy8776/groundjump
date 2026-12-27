@@ -38,7 +38,7 @@ SPECS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
     "open": (("app",), ()),
     "browse": (("url",), ()),
     "look": ((), ("x", "y", "to_x", "to_y")),  # with all four: that part of the picture, enlarged
-    "click_at": (("x", "y"), ("label", "how")),  # without a label: see executor._look_up
+    "click_at": (("x", "y"), ("label", "how")),  # without a label: see targets._look_up
     "drag": (("x", "y", "to_x", "to_y", "label"), ()),
     "label": (("text",), ("id", "x", "y")),
     "mark": ((), ("shape", "id", "x", "y", "to_x", "to_y")),
