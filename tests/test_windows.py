@@ -202,6 +202,22 @@ def test_moving_the_window(platform, demo):
 
 
 @pytest.mark.desktop
+def test_a_minimised_window_and_one_with_a_dialog_come_to_the_front(platform):
+    """Brings the test window to the front for about a second."""
+    window = platform.snapshot().window
+    platform.arrange_window(window, "minimise")
+    platform.focus_window(window)
+    assert win32.root(win32.foreground()) == window.id
+    platform.click(named(platform, "Show dialog"), "left", GO)
+    time.sleep(0.3)
+    platform.focus_window(window)  # Windows takes no input there while the dialog is open
+    assert platform.snapshot().window.title == "Test dialog"
+    platform.press("escape", 1, GO)
+    time.sleep(0.2)
+    assert platform.snapshot().window.id == window.id
+
+
+@pytest.mark.desktop
 def test_the_window_goes_to_every_screen_by_number_and_back(platform, demo):
     screens, before = platform.screens(), win32.frame_of(demo.hwnd)
     if len(screens) < 2:

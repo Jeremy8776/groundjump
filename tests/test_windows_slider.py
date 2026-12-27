@@ -50,7 +50,7 @@ class HiddenSlider:
             return user32.DefWindowProcW(hwnd, message, wparam, lparam)
 
         self._app = PROC(app)
-        top = user32.CreateWindowExW(0, "Static", "hidden", 0, 0, 0, 300, 100, None, None, None, None)
+        top = self.top = user32.CreateWindowExW(0, "Static", "hidden", 0, 0, 0, 300, 100, None, None, None, None)
         user32.SetWindowLongPtrW(top, -4, self._app)
         self.hwnd = user32.CreateWindowExW(0, "msctls_trackbar32", "Volume", WS_CHILD | style, 0, 0, 200, 40, top, None, None, None)
         for message, value in ((TBM_SETRANGEMIN, -10), (TBM_SETRANGEMAX, 50), (TBM_SETPOS, 5)):
@@ -141,3 +141,9 @@ def test_one_that_only_listens_to_the_keyboard_gets_it(uia, monkeypatch):
     with pytest.raises(PlatformError, match="stayed at 40.*arrow keys"):
         uia.slide(Element(1, "slider", "Warmth", handle=raw), "80")
     assert focused
+
+
+def test_a_part_without_a_window_of_its_own_is_known_by_the_window_around_it(uia, bar):
+    parts = uia.children(bar.hwnd)
+    assert parts and not any(part.CachedNativeWindowHandle for part in parts)
+    assert {uia.window_of(raw) for raw in (*parts, read(uia, bar).handle)} == {bar.top}
