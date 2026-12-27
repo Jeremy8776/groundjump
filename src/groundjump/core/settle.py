@@ -82,7 +82,7 @@ class Settler:
             seen = trace.now_ms() if hint else None
             snap, took = await self._snapshot()
             while snap.signature() == old:
-                if task.inbox or trace.now_ms() - started >= self.change_ms:
+                if task.steered or trace.now_ms() - started >= self.change_ms:
                     return Look(snap)  # no visible effect, or one too slow to wait for
                 await asyncio.sleep(self.step_s)  # it said so, but the elements do not show it yet
                 snap, took = await self._snapshot()
@@ -132,7 +132,7 @@ class Settler:
         return future
 
     async def _changed(self, task: Task, seconds: float) -> bool | None:
-        if task.inbox:
+        if task.steered:
             return False
         try:
             return await self.worker.run(self.platform.changed, seconds, task.action_token)

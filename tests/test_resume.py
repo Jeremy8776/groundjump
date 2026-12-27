@@ -166,3 +166,14 @@ async def test_clicks_through_accessibility_do_not_wait_and_endless_typing_is_re
         rig.platform.last_input = lambda: time.monotonic() + 1
         await rig.order("bold, then hello")
         assert rig.done == ["click Bold"] and "using the keyboard" in rig.model.requests[-1].user
+
+
+async def test_try_again_is_about_the_last_order_and_not_an_older_one_that_failed():
+    async with Rig([WORK, say(DONE)]) as rig:
+        await stopped(rig)
+        await rig.order("press bold")
+        for number in (2, 3):
+            await rig.order("try again")
+            assert rig.done.count("click Bold") == number and len(rig.model.requests) == 1
+        await rig.order("continue")
+        assert "The user said: write to Andrew" in rig.model.requests[-1].user
