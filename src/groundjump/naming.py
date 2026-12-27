@@ -25,7 +25,7 @@ _ASKS = re.compile(r"^(?:whats|what is|tell me) your name$|^what (?:are you call
 _TAIL = re.compile(r" (?:from now on|from here on|instead|now|then|ok|okay|please)$")
 _NOT_A_NAME = set(
     "back later tomorrow tonight again you me it that this him her them us something anything else what who sir "
-    "a an the and or not bigger smaller hide".split()
+    "a an the and or not bigger smaller hide quit exit help mic microphone".split()
 )
 
 
