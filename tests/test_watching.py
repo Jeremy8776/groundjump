@@ -234,7 +234,154 @@ async def test_a_window_without_text_is_told_and_not_watched(clock):
         assert clock.pauses == 0 and "cannot be watched" in rig.model.requests[1].user
 
 
+def bold(platform):
+    platform.window = Window(9, "Letter", "word")
+    platform.elements = []
+    platform.add(button("Bold"))
+
+
+async def test_it_waits_again_in_the_same_window_after_an_order_in_another(clock):
+    platform = Browser()
+
+    def order():
+        platform.leave()
+        bold(platform)
+        rig.engine.submit("press bold")
+
+    clock.at(60, order)
+    clock.at(600, lambda: platform.behind.update({1: Snapshot(platform.kept, [text("Download complete")])}))
+    async with Rig([UNTIL, UNTIL, DONE], platform=platform) as rig:
+        await rig.order(ORDER)
+        first, second = (rig.model.requests[n].user for n in (1, 2))
+        assert 'in the window "Downloads"' in first and "interrupted by the user" in first
+        assert 'in the window "Downloads": it shows' in second and rig.done == ["click Bold"] and clock.s < 1610
+
+
+async def test_after_half_an_hour_it_waits_on_in_the_same_window(clock):
+    platform = Browser()
+    clock.at(60, platform.leave)
+    clock.at(2400, lambda: platform.behind.update({1: Snapshot(platform.kept, [text("Download complete")])}))
+
+    def half_way(request):
+        platform.behind[1] = Snapshot(platform.kept, [text("Downloading"), text("half")])
+        return UNTIL
+
+    async with Rig([UNTIL, half_way, DONE], platform=platform) as rig:
+        await rig.order(ORDER)
+        assert 'in the window "Downloads": it shows' in rig.model.requests[-1].user
+        assert 3400 <= clock.s < 3410
+
+
+async def test_a_window_that_was_closed_is_not_waited_for_again(clock):
+    platform = Browser()
+
+    def order():
+        platform.leave()
+        bold(platform)
+        platform.behind[1] = Snapshot(None, [])
+        rig.engine.submit("press bold")
+
+    clock.at(60, order)
+    async with Rig([UNTIL, UNTIL, DONE], platform=platform) as rig:
+        await rig.order(ORDER)
+        assert 'in the window "Letter"' in rig.model.requests[-1].user
+
+
+TAB = Window(1, "film.zip - Google Chrome", "chrome")
+
+
+async def test_another_tab_does_not_end_a_wait_for_words_to_go(clock):
+    platform = Browser()
+    platform.window = TAB
+
+    def show(title, words):
+        platform.window = Window(1, title, "chrome")
+        platform.elements = []
+        platform.add(text(words))
+        platform.news = True
+
+    clock.at(60, lambda: show("BBC News - Google Chrome", "Headlines"))
+    clock.at(600, lambda: show(TAB.title, "Downloading"))
+    clock.at(900, lambda: show(TAB.title, "All done"))
+    async with Rig([GONE, DONE], platform=platform) as rig:
+        await rig.order(ORDER)
+        assert "after 15 min" in rig.model.requests[1].user and '"Downloading" has gone' in rig.model.requests[1].user
+        (said,) = rig.of("say")
+        assert "another page is open there" in said["text"]
+
+
+async def test_a_page_that_changes_its_own_title_is_still_the_same_page(clock):
+    platform = Browser(field("Address and search bar", value="files.example/get"), text("Downloading"))
+    platform.window = Window(1, "45% done - Google Chrome", "chrome")
+
+    def finish(title):
+        platform.window = Window(1, title, "chrome")
+        platform.elements = platform.elements[:1]
+        platform.add(text("All done"))
+        platform.news = True
+
+    clock.at(60, lambda: setattr(platform, "window", Window(1, "80% done - Google Chrome", "chrome")))
+    clock.at(120, lambda: finish("Ready - Google Chrome"))
+    async with Rig([GONE, DONE], platform=platform) as rig:
+        await rig.order(ORDER)
+        assert "after 121 s" in rig.model.requests[1].user or "after 2 min" in rig.model.requests[1].user
+        assert not rig.of("say")
+
+
+async def test_after_the_wait_the_desktop_is_still_the_users_until_it_is_touched(clock):
+    platform = Browser()
+    clock.at(60, platform.finish)
+    seen = []
+
+    def reply(then):
+        def answer(request):
+            seen.append((rig.engine.watching, rig.engine.working))
+            return then
+
+        return answer
+
+    async with Rig([UNTIL, reply(say({"do": "click", "id": 1})), reply(DONE)], platform=platform) as rig:
+        await rig.order(ORDER)
+        assert seen == [(True, False), (False, True)] and rig.done == ["click Cancel"]
+
+
 # ---------------------------------------------------------------- it can end
+
+
+async def test_two_hours_of_waiting_in_one_task_is_the_end(clock):
+    platform = Browser()
+
+    def further(request):
+        platform.add(text(f"part {len(platform.elements)}"))
+        return UNTIL
+
+    async with Rig([further] * 40, platform=platform) as rig:
+        end = await rig.order(ORDER)
+        assert not end["ok"] and "2 hours" in end["text"] and "Download complete" in end["text"]
+        assert len(rig.model.requests) <= 5 and 8200 <= clock.s < 8240
+
+
+async def test_one_slow_look_does_not_mean_a_long_rest(clock):
+    platform = Browser(tells=None)
+    whole = platform.snapshot
+
+    def hang():
+        clock.s += 20
+        platform.snapshot = whole
+        platform.finish()
+        raise PlatformError("the app on screen is not responding")
+
+    clock.at(60, lambda: setattr(platform, "snapshot", hang))
+    async with Rig([UNTIL, DONE], platform=platform) as rig:
+        await rig.order(ORDER)
+        assert clock.s < 1000 + 80 + 35
+
+
+async def test_what_is_in_a_secret_field_does_not_reach_the_model(clock):
+    platform = Browser(field("Recovery phrase", value="apple pear done lemon"), text("Working"))
+    async with Rig([say({"do": "wait", "until": "done"}), DONE], platform=platform) as rig:
+        await rig.order(ORDER)
+        assert "lemon" not in rig.model.requests[1].user and "after 30 min" in rig.model.requests[1].user
 
 
 async def waits(rig):
