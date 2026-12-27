@@ -87,7 +87,7 @@ class Talking:
 
     def knows(self, text: str) -> bool:
         """Whether this is a simple order that can be carried out as it is. Any thread may ask."""
-        if self._unfinished and not self.busy and fastpath.is_resume(text):
+        if not self.busy and self._takes_up(text):
             return True
         snap = self._seen() or Snapshot(None)
         return fastpath.plan(text, snap, self.platform.shortcuts, self.platform.has_app) is not None

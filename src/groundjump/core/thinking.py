@@ -87,8 +87,8 @@ class Thinking:
     def _others(self, task: Task) -> list[str]:
         """Older orders, which the model must not do again. Without those given again now in the same words: to be told
         both "do this" and "never do this again" makes a model go in circles."""
-        again = tuple(f"{as_listed(goal)} (" for goal in task.goals)
-        return [line for line in self._earlier if not line.startswith(again)]
+        again = [as_listed(goal) for goal in task.goals]
+        return [line for line in self._earlier if not any(goal in line for goal in again)]
 
     async def _turn(self, task: Task, look: Look, guarded: bool) -> Outcome:
         """One model reply. Its actions run while the rest of the reply is still being written. `guarded`: until the first

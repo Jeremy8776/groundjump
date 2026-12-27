@@ -226,6 +226,26 @@ def test_a_window_name_must_be_clear():
     assert find_window("the word window", windows).id == 1 and find_window("my", windows) is None
 
 
+def test_another_window_than_the_one_in_front_is_wanted():
+    front, other = Window(1, "Inbox - Google Chrome", "chrome"), Window(2, "News - Google Chrome", "chrome")
+    windows = [front, Window(3, "Mail", "mail"), other]
+    assert find_window("Google Chrome", windows, front) is other and find_window("Google Chrome", windows) is front
+    assert find_window("Inbox - Google Chrome", windows, front) is front
+    third = Window(4, "Old news - Google Chrome", "chrome")
+    assert find_window("news", [*windows, third], front) is None  # two are as good
+
+
+def test_a_loose_name_finds_no_window():
+    windows = [Window(1, "Mail", "mail"), Window(2, "Passwords - Vault", "vaultkeeper"), Window(3, "Sheet", "excel")]
+    for name in ("word", "eep", "Mail (screen 2) extra", "(screen 2)", "", "the", "keep"):
+        assert find_window(name, windows) is None, name
+
+
+def test_a_title_that_was_cut_short_still_counts():
+    windows = [Window(1, "Minutes of the meeting about the new office - Word", "word")]
+    assert find_window("Minutes of the meeting abo...", windows).id == 1
+
+
 def test_place_names_from_a_model():
     assert parse_action({"do": "window", "to": "Top-Left"}).to == "top_left"
     assert parse_action({"do": "window", "to": "maximize"}).to == "maximise"

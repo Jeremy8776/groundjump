@@ -9,6 +9,7 @@ from __future__ import annotations
 import re
 from collections.abc import Sequence
 
+from .appnames import MAKER
 from .elements import Rect, Window
 from .matching import normalise
 from .screens import NAME
@@ -29,6 +30,8 @@ _PUT = re.compile(rf"^(?:put|move|snap|make|dock|bring|place)\s+(?P<what>.+?)\s+
 _ON_SCREEN = re.compile(rf"^(?P<rest>.+?) (?:(?:over |across )?(?:on|to|onto|in|into|of) )(?:the |my )?(?P<screen>{NAME})$")
 _CARRY = re.compile(r"^(?:put|move|send|bring|throw|drag|place|shift|show) (?P<what>.+)$")
 _OTHER = re.compile(r"(?:other|next) (?:screen|display|monitor)")
+_ON = re.compile(r"\s*\((?:on )?screen \d+\)\s*$", re.I)  # how a Snapshot shows a model where a window is
+_LONG = 15
 _VERBS = {"minimi": "minimise", "hide": "minimise", "maximi": "maximise", "restor": "restore", "unmini": "restore"}
 
 
@@ -64,17 +67,55 @@ def _place(words: str) -> tuple[str, str] | None:
     return place, "" if what in _THIS else what
 
 
-def find_window(spoken: str, windows: Sequence[Window]) -> Window | None:
-    """The window meant by a name such as "chrome" or "my notes". None unless it is clear."""
-    wanted = re.sub(r"^(?:the|my)\s+|\s+window$", "", normalise(spoken))
-    if not wanted:
-        return None
-    exact = [w for w in windows if wanted in {normalise(w.app), normalise(w.title)}]
-    if exact:
-        return exact[0]  # windows are listed front to back
-    asked = set(wanted.split())
-    close = [w for w in windows if asked <= {*normalise(w.title).split(), *normalise(w.app).split()}]
-    return close[0] if close and len({w.app for w in close}) == 1 else None
+def find_window(spoken: str, windows: Sequence[Window], front: Window | None = None) -> Window | None:
+    """The window meant by a name such as "chrome" or "my notes", from the user or from a model. None unless it is clear.
+    `front`: the window in front, when another one is wanted if there is a choice, as in "switch to Chrome"."""
+    for name in _names(spoken):
+        for fits in _WAYS:
+            found = [w for w in windows if fits(name, w)]
+            if not found:
+                continue
+            if fits is not _titled and len({w.app for w in found}) > 1:
+                return None
+            others = [w for w in found if front is None or w.id != front.id]
+            if front and len(others) > 1 and fits not in (_titled, _is_app):
+                return None
+            return (others or found)[0]  # they are listed front to back
+    return None
+
+
+def _names(spoken: str) -> list[str]:
+    """The name as it is, and without what is only said or shown around it: "the Discord window", "Discord (screen 2)"."""
+    plain = normalise(_ON.sub("", spoken))
+    bare = re.sub(r"^(?:the|my)\s+|\s+(?:window|app)$", "", plain)
+    return [name for name in dict.fromkeys((normalise(spoken), plain, bare, MAKER.sub("", bare))) if name]
+
+
+def _titled(name: str, window: Window) -> bool:
+    return name == normalise(window.title)
+
+
+def _is_app(name: str, window: Window) -> bool:
+    """ "windows terminal" is windowsterminal."""
+    return name.replace(" ", "") == normalise(window.app).replace(" ", "")
+
+
+def _cut_short(name: str, window: Window) -> bool:
+    """A long title is shown to a model without its end."""
+    return len(name) >= _LONG and normalise(window.title).startswith(name)
+
+
+def _in_words(name: str, window: Window) -> bool:
+    return set(name.split()) <= {*normalise(window.title).split(), *normalise(window.app).split()}
+
+
+def _part_of_app(name: str, window: Window) -> bool:
+    """ "terminal" is a part of windowsterminal. Not shorter ones: "word" is inside many names."""
+    app = normalise(window.app).replace(" ", "")
+    return len(name) >= 5 and (app.startswith(name) or app.endswith(name))
+
+
+_WAYS = (_titled, _is_app, _cut_short, _in_words, _part_of_app)  # the surest first
 
 
 def placed(screen: Rect, place: str) -> Rect:

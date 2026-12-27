@@ -121,10 +121,13 @@ def user_prompt(
 ) -> str:
     lines: list[str] = []
     if earlier:
-        lines.append("Older orders, all finished. Do not do any part of them again: " + "; ".join(earlier))
+        lines.append("Older orders, and how each one ended. Never do any part of a done one again. Go on with another one only if the user asks for that now: " + "; ".join(earlier))
     lines.append("The user said: " + goals[0])
     lines += ["History of this task:", *(history or ["(nothing done yet)"])]
     lines += [f"SCREEN {marker}", screen, f"END {marker}"]
+    if len(goals) > 2:
+        lines.append("After that the user also said this, oldest first. It still counts, unless a newer message changes it:")
+        lines += ["- " + goal for goal in goals[1:-1]]
     if len(goals) > 1:
         lines.append("The user's newest message, which overrides the rest: " + goals[-1])
     lines += notes

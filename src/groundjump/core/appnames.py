@@ -12,7 +12,7 @@ from collections.abc import Callable, Collection
 
 from .matching import ACCEPT, normalise, score
 
-_MAKER = re.compile(r"^(?:google|microsoft|mozilla|adobe|apple)\s+")
+MAKER = re.compile(r"^(?:google|microsoft|mozilla|adobe|apple)\s+")
 _EDITION = re.compile(r"\s+(?:beta|preview|20\d\d)$")
 _ARTICLE, _KIND = re.compile(r"^(?:the|my)\s+", re.I), re.compile(r"\s+(?:app|application|program|browser)$", re.I)
 _UNFINISHED = re.compile(r"\s(?:beta|preview)$")
@@ -48,4 +48,4 @@ def closest(wanted: str, installed: Collection[str]) -> str:
 def _short(name: str) -> set[str]:
     """ "adobe photoshop 2027" -> "photoshop 2027", "adobe photoshop" and "photoshop"."""
     plain = _EDITION.sub("", name)
-    return {_MAKER.sub("", name), plain, _MAKER.sub("", plain)}
+    return {MAKER.sub("", name), plain, MAKER.sub("", plain)}
