@@ -21,7 +21,7 @@ from ..platform.base import Platform, PlatformError
 from . import fastpath, making, modes
 from .actions import PASSIVE, Action
 from .ahead import rest_of
-from .answers import ALWAYS, reply
+from .answers import ALWAYS, answer
 from .elements import Snapshot, clip
 from .events import Events
 from .executor import Executor
@@ -61,6 +61,7 @@ class EngineConfig:
 class _Waiting:
     kind: str  # "confirm" or "question"
     future: asyncio.Future[str | bool | None]
+    about: str = ""  # the category of what needs a yes, see answers.answer
 
 
 class Engine(Talking, Thinking):
@@ -177,7 +178,7 @@ class Engine(Talking, Thinking):
             return  # "bigger", "hide that": a running task goes on, and a pending yes or no stays open
         if self._waiting and self._answer(text):
             return
-        if self.task and not self._waiting and reply(text, self.called) == ALWAYS and self.executor.no_more(self.task):
+        if self.task and not self._waiting and answer(text, self.called, "") == ALWAYS and self.executor.no_more(self.task):
             return  # said a moment after the yes: about that one, and no reason to interrupt
         if self.task:
             self.events.emit("steer", text=text)
@@ -221,7 +222,7 @@ class Engine(Talking, Thinking):
         if self._waiting.kind == "question":
             self._release(text)
             return True
-        if (said := reply(text, self.called)) is None:
+        if (said := answer(text, self.called, self._waiting.about)) is None:
             return False  # anything else is a new instruction, so the pending action is dropped
         self._release(said)
         return True
@@ -230,11 +231,11 @@ class Engine(Talking, Thinking):
         if self._waiting and not self._waiting.future.done():
             self._waiting.future.set_result(value)
 
-    async def _ask_user(self, kind: str, text: str, full: str = "") -> str | bool | None:
+    async def _ask_user(self, kind: str, text: str, full: str = "", about: str = "") -> str | bool | None:
         """`full`: what `text` had to shorten, for the terminal."""
         if self.task and (self.task.inbox or self.task.ahead):
             return None
-        self._waiting = _Waiting(kind, asyncio.get_running_loop().create_future())
+        self._waiting = _Waiting(kind, asyncio.get_running_loop().create_future(), about)
         self.events.status("confirm" if kind == "confirm" else "asking", text)
         self.events.emit(kind, text=text, **({"full": full} if full else {}))
         try:

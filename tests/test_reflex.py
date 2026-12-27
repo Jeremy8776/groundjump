@@ -45,7 +45,7 @@ async def run(platform: MockPlatform, action: Action, answers=None, task=None):
         executor = rig.engine.executor
         asked: list[str] = []
 
-        async def ask(kind: str, text: str):
+        async def ask(kind: str, text: str, **more: str):
             asked.append(text)
             return answers.pop(0) if answers else True
 

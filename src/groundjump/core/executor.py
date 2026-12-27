@@ -416,7 +416,7 @@ class Executor(OnScreen, Switching):
         # A model that lost its place may ask to send twice. Say so, so the user can tell.
         again = "You already said yes to this once. Do it again: " if verdict.reason in task.approved else "OK to "
         full = (f"{first}{again}{verdict.detail}{where}?",) if verdict.detail else ()
-        answer = await self.ask("confirm", f"{first}{again}{verdict.reason}{where}?", *full)
+        answer = await self.ask("confirm", f"{first}{again}{verdict.reason}{where}?", *full, about=verdict.category)
         if answer is True or answer == ALWAYS:
             task.approved.add(verdict.reason)
             self._agreed = task, verdict
