@@ -49,7 +49,7 @@ def test_ordinary_buttons_do_not(name):
     ("link", "Release notes", ALLOW), ("link", "Trash", ALLOW), ("link", "Blog post", ALLOW), ("link", "Payment methods", ALLOW), ("link", "How to sell a car", ALLOW),
     # nor is a row, which opens an email, a file or a song
     ("listitem", "Amazon, Your payment was received, 10:42", ALLOW), ("dataitem", "Bob, Release notes 2.1, 09:12", ALLOW),
-    ("listitem", "Anna, Re: invite list for Friday, can you look?", ALLOW), ("listitem", "payment 2026.pdf", ALLOW), ("listitem", "delete_me.txt", ALLOW),
+    ("listitem", "Anna, Re: invite list for Friday, can you look?", ALLOW), ("listitem", "payment 2026.pdf", ALLOW), ("listitem", "payment.js", CONFIRM), ("link", "install.py", CONFIRM), ("listitem", "delete_me.txt", ALLOW),
     ("treeitem", "Recycle Bin", ALLOW), ("treeitem", "Trash (3)", ALLOW), ("treeitem", "#release", ALLOW), ("treeitem", "release-notes", ALLOW),
     ("listitem", "Re: Delete my account", ALLOW), ("listitem", "Unread Amazon Your payment was received Thu 10:42 Hello", ALLOW), ("dataitem", "Bob, Can you sign this?, Yesterday", ALLOW),
     # with any doubt it asks: this may be a song or a file, or something to do
@@ -325,3 +325,23 @@ def test_a_text_without_words_says_nothing_about_what_is_there():
 def test_turn_off_camera_does_not_say_whose():
     """In a call it is your own. In an app for the cameras at home it is one of those."""
     assert press("Turn off camera") == CONFIRM
+
+
+def test_no_file_that_can_run_passes_as_a_plain_file_name():
+    from groundjump.core.safety_words import FILE_NAME, PROGRAM_ENDINGS
+
+    assert not [ending for ending in PROGRAM_ENDINGS if FILE_NAME.fullmatch(f"payment.{ending}")]
+
+
+@pytest.mark.parametrize(("before", "after", "same"), [
+    ("Your PC will restart in 25 seconds", "Your PC will restart in 9 seconds", True),
+    ("Restart? 2 seconds left", "Restart? 1 second left", True),
+    ("Delete 1 draft?", "Delete 4,212 drafts?", False),
+    ("Delete the last 5 minutes?", "Delete the last 60 minutes?", False),
+    ("Pay with a 10% tip?", "Pay with a 20% tip?", False),
+])  # fmt: skip
+def test_a_countdown_does_not_take_a_yes_back_but_another_number_does(before, after, same):
+    button = Element(1, "button", "Restart now", actions=B)
+    asked, again = (check(CLICK, ctx(target=button, screen=[button, Element(2, "text", text)])) for text in (before, after))
+    assert asked.level == again.level == CONFIRM and asked.about
+    assert asked.same_question(again) is same

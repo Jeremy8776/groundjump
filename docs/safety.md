@@ -15,6 +15,7 @@ and drawing with the mouse in an app that is not known as a drawing app.
 It goes by the name of a button. "Confirm order", "Add extension" and "Enable content" ask, and so do "Leave" and "No" in a window that says that
 something is not saved. A link asks when it begins like a command, however long it is. A row in a list asks like a button, unless its name is clearly that of a thing: an email
 with its sender and time, a file name such as "payment 2026.pdf", a channel, or "Release notes". With any doubt it asks, so a song called "Drop it" gets a question.
+A few buttons only sound risky and do not ask: "Merge & Center", "Merge layers", "Reset filters", "Turn off microphone", "Turn off Night light" and leaving full screen or reading mode.
 
 **It always refuses** to read or fill password fields, answer Windows security prompts, or type commands that
 would wipe a disk.
@@ -115,6 +116,7 @@ Also:
   `clear the drawing` before you click on something that is covered.
 - With the open microphone, anyone near it can give orders by saying the name, and a "yes" from somebody else in the 10 seconds
   after a question counts as yours. Use push to talk when that matters.
+- A password that an app or page shows as ordinary text, outside a field, reaches the model like any other text.
 - There is no second model that reviews what the first one does.
 - It cannot work in apps that run as administrator, unless you also start Groundjump as administrator. That is not
   recommended.

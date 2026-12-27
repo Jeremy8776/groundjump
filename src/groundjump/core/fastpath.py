@@ -104,7 +104,7 @@ _RESUME = re.compile(
 _RETRY = re.compile(r"(?:try (?:(?:that|it|this) )?(?:again|once more)|retry|(?:have|give it) another (?:go|try|shot)|another (?:go|try))")
 _THAT = r"(?:that|it|this|the same(?: thing)?)"
 _AGAIN = re.compile(rf"(?:again|once more|one more time|same again|repeat(?: {_THAT})?|(?:do|repeat) {_THAT} (?:again|once more|one more time)|do the same(?: thing)?)")
-_AGAIN_TOO = re.compile(r"\s+(?:again|once more|one more time)$")  # "scroll down again"
+_AGAIN_TOO = re.compile(r"\s+(?:again|once more|one more time)$", re.I)  # "scroll down again"
 
 
 def clean(text: str) -> str:
@@ -188,11 +188,11 @@ def plan(
 
 def _repeated(text: str, snapshot: Snapshot, shortcuts: dict[str, str], has_app: Callable[[str], bool]) -> list[Action] | None:
     """ "scroll down twice", "press enter three times": an order for one key or for scrolling, with a count behind it."""
-    said = normalise_words(clean(text))
-    if (once := _AGAIN_TOO.sub("", said)) != said:
+    plain = clean(text)
+    if (once := _AGAIN_TOO.sub("", plain)) != plain:  # with its symbols: "notepad++ again" is not Notepad
         actions = _once(once, snapshot, shortcuts, has_app)
         return actions if actions and actions[0].do not in {"type", "set"} else None  # there it may be text
-    match = _TIMES.match(said)
+    match = _TIMES.match(normalise_words(plain))
     times = 2 if match and match["w"] else _count(match["n"]) if match else 0
     actions = _once(match["what"], snapshot, shortcuts, has_app) if match and times else None
     if not actions or len(actions) != 1:

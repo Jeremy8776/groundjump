@@ -87,14 +87,14 @@ class VoiceControl:
     async def start(self) -> None:
         """Raises VoiceError when there is no speech model."""
         await asyncio.to_thread(self.listener.start)
-        self.ready = True
+        self.ready, self.listener.wanted = True, self.open_mic  # from here on the user can mute, also during the search
         if self.microphone:
             try:
                 await self._use(self.microphone)
             except VoiceError as exc:
                 print(f"  note: {exc}. Using the system default. Type mic to choose another")
         if self.open_mic:
-            await self._listen(True)
+            await self._follow_wanted()
         else:
             print(f"  voice is ready: hold {self.talk_key} to talk")
             self._show_listening()

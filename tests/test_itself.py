@@ -23,7 +23,7 @@ from groundjump.voice.control import VoiceControl
     ("microphone on", "mic on"), ("start listening again", "mic on"),
     ("quit", "quit"), ("Exit.", "quit"), ("close Groundjump", "quit"), ("quit ground jump please", "quit"),
     ("help", "help"), ("can you help me?", "help"), ("What can I say?", "help"), ("what can you do", "help"),
-    ("show that again", "again"), ("say that again please", "again"), ("what did you say?", "again"),
+    ("show that again", "again"), ("say that again please", "again"), ("what did you say?", "again"), ("show me the last answer", "again"), ("show your last message", "again"),
     ("what did you do?", "did"), ("What have you done so far?", "did"),
 ])  # fmt: skip
 def test_the_whole_order_is_about_groundjump(text, what):
@@ -34,7 +34,7 @@ def test_the_whole_order_is_about_groundjump(text, what):
     "help Andrew with the form", "help me write a mail", "press help", "quit Spotify", "close the window", "exit full screen", "close",
     "close the microphone settings", "turn off my microphone", "mute the microphone", "mute", "stop listening to this song",
     "microphone", "mic 2", "what did you do with my file", "what can I say to him", "repeat that", "do that again",
-    "show that again in Chrome", "stop", "microphone off and then quit",
+    "show me the last message", "show the last message", "show that again in Chrome", "stop", "microphone off and then quit",
 ])  # fmt: skip
 def test_the_rest_is_for_the_app_in_front(text):
     assert asked(text, "Groundjump") == ""

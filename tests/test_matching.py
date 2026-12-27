@@ -3,7 +3,7 @@
 import pytest
 
 from groundjump.core.elements import Element
-from groundjump.core.matching import find
+from groundjump.core.matching import find, normalise, score
 
 CELLS = [
     Element(n, "button", name, actions=frozenset({"click"})) for n, name in enumerate(["Top left", "Centre", "Bottom centre"], 1)
@@ -62,3 +62,8 @@ def test_british_and_american_spellings_are_one_name(said, there):
 
 def test_the_spelling_on_screen_wins_when_both_are_there():
     assert found("press", [button("Great"), button("Grey")]) is None and found("gray", [button("Great"), button("Grey")]) == "Grey"
+
+
+def test_a_curly_apostrophe_is_read_as_a_straight_one():
+    assert normalise("Don\u2019t save changes") == normalise("Don't save changes")
+    assert score(normalise("save changes"), normalise("Don\u2019t save changes")) == 0

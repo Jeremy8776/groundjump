@@ -219,3 +219,33 @@ async def test_a_finished_step_is_not_repeated_after_an_earlier_trouble():
         await rig.finish()
         await rig.order("continue")
         assert rig.done.count("click Plus") == 1 and "click 1" in rig.done
+
+
+async def test_an_order_that_fails_without_a_model_does_not_take_the_next_one_with_it():
+    async with rig_for(False) as rig:
+
+        def fails():
+            raise PlatformError("the button did not react")
+
+        rig.platform.on_click["1"] = fails
+        rig.engine.submit("press 1")
+        rig.engine.submit("press 2")
+        await rig.finish()
+        assert rig.done[-1] == "click 2" and any("did not react" in e["text"] for e in rig.of("say"))
+
+
+async def test_each_of_three_quick_orders_waits_for_the_screen():
+    async with Rig(platform=calculator(), settle_change_ms=200, settle_limit_ms=1500, settle_step_ms=60) as rig:
+        rig.engine.model = None
+        loop = asyncio.get_running_loop()
+
+        def builds_up():
+            for n in range(1, 9):
+                part = button("Finish" if n == 8 else f"part {n}")
+                loop.call_soon_threadsafe(loop.call_later, 0.02 * n, rig.platform.add, part)
+
+        rig.platform.on_click["1"] = builds_up
+        for order in ("press 1", "press finish", "press 2"):
+            rig.engine.submit(order)
+        await rig.finish()
+        assert rig.done == ["click 1", "click Finish", "click 2"]

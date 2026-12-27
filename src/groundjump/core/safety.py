@@ -7,6 +7,7 @@ verdict stricter. `block` cannot be overridden. `confirm` needs a yes from the u
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, replace
 
 from . import chats, dialog, editing, keynames, modes, own, running, web
@@ -33,6 +34,7 @@ _UNSURE = "a part of this editor that I cannot read, which may be its terminal"
 SOUND = frozenset({"volumeup", "volumedown", "volumemute", "playpause", "nexttrack", "previoustrack"})
 _MOVING = frozenset({"up", "down", "left", "right", "home", "end", "pageup", "pagedown"})  # these move a slider too
 _NAVIGATION = _MOVING | {"tab", "esc"}
+_COUNTDOWN = re.compile(r"\bin \d{1,3} ?(?:s|secs?|seconds?)\b|\b\d{1,3} ?(?:s|secs?|seconds?) (?:left|remaining)\b", re.I)
 
 
 @dataclass(frozen=True)
@@ -49,8 +51,8 @@ class Verdict:
     about: str = ""  # what a small window says that the question is about, all of it. Never shown
 
     def same_question(self, other: Verdict) -> bool:
-        """Whether a yes to this one is a yes to the other. A clock may go on."""
-        mine, others = ((v.level, v.category, v.grant, timeless(v.reason), timeless(v.about)) for v in (self, other))
+        """Whether a yes to this one is a yes to the other. A clock may go on, and so may "in 25 seconds"."""
+        mine, others = ((v.level, v.category, v.grant, timeless(v.reason), _COUNTDOWN.sub("#", timeless(v.about))) for v in (self, other))
         return mine == others
 
 

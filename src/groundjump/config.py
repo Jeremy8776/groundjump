@@ -137,7 +137,8 @@ def _fill(kind: type, raw: dict[str, Any], section: str) -> Any:
 def _check(value: Any, wanted: type | None, where: str) -> None:
     """"false" in quotes is not false. Taken as it is, it would even count as on."""
     if wanted and not isinstance(value, wanted):
-        raise ConfigError(f"{where} must be {_WANTED[wanted]}, and it is {value!r}")
+        shown = "" if "mcp." in where else f", and it is {value!r}"  # what is there for a tool may be a secret
+        raise ConfigError(f"{where} must be {_WANTED[wanted]}{shown}")
 
 
 def _section(raw: dict[str, Any], name: str, above: str = "") -> dict[str, Any]:

@@ -34,6 +34,17 @@ Still open:
 - [ ] Linux: text with both a Tab and an accent can pause for up to 2 s.
 - [ ] `core/engine.py` is at 499 lines: split it before the next change.
 
+Found by the review before the merge of pull request 10, and left for later. None skips a question that it asked before:
+
+- [ ] "Continue" repeats a step that was still running when the stop came: "open Notepad, then press Bold" can open Notepad twice. A step that
+      sends asks again. And an order that was waiting runs before the rest of the one that was stopped.
+- [ ] Windows: typing is only stopped when another program comes to the front. All Store apps share one, so text for Settings can go on in Calculator.
+- [ ] macOS: a key or mouse button stays down when the app in front changes between "down" and "up".
+- [ ] A model can write the name of Groundjump's own settings file in two pieces in a "Save as" window, and then Save does not ask.
+- [ ] A spoken "okay" does not answer a yes or no question, although the guide says so.
+- [ ] After a spoken order about Groundjump itself, talk in the room can steer an order that was typed.
+- [ ] An API key is not hidden in an error that a server sends with status 200.
+
 ## Tests on the real desktop
 
 These can move the mouse, so ask Jeremy before each run.

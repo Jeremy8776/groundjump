@@ -133,9 +133,10 @@ class LinuxPlatform(Platform):
         window = self._describe(wid)
         return window, self._frame(window)
 
-    def _frame(self, window: Window) -> Ref | None:
-        """The AT-SPI frame of an X window: same process, same title. None for apps without accessibility."""
-        known = self._frames.get(window.id)
+    def _frame(self, window: Window, *, behind: bool = False) -> Ref | None:
+        """The AT-SPI frame of an X window: same process, same title. None for apps without accessibility. `behind`: it is not
+        in front, so nothing but its title tells it from the others of its app, and that has to be clear."""
+        known = None if behind else self._frames.get(window.id)
         if known and self._frame_matches(known, window.title):
             return known
         apps = self.bus.apps()
@@ -145,6 +146,8 @@ class LinuxPlatform(Platform):
         read = self._names_and_states(frames)
         showing = [(ref, name, states) for ref, (name, states) in zip(frames, read, strict=True) if states and has(states, SHOWING)]
         titled = [ref for ref, name, _ in showing if name == window.title]
+        if behind:
+            return titled[0] if len(titled) == 1 else None
         best = titled[0] if titled and (mine or len(titled) == 1) else None  # by title alone only when that is clear
         if best is None and len(mine) == 1:
             best = next((ref for ref, _, states in showing if has(states, ACTIVE)), None)
@@ -261,7 +264,7 @@ class LinuxPlatform(Platform):
         if not self.x.is_app_window(window.id):  # minimised
             return None
         now = self._describe(window.id)
-        frame = self._frame(now)
+        frame = self._frame(now, behind=window.id != self._target_id())
         if frame is None:
             return None
         elements, cut = self.tree.elements(frame, now.rect)

@@ -425,7 +425,7 @@ class Engine(Talking, Thinking, Resuming):
                     return outcome, snap
                 if task.troubles > before:  # it looked simple but did not work, so let the model look
                     if self.model is None:
-                        raise PlatformError(failure(todo[0], line, task.why))
+                        return self._failed(task, failure(todo[0], line, task.why)), snap
                     self._for_the_model(task, text, snap)
                     return Outcome.NEXT, await self.settler.settle(task, snap)
         task.left = []

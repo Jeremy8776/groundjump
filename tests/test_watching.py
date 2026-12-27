@@ -525,14 +525,45 @@ def test_macos_reads_a_window_behind_and_changes_nothing():
     assert platform.snapshot_of(Window(99, "Closed", "mail", OTHER, Rect(1, 2, 3, 4))).window is None
 
 
+def test_macos_a_busy_app_is_not_a_closed_window():
+    from test_macos import rig
+
+    d, platform, _ = rig()
+    window = next(w for w in platform.snapshot().windows if w.id == 50)
+    assert platform.snapshot_of(window).window
+    d.windows = [e for e in d.windows if e["kCGWindowNumber"] != 50]  # on another Space, so it is not listed
+    platform.reader.many = lambda ref, names: None
+    assert platform.snapshot_of(window) is None
+    platform.fw.ax.AXUIElementCopyAttributeValue = lambda ref, name, out: (-25202, None)
+    assert platform.snapshot_of(window).window is None
+
+
+def test_linux_never_takes_the_front_window_of_an_app_for_the_one_behind():
+    from groundjump.platform.linux import LinuxPlatform
+    from groundjump.platform.linux_bus import ACTIVE, SHOWING
+
+    names = ["Chat", "Downloads"]
+    platform, app = LinuxPlatform(), SimpleNamespace(bus="b")
+    platform.bus = SimpleNamespace(apps=lambda: [app], pids=lambda apps: {"b": 50}, children=lambda ref: ["front", "behind"])
+    states = [(1 << SHOWING | 1 << ACTIVE, 0), (1 << SHOWING, 0)]
+    platform._names_and_states = lambda frames: list(zip(names, states, strict=True))
+    behind = Window(5, "Downloads", "browser", 50)
+    assert platform._frame(behind, behind=True) == "behind"
+    names[1] = "Another title"
+    assert platform._frame(behind, behind=True) is None
+    names[:] = ["Downloads", "Downloads"]
+    assert platform._frame(behind, behind=True) is None
+
+
 def test_linux_reads_a_window_behind_where_it_can():
     from groundjump.platform.linux import LinuxPlatform
 
     platform, window = LinuxPlatform(), Window(5, "Downloads", "browser")
     assert platform.x is None and platform.snapshot_of(window) is None  # Wayland
     shown = [5]
+    platform._target_id = lambda: 7
     platform.x = SimpleNamespace(stacking=lambda: [7, 5], is_app_window=lambda wid: wid in shown)
-    platform._describe, platform._frame = lambda wid: window, lambda window: "frame"
+    platform._describe, platform._frame = lambda wid: window, lambda window, behind: "frame"
     platform.tree = SimpleNamespace(elements=lambda frame, rect: ([text("Download complete")], False))
     assert platform.snapshot_of(window).elements[0].name == "Download complete"
     shown.clear()

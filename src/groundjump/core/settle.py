@@ -114,7 +114,7 @@ class Settler:
                     look = self._again(task, look, stale)
 
     def _again(self, task: Task, look: Look, stale: Stale) -> Look:
-        if task.inbox or task.trace.now_ms() - look.started >= self.limit_ms:
+        if task.steered or task.trace.now_ms() - look.started >= self.limit_ms:
             return Look(stale.newer)  # a screen that never holds still is used as it is at the limit
         return Look(stale.newer, self._confirm(task, stale.took), look.started, look.restarts + 1)
 

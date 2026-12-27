@@ -13,9 +13,11 @@ from __future__ import annotations
 
 from collections import deque
 
+from ..platform.base import PlatformError
 from . import fastpath, making
 from .elements import clip
-from .task import Task
+from .events import Events
+from .task import Outcome, Task
 from .thinking import as_listed
 
 
@@ -23,6 +25,7 @@ class Resuming:
     _earlier: deque[str]  # the last orders that the model worked on, and how each ended
     _unfinished: tuple[Task, str] | None  # the last order that did not get done, and its line in `_earlier`
     _last: Task | None
+    events: Events
 
     def _remember(self, task: Task, state: str, text: str) -> None:
         """This task has ended."""
@@ -35,6 +38,15 @@ class Resuming:
             self._unfinished = (task, self._earlier[-1]) if state != "done" else None
         elif state != "done" and (task.left or task.inbox or task.due):
             self._unfinished = task, ""
+
+    def _failed(self, task: Task, words: str) -> Outcome:
+        """A simple order did not work, and there is no model to look at it. That ends the task, unless the user has given
+        other orders as well: those are not to blame."""
+        if not (task.inbox or task.due):
+            raise PlatformError(words)
+        self.events.emit("say", text=words)
+        task.left = []
+        return Outcome.NEXT
 
     def _takes_up(self, text: str) -> bool:
         """Whether `text` asks for an older order, and there is one. Any thread may ask."""

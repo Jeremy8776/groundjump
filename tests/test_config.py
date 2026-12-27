@@ -65,3 +65,13 @@ def test_the_settings_in_the_guide_are_real_ones():
     guide = (Path(__file__).parent.parent / "docs" / "guide.md").read_text(encoding="utf-8")
     blocks = [parse(tomllib.loads(block)) for block in re.findall(r"```toml\n(.*?)```", guide, re.S)]
     assert len(blocks) == 2 and blocks[1].mcp
+
+
+@pytest.mark.parametrize("entry", [
+    {"command": "n", "args": "--token abc123"}, {"command": "n", "env": "TOKEN=abc123"}, {"command": ["abc123"]}, {"url": ["https://x/abc123"]},
+    {"command": "n", "trusted": "abc123"}, {"command": "n", "args": [{"token": "abc123"}]},
+])  # fmt: skip
+def test_a_mistake_in_the_settings_of_a_tool_never_shows_what_is_there(entry):
+    with pytest.raises(ConfigError, match="mcp.n") as caught:
+        parse({"mcp": {"n": entry}})
+    assert "abc123" not in str(caught.value)

@@ -27,7 +27,16 @@ from ..core.matching import normalise
 from ..core.screens import Screen
 from . import macos_windows as wins
 from .base import Hotkeys, Platform, PlatformCaps, PlatformError, Shot
-from .macos_ax import CANNOT_COMPLETE, SUCCESS, WINDOW_ATTRIBUTES, Frameworks, Handle, Reader, load
+from .macos_ax import (
+    CANNOT_COMPLETE,
+    INVALID_ELEMENT,
+    SUCCESS,
+    WINDOW_ATTRIBUTES,
+    Frameworks,
+    Handle,
+    Reader,
+    load,
+)
 from .macos_input import KEYCODES, Input
 from .macos_watch import Watcher
 from .pynput_hotkeys import OwnKeys, PynputHotkeys
@@ -167,6 +176,7 @@ class MacPlatform(Platform):
         for ref in self.reader.get(root, "AXWindows") or []:
             got = self.reader.many(ref, WINDOW_ATTRIBUTES) or {}
             if self.reader.rect(got.get("AXPosition"), got.get("AXSize")) == rect:
+                self._windows[window.id] = ref  # so that it is known again when it is busy, or not listed any more
                 return ref
         raise PlatformError("that window has gone")
 
@@ -221,12 +231,19 @@ class MacPlatform(Platform):
             return Snapshot(None, [])
         got = self.reader.many(ref, WINDOW_ATTRIBUTES)
         if got is None:  # it does not answer now, or it was kept from before and has closed since
-            return None if any(e.id == window.id for e in self._entries()) else Snapshot(None, [])
+            return Snapshot(None, []) if self._has_gone(ref, window) else None
         if self.reader.get(ref, "AXMinimized"):
             return None
         rect = self.reader.rect(got.get("AXPosition"), got.get("AXSize"))
         elements, truncated = self._elements(ref, rect)
         return Snapshot(replace(window, title=str(got.get("AXTitle") or window.title), rect=rect), elements, truncated=truncated)
+
+    def _has_gone(self, ref: Any, window: Window) -> bool:
+        """Not only that it is not listed: a minimised window and one on another Space are not either."""
+        if any(e.id == window.id for e in self._entries()):
+            return False
+        error, _ = self.fw.ax.AXUIElementCopyAttributeValue(ref, "AXRole", None)
+        return error == INVALID_ELEMENT or self.fw.appkit.NSRunningApplication.runningApplicationWithProcessIdentifier_(window.pid) is None
 
     def _ask_for_elements(self, pid: int) -> bool:
         """Apps made with Electron, such as VS Code and Slack, only tell what is in their window once somebody sets this

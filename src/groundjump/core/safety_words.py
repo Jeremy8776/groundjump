@@ -77,10 +77,11 @@ THING = re.compile(rf"(?:(?:my|your|the|our|all|view|see|about) )*{THINGS.patter
 TRASH_FOLDER = re.compile(r"trash(?: \d+)?")  # as a link or in a tree it opens the folder. Elsewhere it moves something there
 # Against the name as it is written: one question about how something is done, with nothing after it. "Why wait? Subscribe" is an advert
 HOW_TO = re.compile(r"\s*how (?:to|do i|do you|does|can i) [\w '\u2019-]+\??\s*", re.I)
-# Against the name as it is written. A name with a space in it can be "Delete Report.docx", so only "payment" may stand before one
+# Against the name as it is written. A name with a space in it can be "Delete Report.docx", so only "payment" may stand before one.
+# None that can run when it is opened, such as .js and .py: those are in PROGRAM_ENDINGS
 FILE_NAME = re.compile(
     r"(?:payments? [\w ()&+-]*|[\w()&+][\w.()&+-]*)\.(?:pdf|docx?|xlsx?|pptx?|od[tsp]|rtf|txt|md|csv|log|jpe?g|png|gif|webp|svg|heic|psd|mp3|m4a|wav|flac|mp4|mov|"
-    r"mkv|avi|zip|7z|rar|json|xml|ya?ml|toml|ini|py|js|tsx?|jsx|css|sql|ipynb)", re.I,
+    r"mkv|avi|zip|7z|rar|json|xml|ya?ml|toml|ini|tsx?|jsx|css|sql|ipynb)", re.I,
 )
 CHANNEL = re.compile(r"#\s?[\w-]+")
 # Of an email or a chat in a list: when it came, as a part of its own, and what an unread one or an answer begins with

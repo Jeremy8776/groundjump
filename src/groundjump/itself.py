@@ -32,7 +32,7 @@ _TABLE = {
     "quit": r"quit|exit|(?:quit|exit|close) yourself",
     "help": r"help(?: me)?|i need help|what (?:else )?can i (?:say|ask you)(?: to you)?|what (?:else )?can you do(?: for me)?|"
             r"what are your (?:orders|commands)",
-    "again": r"(?:show|say) (?:me )?(?:that|it) again|show (?:me )?(?:the|your) last (?:answer|message)(?: again)?|what did you (?:just )?say",
+    "again": r"(?:show|say) (?:me )?(?:that|it) again|show (?:me )?(?:(?:the|your) last answer|your last message)(?: again)?|what did you (?:just )?say",
     "did": r"what (?:did you (?:just )?do|have you (?:just )?done(?: so far)?|have you been doing)|(?:show|tell) me what you (?:did|have done)",
 }  # fmt: skip
 _ORDERS = {what: re.compile(words) for what, words in _TABLE.items()}

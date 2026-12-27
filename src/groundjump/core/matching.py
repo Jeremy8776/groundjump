@@ -58,7 +58,7 @@ _AMERICAN = {
 
 
 def normalise(text: str) -> str:
-    text = unicodedata.normalize("NFKC", text).casefold().replace("…", "").replace("'", "")
+    text = unicodedata.normalize("NFKC", text).casefold().replace("…", "").replace("'", "").replace("’", "")
     stripped = text.strip()
     if stripped in _SYMBOLS:
         return _NUMBERS.get(_SYMBOLS[stripped].strip(), stripped)

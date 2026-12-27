@@ -257,3 +257,15 @@ async def test_the_talk_key_says_when_the_microphone_does_not_open_or_stays_sile
             await asyncio.sleep(0.02)
         assert len(said(rig)) == 2 and "No sound comes" in said(rig)[1]
         voice.close()
+
+
+async def test_muting_while_the_chosen_microphone_is_looked_for_at_the_start(hardware, slow_search):
+    async with Rig() as rig:
+        voice = control(rig, microphone=MICS[0].name)
+        starting = asyncio.create_task(voice.start())
+        await rig.until(lambda: slow_search)
+        voice.switch(False)
+        await starting
+        await asyncio.sleep(0.1)
+        assert not voice.listener.is_open and not voice.on and rig.of("voice")[-1]["mode"] == "muted"
+        voice.close()

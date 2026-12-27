@@ -354,3 +354,14 @@ def test_several_presses(text, expected):
 ])  # fmt: skip
 def test_several_presses_only_when_clear(text):
     assert plan(text, ROWS, {}) is None
+
+
+def test_again_keeps_the_symbols_of_a_name():
+    from groundjump.core import fastpath
+    from groundjump.core.elements import Snapshot, Window
+
+    snap = Snapshot(Window(1, "Tags", "tags"), els("C", "C++"))
+    (action,) = fastpath.plan("press C++ again", snap, {}, lambda name: False)
+    assert snap.by_id(action.id).name == "C++"
+    (action,) = fastpath.plan("Open notepad++ Again.", snap, {}, lambda name: name.casefold() in {"notepad", "notepad++"})
+    assert action.do == "open" and action.app.casefold() == "notepad++"
