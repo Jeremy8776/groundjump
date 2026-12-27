@@ -26,6 +26,7 @@ from .linux_bus import ACCESSIBLE, ACTIVE, DEFUNCT, SHOWING, Bus, Ref, has
 from .linux_events import Watcher
 from .linux_tree import Tree
 from .linux_x11 import X11
+from .pynput_hotkeys import OwnKeys, PynputHotkeys
 
 SHORTCUTS = {
     "undo": "ctrl+z", "redo": "ctrl+shift+z", "copy": "ctrl+c", "paste": "ctrl+v", "select_all": "ctrl+a",
@@ -59,7 +60,7 @@ class LinuxPlatform(Platform):
         self.x: X11 | None = None
         self._frames: dict[int, Ref] = {}  # X window -> its AT-SPI frame, checked before each use
         self._app = ""  # bus name of the target window's app, for `watch`
-        self._esc_until = 0.0
+        self._own = OwnKeys()
 
     def start(self) -> None:
         self.bus = Bus()
@@ -91,9 +92,7 @@ class LinuxPlatform(Platform):
     def hotkeys(self) -> Hotkeys:
         if self.wayland:
             return _NoKeysOnWayland()
-        from .pynput_hotkeys import PynputHotkeys
-
-        return PynputHotkeys(lambda: time.monotonic() < self._esc_until)
+        return PynputHotkeys(self._own)
 
     def pointer(self) -> tuple[int, int, int] | None:
         return self.x.pointer() if self.x else None
@@ -360,10 +359,7 @@ class LinuxPlatform(Platform):
 
     def press(self, keys: str, times: int, cancel: CancelToken) -> None:
         x = self._need_x("press keys")
-        guard = self._guard(self._bring_to_front()[0])
-        if keys.casefold().replace(" ", "") in {"esc", "escape"}:
-            self._esc_until = time.monotonic() + 0.3
-        x.chord(keys, times, cancel, guard)
+        x.chord(keys, times, cancel, self._own.marking(keys, self._guard(self._bring_to_front()[0])))
         cancel.sleep(0.03)  # let the app take the key before anything else happens
 
     def scroll(self, direction: str, amount: int, element: Element | None, cancel: CancelToken) -> None:

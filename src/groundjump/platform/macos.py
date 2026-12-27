@@ -29,6 +29,7 @@ from .base import Hotkeys, Platform, PlatformCaps, PlatformError, Shot
 from .macos_ax import CANNOT_COMPLETE, SUCCESS, WINDOW_ATTRIBUTES, Frameworks, Handle, Reader, load
 from .macos_input import KEYCODES, Input
 from .macos_watch import Watcher
+from .pynput_hotkeys import OwnKeys, PynputHotkeys
 
 __all__ = ["KEYCODES", "MacPlatform"]
 SHORTCUTS = {
@@ -47,7 +48,7 @@ class MacPlatform(Platform):
         super().__init__(PlatformCaps("macOS", tested=False), SHORTCUTS)
         self.own_pids = {os.getpid()}
         self.host_pid = 0
-        self._esc_until = 0.0
+        self._own = OwnKeys()
         self._given = frameworks
         self._input: Input | None = None
         self._windows: dict[int, Any] = {}  # window id -> AX window, from the last look
@@ -77,9 +78,7 @@ class MacPlatform(Platform):
         self.host_pid = front[0].pid if front else 0
 
     def hotkeys(self) -> Hotkeys:
-        from .pynput_hotkeys import PynputHotkeys
-
-        return PynputHotkeys(lambda: time.monotonic() < self._esc_until)
+        return PynputHotkeys(self._own)
 
     def pointer(self) -> tuple[int, int, int] | None:
         return self._input.pointer() if self._input else None
@@ -302,9 +301,7 @@ class MacPlatform(Platform):
 
     def press(self, keys: str, times: int, cancel: CancelToken) -> None:
         pid = self._bring_to_front().pid
-        if keys.casefold() in {"esc", "escape"}:
-            self._esc_until = time.monotonic() + 0.2
-        self._mouse().press(keys, times, cancel, self._guard(pid))
+        self._mouse().press(keys, times, cancel, self._own.marking(keys, self._guard(pid)))
 
     def scroll(self, direction: str, amount: int, element: Element | None, cancel: CancelToken) -> None:
         window = self._bring_to_front()
