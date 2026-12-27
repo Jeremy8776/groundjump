@@ -45,7 +45,8 @@ def words(
     title, detail = STATES.get(state, STATES["idle"])[1], message or text
     if state == "confirm":
         spoken = f'"{name}, yes"' if listening == "open" else "yes"
-        return state, text, f"Say {spoken}, or {keys.get('approve', '')}.  No: {keys.get('deny', '')}"
+        yes, no = keys.get("approve", ""), keys.get("deny", "")  # empty when another app has that key
+        return state, text, f"Say {spoken}{f', or {yes}' if yes else ''}.{f'  No: {no}' if no else ''}"
     if state == "idle" and listening:
         on, key = listening == "open", keys.get("talk", "").upper()
         hints = [f'Say "{name}" and then your order'] if on else []

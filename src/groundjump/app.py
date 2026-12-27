@@ -45,7 +45,8 @@ class Terminal:
         elif kind == "steer":
             print(f"  changing course: {text}")
         elif kind == "confirm":
-            print(f"  ? {event.get('full') or text}  (yes / no, or {self.keys.approve} / {self.keys.deny})")
+            keys = " / ".join(key for key in (self.keys.approve, self.keys.deny) if key)
+            print(f"  ? {event.get('full') or text}  (yes / no{f', or {keys}' if keys else ''})")
         elif kind == "question":
             print(f"  ? {text}")
         elif kind == "finished":

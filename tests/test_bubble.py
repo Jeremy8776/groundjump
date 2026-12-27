@@ -264,6 +264,11 @@ def test_captions_go_along_but_questions_and_answers_stand_still():
     assert said("idle", message="Stopped.")[1] == Speech("Stopped.", calm=True)
 
 
+def test_a_key_that_does_not_work_is_not_offered():
+    assert words("confirm", "OK?", "", "", "", {"approve": "", "deny": "ctrl+alt+n"})[2] == "Say yes.  No: ctrl+alt+n"
+    assert words("confirm", "OK?", "", "", "", {"approve": "", "deny": ""})[2] == "Say yes."
+
+
 def test_the_users_own_words_do_not_look_like_an_answer():
     mine = Speech("\u201cscroll down\u201d", yours=True)
     assert said("thinking", "scroll down", yours=True)[1] == mine
