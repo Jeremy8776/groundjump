@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/art/banner.png" alt="Groundjump. Talk to your computer. It works the app in front of you." width="100%">
+  <img src="docs/art/banner.svg" alt="Groundjump. Talk to your computer. It presses the buttons. Someone says: press every button. A small droplet jumps on every letter of the name." width="100%">
 </p>
 
 Say what you want, and Groundjump presses the buttons and fills in the fields for you, live. You can use almost any model,
